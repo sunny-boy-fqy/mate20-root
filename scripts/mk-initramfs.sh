@@ -47,6 +47,10 @@ mknod -m 666 tty     c 5 0
 mknod -m 666 console c 5 1
 mknod -m 666 ptmx    c 5 2
 mknod -m 666 ttyAMA0 c 204 64
+# /dev/kmsg is what lets a root process read the boot log back out: the
+# kernel prints the linear-map base there at startup, and that base moves on
+# every boot, so it cannot be hard-coded.
+mknod -m 666 kmsg    c 1 11
 cd "$OUT"
 
 # --- pack -----------------------------------------------------------------

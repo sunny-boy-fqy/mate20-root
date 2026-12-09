@@ -1,0 +1,172 @@
+# 第 27-28 轮：从"侧信道能跑"到"页回收能跑"
+
+> 这一轮把项目从"mm 泄漏永远失败"推进到"泄漏稳定 + 页回收可复现"。
+> 中间修掉的每一个问题都有日志数字支撑。
+
+---
+
+## 一、最重要的根因：线性映射基址随机化
+
+前 26 轮 + 本轮 19 次运行，mm 爆破始终 `best=2/N`。
+
+原因：`PAGE_OFFSET` 编译期是 `0xffffffc000000000`（VA_BITS=39），
+但这个厂商内核在启动时整体平移了线性映射。109 次 boot 的
+`memory  :` 行显示基址在 `0xffffffc000000000 .. 0xfffffffec0000000`
+之间，全部 1 GiB 对齐 —— **共 252 个可能基址**。
+
+之前所有运行都传 `glargs=0xffffffc000000000,...`，
+在不带 `nokaslr` 的 boot 上与真实映射**完全没有交集**，
+`best=2/N` 是必然结果。
+
+之前两次"验证通过"（`ksnitch-qemu-mm-verified.log`）的 cmdline
+都带 `nokaslr`，把映射钉在最低端，所以恰好正确。
+
+修法：枚举全部 252 个基址，命中即提前退出。
+
+---
+
+## 二、逐个修掉的真实缺陷
+
+| # | 缺陷 | 日志证据 | 修法 |
+|---|---|---|---|
+| 1 | `drop_pile()` 只 `usleep` 不 `join` | C 相 4550ns vs 空桶 2140ns（应像成功那次 66000ns） | 逐个 `pthread_join` |
+| 2 | 空桶基线在 pile 建好后测 | `empty=4708`（脏）vs `2080`（干净），阈值 7062 vs 3120 | 建 pile 前测 |
+| 3 | 扫描每页塞 1024 个相邻槽，只覆盖 64KB | 候选挤在 4 个相邻页 36KB | 每页取 1 个地址，覆盖 64MB |
+| 4 | B 相只复测最慢的 16 个 | 220/223 都"变快"，排序无法区分真假 | 复测全部慢地址 |
+| 5 | C 相用绝对阈值 | 真碰撞 ns3/pile 实测 12%-88%，空桶仅 3% | 改为 pile 的 10% |
+| 6 | 验收要求 `nhit>=4` | `predicted_hit=1/1 (100%)` 但仍被拒（r28e） | 按证据量验收 |
+| 7 | 线程数 128 | pile 50-53k (22-27x)，中位数 53436 | 提到 1024，pile 77-94k (35-45x) |
+| 8 | 线程默认 8 MiB 栈 | 1024 线程要预留 8 GiB | 32 KiB（同参考实现） |
+| 9 | pile 强度不验证 | 实测 20.6k (10x) 的弱 pile 会静默继续 | `build_pile_checked()`，<15x 重建 |
+| 10 | **探针自己 pin 到 cpu2** | nested pile 24x vs standalone 35-45x | 去掉 pin（子进程继承） |
+| 11 | boundary 假定是 slab 首对象 | `previous_processes=0` vs `33`，后者目标 slab 永不空 | 实测 slab 内对象数 |
+
+### 关于 #10（最容易漏掉的一条）
+
+`mm_reclaim_probe` 把**自己**绑到 CPU 2。`ksnitch` 是它的 fork 子进程，
+**继承亲和性掩码**，于是 1024 个 pile 线程全挤在一个 vCPU 上，
+桶里堆不起等待队列。
+
+- nested：pile 50-54k（23-26x），确认数经常 0-4
+- standalone：pile 77-93k（35-45x），4/4 次成功
+
+我一度以为是"groom 子进程抢 CPU"，把 pre/post 移到泄漏之后 —— 那是错的，
+反而破坏了 slab 位置。真正原因是亲和性继承。
+
+---
+
+## 三、目前能跑通的完整链条
+
+`work/logs/reclaim-r28n.log`：
+
+```
+[groom] boundary pid=275 previous_processes=33 mm_slabs=3 objects_in_slab=36 (cache says 36)
+[ks] pile attempt 1: made=1024 latency=... 
+[ks] C: confirmed: 5
+[ks] MM_LEAKED=0xffffffc6772b5080
+[groom] target child pid=310 pre=34 mm_slabs=3
+[groom] post=36 mm_slabs=5
+[groom] seeds=16 x 36 mm_slabs=21
+[reclaim] mm slabs 21 -> 21 -> 20 ; dma slabs 5 -> 6 -> 10 ; prefill=16 burst=32
+RECLAIM_HOLD mm=0xffffffc6772b5080 page=0xffffffc6772b0000 marker=0x4d4d5245434c3031 objects=8
+```
+
+解读：
+
+- `mm_slabs 21 -> 21 -> 20`：目标 order-3 slab 真的被 SLUB 丢弃回伙伴系统
+- `dma slabs 5 -> 6 -> 10`：AF_UNIX skb 吃掉 4 个新 slab（burst=32 = 4×8 对象）
+- `prefill=16`：先把 dma 缓存当前 slab 填满，再 burst
+
+## 四、还没完成的验证
+
+`mm_slabs` 减少只证明**某个** slab 被释放，还没证明**目标页**被 skb 占用。
+需要从 guest 外部确认：
+
+1. `struct page->slab_cache` 已不是 `mm_cachep`
+2. 它变成了某个 dma-kmalloc 缓存
+3. 页首出现我们的 marker `0x4d4d5245434c3031`
+
+工具已就绪：
+- `work/mm-reclaim/verify-reclaim.gdb`
+- `work/bin/run-verify.sh`（把 boot 和 attach 合成一次调用）
+
+其中踩到的坑（都记在脚本注释里）：
+- 探针是非 PIE 静态程序，`add-symbol-file` 会二次重定位 → 改用控制台输出传参
+- **vmemmap 随线性映射一起漂移**（`VMEMMAP_START = PAGE_OFFSET - 4GiB`），
+  内核打印的 `vmemmap :` 是编译期值，重定位后失效。必须用
+  `vmemmap_base = (page_va & ~0x7fffffff) - 0x100000000` 现算。
+
+## 五、下一步
+
+1. 拿到 GDB 三项确认（slab_cache 易主 / marker 出现）
+2. 在页内布置 fake waiter，走 `rb_erase_cached` 写原语
+3. 改 `cred` → 提权
+---
+
+## 六、回收失败的真正原因：阶数不匹配
+
+用 `/proc/kpageflags` 在客户机内直接读目标页的状态，拿到了决定性数据：
+
+```
+[reclaim] target base=0xfffffffa00000000 pfn=0x77358 flags_before=0x400 slab_before=no
+[reclaim] target pfn=0x77358 flags_after=0x400 slab_after=no
+[reclaim] mm slabs 21 -> 21 -> 21; dma slabs 6 -> 7 -> 71; prefill=16 burst=512
+```
+
+`0x400` = `KPF_BUDDY`（bit 10）。解读：
+
+1. 目标 slab **确实被 DISCARD 了**（否则还会是 KPF_SLAB）
+2. 但 512 个 AF_UNIX 报文（512 个 order-0 页）**一个都没抢到它**
+
+原因是**页阶不匹配**：
+
+| 分配 | obj 大小 | obj/slab | pages/slab | order |
+|---|---|---|---|---|
+| `mm_struct` | 896 | 36 | 8 | **3** |
+| `dma-kmalloc-4k`（skb） | 4096 | 8 | 8 | **0** |
+
+`mm_struct` slab 是 **order-3（32 KB）**。DISCARD 时 `__free_pages(order=3)`
+把它还到 order-3 链表，还会与相邻空闲块合并。而 skb 走 order-0，
+从 order-0 链表取页，不会去拆一个躺在 order-3 链表上的块。
+
+`/proc/slabinfo` 里逐个查过，本内核唯一与 `mm_struct` 同阶的
+用户态可达缓存是 **`kmalloc-8k` / `dma-kmalloc-8k`（objsz=8192,
+obj/slab=4, pages/slab=8, order=3）**。
+
+## 七、ION 不可用，改用 setxattr
+
+参考实现靠 `/dev/ion` 按固定阶 {8,4,0} 抢连续块。本内核
+`CONFIG_ION=y`、`CONFIG_ION_SYSTEM_HEAP=y`，但实测驱动**没有注册**：
+
+```
+[ion] /dev/ion: No such file or directory
+（misc minor 50..79 逐个 mknod+open 全部失败）
+```
+
+改用 `setxattr`。tmpfs 只注册了 `security.*` 和 `trusted.*`
+（`mm/shmem.c:3449` 的 `shmem_xattr_handlers`），**不支持 `user.*`** ——
+用 `user.*` 会得到 `EOPNOTSUPP`。以 root 用 `security.*` 正常：
+
+```
+[xa] setxattr ok=64  kmalloc-8k slabs 28 -> 32 (delta 4)
+[xa] getxattr returned 8192, first word 0x4d4d5245434c3031
+```
+
+64 次 8 KiB 分配换来 4 个新的 order-3 slab，payload 完整可回读。
+这就是抢回 `mm_struct` 那个 32 KiB 块所需要的原语。
+
+## 八、附带修好的工具链问题
+
+- **`/dev/kmsg`**：root 可读回内核启动日志，这是客户机内唯一可靠的
+  线性映射基址来源。initramfs 已加 `mknod kmsg c 1 11`。
+  （踩坑：`strstr(buf, "memory  : 0x")` 后必须加 `sizeof(tag)-1` = 12，
+  用 11 会停在 `'x'` 上，`strtoull` 返回 0，看起来像"没找到"。）
+- **基址无法从地址反推**：候选基址相差 1 GiB 时两者都能通过范围检查，
+  且都指向看起来正常的页（`0x100000` = KPF_MMAP）。实测同一页得到
+  `pfn=0x37340`（错）与 `pfn=0x77340`（对）。必须读启动日志。
+- **vmemmap 随线性映射漂移**（`VMEMMAP_START = PAGE_OFFSET - 4GiB`），
+  内核打印的 `vmemmap :` 是编译期值，重定位后失效。
+- GDB 侧：探针是非 PIE 静态程序，`add-symbol-file` 会二次重定位；
+  `file vmlinux` 已定义内核符号，再 `add-symbol-file` 只会产生
+  被遮蔽的副本，符号读到的仍是 KASLR 前的静态地址。
+  最终改用"客户机内 kpageflags + 纯数字地址 raw 读"绕过整个符号问题。

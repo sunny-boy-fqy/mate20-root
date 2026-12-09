@@ -57,16 +57,27 @@ if [ -z "$MM" ] || [ -z "$PAGE" ] || [ -z "$MARKER" ]; then
     exit 1
 fi
 
-# struct page * for that linear address.  The linear map is 1 GiB aligned and
-# covers 2 GiB, so the low 31 bits give the page's offset from the base; the
-# vmemmap window is fixed at 0xffffffbf00000000 and struct page is 64 bytes
-# (STRUCT_PAGE_MAX_SHIFT=6, confirmed with pahole).
-PAGE_STRUCT=$(python3 - "$PAGE" <<'PY'
+# struct page * for that linear address.
+# The linear-map base must come from the kernel's own boot banner.  It is only
+# 1 GiB aligned, NOT 2 GiB -- e.g. 0xffffffd4c0000000 -- so masking an address
+# down to a 2 GiB boundary silently lands on the wrong base and struct page
+# points at unpopulated vmemmap ("Cannot access memory" under GDB).
+LINEAR_BASE=$(grep -a "memory  :" "$LOG" | tail -1 | sed -n 's/.*memory  : \(0x[0-9a-f]*\).*/\1/p')
+if [ -z "$LINEAR_BASE" ]; then
+    echo "[verify] cannot read the linear-map base from the boot log"
+    kill $QEMU_PID 2>/dev/null
+    exit 1
+fi
+
+PAGE_STRUCT=$(python3 - "$PAGE" "$LINEAR_BASE" <<'PY'
 import sys
 va = int(sys.argv[1], 16)
-off = va & 0x7fffffff
-pfn = off >> 12
-print(hex(0xffffffbf00000000 + pfn * 64))
+linear_base = int(sys.argv[2], 16)
+# vmemmap relocates with the linear map: VMEMMAP_START = PAGE_OFFSET - 4GiB.
+# The kernel's "vmemmap :" banner prints the compile-time value and is stale.
+vmemmap_base = linear_base - 0x100000000
+off = va - linear_base
+print(hex(vmemmap_base + (off >> 12) * 64))
 PY
 )
 
