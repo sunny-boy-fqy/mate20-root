@@ -170,3 +170,64 @@ obj/slab=4, pages/slab=8, order=3）**。
   `file vmlinux` 已定义内核符号，再 `add-symbol-file` 只会产生
   被遮蔽的副本，符号读到的仍是 KASLR 前的静态地址。
   最终改用"客户机内 kpageflags + 纯数字地址 raw 读"绕过整个符号问题。
+
+---
+
+## 九、修正：所有 kmalloc 缓存都是 order-3
+
+上一节说 skb 是 order-0，**这是错的**。用 `exploit/tools/slab_all.c`
+dump 出本内核所有 pages/slab >= 8 的缓存：
+
+```
+[sa] dma-kmalloc-4k      4096   8   8   3   40     <- skb 用的就是这个
+[sa] dma-kmalloc-2k      2048  16   8   3   64
+[sa] kmalloc-8k          8192   4   8   3   28
+[sa] kmalloc-4k          4096   8   8   3   88
+[sa] mm_struct            896  36   8   3    ?     <- 目标
+```
+
+**所有 kmalloc/dma-kmalloc 的 pages/slab 都是 8，即 order-3**，
+与 `mm_struct` 完全同阶。所以阶数不匹配这条假设不成立，
+`setxattr` 换 `kmalloc-8k` 也是无意义的（256 次分配换来
+`kmalloc-8k slabs 33 -> 33`，delta 0，因为 payload 8232 字节落进了
+别的缓存）。
+
+## 十、真正剩下的唯一阻塞：伙伴系统合并
+
+用 kpageflags 拿到的关键事实（`work/logs/reclaim-r28u.log`）：
+
+```
+[reclaim] target base=0xfffffffa00000000 pfn=0x77358
+          flags_before=0x400 slab_before=no      <- burst 前就是空闲页
+[reclaim] target pfn=0x77358 flags_after=0x400 slab_after=no
+          mm slabs 21 -> 21 -> 21; dma slabs 6 -> 7 -> 71; burst=512
+```
+
+`0x400` = `KPF_BUDDY`。**burst 之前目标页就已经在 buddy 空闲链表上了**，
+说明 DISCARD 一直是对的 —— 这一步其实是成功的。
+
+失败点在抢占：
+
+- `burst=512` 个报文确实分配了 65 个新 slab（+2 MB），
+  但目标页仍是 `KPF_BUDDY`
+- 原因：`__free_pages(order=3)` 会检查同阶 buddy，
+  若空闲则**合并成 order-4、order-5…**
+- 目标块一旦升到高阶，后续 order-3 分配会从 buddy 里
+  按"从最高阶拆分"的规则取块，不保证取到这个特定块
+
+参考实现对这一点有专门处理（`ghost1.c` 的 `ionfull` 模式）：
+主动让目标 slab 与相邻 post slab 合并成**确定的 order-4**，
+再用 ION 按 order-4 精确取回。本内核 ION 不可用，
+需要找一个可精确控制阶数的替代原语。
+
+## 十一、本轮完成度小结
+
+| 环节 | 状态 | 证据 |
+|---|---|---|
+| mm 泄漏（KASLR 下） | ✅ 稳定 | 4/4 次 `MM_LEAKED`，12/12、9/9、7/7 等 |
+| slab 几何定位 | ✅ 实测 | `objects_in_slab=36`，与 slabinfo 一致 |
+| 目标 slab DISCARD | ✅ 已达成 | `flags_before=0x400`（KPF_BUDDY） |
+| 目标页被重新占用 | ❌ 未达成 | burst 512 后仍 `KPF_BUDDY` |
+| 假 waiter 布置 / 写原语 | ⬜ 未开始 | 依赖上一步 |
+
+也就是说：**前 3 步全部跑通并被独立验证，卡在第 4 步的伙伴系统合并**。
