@@ -250,3 +250,59 @@ init_task:  task=0xffffff800a3f32c0  stack=0xffffff800a3d4000  diff=0x1f2c0
 
 `work/logs/kr-test.log` 里已经能看到 OOPS 之后内核继续运行
 （RCU stall 告警但 PID 1 存活），说明这条路在机制上没有被堵死。
+
+---
+
+## 十四、栈地址只在故障日志里出现（已确认）
+
+创建 9 个线程（3 轮 × 3 个），全部成功，然后扫描 `/dev/kmsg`：
+
+```
+[om] round 0: 3 threads created
+[om] round 1: 3 threads created
+[om] round 2: 3 threads created
+[om] done
+（日志里没有任何 "task.stack:" 行）
+```
+
+**没有 OOPS 就没有栈地址。** 内核不会在正常运行中打印它。
+
+这确立了最终约束：
+
+> 每次 boot 只能借 OOPS 拿到**一个**栈地址，而触发 OOPS 的那个任务
+> 会在拿到地址的同时死掉。
+
+## 十五、由此得到的唯一可行形态
+
+把本轮所有实测合起来，能走通的只剩一条：
+
+```
+1. panic_on_oops = 0                    （已验证，root 可写）
+2. 让"要攻击的那个线程 T"之外的**诱饵线程**触发一次 OOPS
+   -> 日志给出诱饵的 task.stack
+3. 由于 CONFIG_VMAP_STACK 未开、栈是线性映射下 thread_stack 缓存的
+   16 KiB slab 对象，验证 T 的栈与诱饵的栈之间的步长是否固定
+4. 若步长固定 -> 用预测出的 T 的栈地址构造自洽 fake rt_mutex
+5. 载体改写 T 的悬空 waiter -> 两级解引用干净走完 -> 受限写 -> 改 cred
+```
+
+第 3 步是唯一还没有实测的一环。`work/tools/oops_multi.c` 已经能创建
+多线程并在之后扫日志，把"创建线程"和"触发 OOPS"接进同一个程序就能测。
+
+## 十六、本轮净收获汇总
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| `panic_on_oops` 运行时关闭 | ✅ | `[oo] panic_on_oops now = 0` |
+| OOPS 后内核继续运行 | ✅ | OOPS 之后仍有 9 条日志、PID 1 存活 |
+| 崩溃泄露可重复 | ✅（机制上） | 内核不 panic，可继续下一次 |
+| OOPS 打印 `task.stack` | ✅ | `task: ffffffc4f79f0000 task.stack: ffffffc4f76f0000` |
+| 读小值指针字段 | ✅ | `init_task.mm` → `NULL deref at 0x38`，值 0 正确回显 |
+| 读大指针字段 | ❌ | 走成 `Oops - BUG`，无回显 |
+| 静态数据构造两级链 | ❌ | 离线扫描 0 处 |
+| `task`→`stack` 偏移 | ❌ | 不固定（0x1f2c0 vs 0x300000） |
+| 无 OOPS 拿栈地址 | ❌ | 9 线程运行后日志里无 `task.stack` |
+| 栈地址步长可预测性 | ⬜ | 未测，是下一步唯一待验证项 |
+
+`/dev/hwlog_exception`（misc 118）已加入 initramfs，与 `/dev/kmsg` 一起
+成为 root 可用的两个关键节点。
