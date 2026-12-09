@@ -448,3 +448,63 @@ if (!IS_ERR_OR_NULL(mm)) {
 SLUB 对 mm_struct（size 896）的 `cpu_partial` 是 13，
 一次性释放 34 个对象会让目标 slab 停在 per-CPU frozen 链表上，
 而 frozen slab 直接跳过 discard 判定。
+
+---
+
+## 十九、终于找到 DISCARD 不发生的真正原因：`nr_partial == 0`
+
+用 GDB 读 `mm_cachep` 的实际字段（符号按文本 slide 重定位后取绝对地址，
+并直接从 DWARF 取结构偏移）：
+
+```
+size(0x18)        = 896
+object_size(0x1c) = 864
+min_partial(0x10) = 5
+cpu_partial(0x24) = 13
+node[0]           = 0xfffffff3f9000640
+  nr_partial(+0x8) = 0          <-- 之前一直是 0
+  partial.next     = 自指（空链表）
+```
+
+SLUB 丢弃空 slab 的条件（`mm/slub.c` 的 `__slab_free`）：
+
+```c
+if (!new.inuse && n->nr_partial >= s->min_partial)
+        goto slab_empty;      /* 才会 discard_slab() */
+```
+
+`nr_partial` 恒为 0 ⇒ **任何空 slab 都不会被丢弃**，只会挂在 partial 链表上。
+这解释了此前所有"目标页仍是 SLUB 空闲对象（offset 0 是 freelist 指针、
+其余全 0）"的观测 —— 不是 burst 太小，是丢弃压根没发生。
+
+### 为什么 seed 没起作用
+
+seed 的用意是：每个 seed slab 只释放 1 个对象，使它变成 **partial**
+（35 个仍占用），从而把 `nr_partial` 抬到 `min_partial` 以上。
+
+但代码里关 fd 的时候 seed 进程**还活着**。而 `/proc/<pid>/mem`
+只持有 `mm_count`、不持有 `mm_users`（见第十八节），
+所以那次 close **什么也没释放**，slab 仍是满的，`nr_partial` 保持 0。
+
+修法：先 `kill_processes(seeds, ...)` 让任务退出（`mm_users` 归零），
+再逐个关闭每个 seed slab 的第 1 个 fd —— 此时 close 才是最后的引用，
+对象真正释放，slab 转为 partial。
+
+修复后实测：
+
+```
+nr_partial(+0x8) = 14          <-- 从 0 变成 14，远超 min_partial=5
+```
+
+## 二十、至此三个必要条件全部就位
+
+| 条件 | 值 | 来源 |
+|---|---|---|
+| 目标 slab 定位准确 | `objects_in_slab=36` | 实测，与 slabinfo 一致 |
+| mm 有效且在位 | `mmap`/`pgd`/`task_size` 逐字段核对 | GDB 读原始内存 |
+| `nr_partial >= min_partial` | 14 >= 5 | GDB 读 `mm_cachep->node[0]` |
+| 目标在下半区（可合并） | bit15 == 0 | 探针门禁 |
+
+前三条已全部验证通过；第四条是**每次 boot 随机**的几何条件
+（实测约一半概率），命中上半时探针会明确报出并放弃本轮，
+由外部脚本重跑。

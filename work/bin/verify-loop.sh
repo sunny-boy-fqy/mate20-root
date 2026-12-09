@@ -9,7 +9,10 @@ set -u
 cd "$(dirname "$0")/../.." || exit 1
 ATTEMPTS="${1:-6}"
 for i in $(seq 1 "$ATTEMPTS"); do
-    name="loop-$i"
+    # Timestamped names: reusing loop-$i meant a rerun overwrote the log while
+    # a previous attempt's values were still being read, which produced
+    # mismatched page addresses in the verdict.
+    name="loop-$(date +%H%M%S)-$i"
     echo "===== attempt $i/$ATTEMPTS ($name) ====="
     out=$(bash work/bin/verify-marker.sh "$name" 2>&1)
     echo "$out" | grep -aE "upper half|RESULT|page\[0\]|armed|order3 spray|mm slabs" | tail -6
