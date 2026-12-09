@@ -40,7 +40,7 @@ timeout "$TIMEOUT" "$QEMU" \
     -m 2048 \
     -kernel "$KERNEL" \
     -initrd "$ROOT/build/initramfs.cpio.gz" \
-    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=1 hhee_enable=false" \
+    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=1 hhee_enable=false cma=0" \
     -nographic \
     -no-reboot \
     "${@:2}"
