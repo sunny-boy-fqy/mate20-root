@@ -160,3 +160,66 @@ seed fd）。实测 `n2.log` 因此得到 `mm slabs 22 -> 22 -> 21`。
   说明取到的不是目标块 —— 或目标块与相邻空块合并成了更高阶
 
 这一点尚未解决，是本轮结束时的确切位置。
+
+---
+
+## 十、权威计数器：用 sysfs，不要用 /proc/slabinfo
+
+一直以来的分析都建立在 `/proc/slabinfo` 的 `mm_struct` 数字上，而那个字段
+很容易误读：它是**每个 slab 的对象数**口径，不是整个缓存的规模。
+`/sys/kernel/slab/mm_struct/` 暴露的才是权威值：
+
+```
+total_objects    = 72       整个缓存的对象数
+slabs            = 2        缓存里的 slab 数（2 x 36 = 72，自洽）
+partial          = 0        node partial 链表上的 slab 数
+objects_partial  = 0        这些 partial slab 上的空闲对象数
+cpu_slabs        = 2        per-CPU 缓存持有的 slab 数
+min_partial      = 5        SLUB 最多保留几个空 slab 不归还
+objs_per_slab    = 36
+order            = 3
+slab_size        = 896
+```
+
+一个直接后果：**这个缓存全局通常只有 2 个 slab（72 个对象）**，
+而 `min_partial = 5`。也就是说正常情况下 SLUB 根本不会把空 slab
+还给伙伴系统 —— 缓存太小，远没到 `min_partial`。这正是 seed 存在的理由：
+先撑起足够多的 slab，让 `nr_partial` 能到 5 以上。
+
+## 十一、首个可复现的完整 DISCARD 证据链
+
+`work/logs/z2.log`（门禁通过的一次下半目标）：
+
+```
+target 0xffffffde37280000 is a lower half (bit15=0), proceeding
+before free:          total_objects=720 slabs=20 partial=14 objects_partial=399 cpu_slabs=4
+after seed/pre free:  total_objects=720 slabs=20 partial=14 objects_partial=399 cpu_slabs=4
+after post release:   total_objects=720 slabs=20 partial=14 objects_partial=371 cpu_slabs=4
+before spray nudge:   total_objects=684 slabs=19 partial=13 objects_partial=364 cpu_slabs=4
+after spray:          total_objects=684 slabs=19 partial=13 objects_partial=364 cpu_slabs=4
+mm slabs 20 -> 20 -> 19
+```
+
+`total_objects` 720 → **684**，正好少 36 ——一个完整 slab 的对象数；
+`slabs` 20 → **19**；`partial` 14 → **13**。三项互相印证：
+**目标 32 KiB slab 被 `discard_slab()` 归还给伙伴系统。**
+
+而且可以定位到它发生在哪一步：`post release` 之后目标仍满（20），
+到 `before spray nudge` 时才变 19 —— 也就是关闭那 16 个 seed fd
+（外加一次 procfs 访问）提供的 free 事件触发了它。
+
+## 十二、还差最后一步
+
+目标块已经回到伙伴系统，但 `setxattr` 的 256 次分配没有落在它上面
+（`after spray` 的 `total_objects` 不变，说明这些分配确实走的是 kmalloc-8k，
+方向正确；只是没取到目标那一块）。
+
+原因很可能与下列之一有关：
+1. 目标块被 `__free_pages(order=3)` 放回链表时，与相邻空块**合并成更高阶**，
+   `kmalloc-8k` 的 order-3 请求于是从别处拆块
+2. 目标块排在 order-3 链表尾部，而 256 次分配只消耗了链表头部
+3. spray 与丢弃之间存在我们没看见的其它 order-3 竞争者
+
+下一步需要把"丢弃"与"spray"之间的间隙压到最小，
+并显式检查伙伴系统 order-3 链表的行为（`/proc/pagetypeinfo` 可按迁移类型
+和阶数给出空闲块计数，可用它判断合并是否发生）。
