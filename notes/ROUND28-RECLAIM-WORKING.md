@@ -231,3 +231,75 @@ dump 出本内核所有 pages/slab >= 8 的缓存：
 | 假 waiter 布置 / 写原语 | ⬜ 未开始 | 依赖上一步 |
 
 也就是说：**前 3 步全部跑通并被独立验证，卡在第 4 步的伙伴系统合并**。
+
+---
+
+## 十二、重大修正：泄漏出的 mm 是有效的
+
+前几节反复出现的 `flags=0x400 slab=no`（KPF_BUDDY）曾被误读为
+"目标 slab 已释放"。实际原因是 **`/proc/kpageflags` 在本内核上
+KPF_SLAB 位恒为 0**：
+
+```
+[ps] total slab pages in RAM: 0
+[ps] buckets with slab pages (1 MiB each, showing >=8):
+[ps]   none (unexpected: mm_struct slabs must exist)
+```
+
+对全部 2 GiB（524288 个 pfn）逐页扫描，**没有一页带 KPF_SLAB**，
+而 mm_struct slab 必然存在。所以这个判据在本内核上完全不可用，
+之前所有 "slab_before=no / slab_after=no" 的结论都要作废。
+
+### 用 GDB 直接读 mm 内容（决定性证据）
+
+`work/bin/check-mm-early.sh` 在泄漏成功后立刻暂停 20 秒，
+从 guest 外部读 mm_struct 的原始内容：
+
+```
+--- mm_struct right after the leak ---
+0xffffffccb6c13100:  0xffffffccb6c5ce40   <- mmap = 有效 vma 指针
+0xffffffccb6c13108:  0xffffffccb185baa0   <- mm_rb
+0xffffffccb6c13110:  0x00000000000003fc   <- mmap_base
+0xffffffccb6c13118:  0xffffff8e6cc2e2c0   <- get_unmapped_area（内核函数指针）
+0xffffffccb6c13120:  0x0000007fad035000   <- mmap_legacy_base（用户态地址）
+0xffffffccb6c13130:  0x0000008000000000   <- task_size = 2 GiB ✓
+0xffffffccb6c13140:  0xffffffccb6c5f000   <- pgd（页对齐内核指针）✓
+```
+
+对照 `include/linux/mm_types.h:371` 的布局逐字段吻合，
+其中 `mmap` 是非空有效指针 —— **这是一个存活的 mm_struct**。
+
+### 之前的误判是怎么来的
+
+更早的读数是 `mmap = 0xda946fceb1302672` 这种 SLUB freelist 混淆指针
+（`CONFIG_SLAB_FREELIST_HARDENED=y` 会在对象空闲时把 freelist
+写进 offset 0）。那两次都是在 **leaker 被 kill 之后**读的，
+读到的自然是已释放对象残留的 freelist 指针。
+
+顺序上这是设计如此（先 kill leaker 才可能 DISCARD），
+不是 bug；错的是把它当成"mm 无效"的证据。
+
+## 十三、当前阻塞的重新定位
+
+排除掉 kpageflags 误判后，实际状态是：
+
+| 环节 | 状态 | 依据 |
+|---|---|---|
+| mm 泄漏 | ✅ 有效 | GDB 逐字段核对，`task_size=0x80000000`、`pgd` 页对齐 |
+| leaker 存活至回收前 | ✅ | `[leak] leaker pid=311 still alive` |
+| 目标 slab 定位 | ✅ | `objects_in_slab=36` 实测，与 slabinfo 一致 |
+| DISCARD | ❓ 无法用 kpageflags 判断 | KPF_SLAB 恒 0 |
+| burst 抢占 | ❓ 同样无法判断 | 同上 |
+
+`mm slabs 22 -> 22 -> 22` 说明 **mm_struct 缓存的 slab 总数没降**，
+但这不等于 DISCARD 没发生：SLUB 在 `nr_partial < min_partial(5)` 时
+会把空 slab 留在 node partial 链表上而不归还伙伴系统。
+
+下一步需要换一个能真正观测 slab 归属的手段，候选：
+1. `/sys/kernel/slab/mm_struct/` 下的调试属性（若有）
+2. 直接对比目标 pfn 在 burst 前后的页内容（marker 是否出现）
+3. 用 pagemap 反查某个 skb/xattr 对象落在哪个 pfn
+
+其中第 3 条最可靠：`/proc/self/pagemap` 在本内核上对 root **返回真实 PFN**
+（实测 `pfn=0x4203b`），可以把"我们分配的对象"逐个映射到物理页，
+再和目标 pfn 比对。这是不依赖 kpageflags 的直接证据。
