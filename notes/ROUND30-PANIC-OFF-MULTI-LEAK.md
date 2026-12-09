@@ -338,3 +338,68 @@ syscall(__NR_futex, (void *)0xdead0000dead0000ul, FUTEX_WAIT, 0, (void *)1, ...)
 
 下一版应当把载体逻辑内联进子进程，而不是 `exec` 现有的探针——
 initramfs 里的 `/exploit` 就是当前正在运行的那个二进制，`exec` 它会递归。
+
+---
+
+## 十八、栈地址可重复获取（已验证），但步长实验受阻于 OOPS 的副作用
+
+把载体逻辑内联进子进程后，`stack_stride` 成功制造了内核故障：
+
+```
+[ss] panic_on_oops=0
+（日志里出现 3 次 task.stack:）
+Process exploit (pid: 207, stack limit = 0xfffffffd776fc000)
+task: ffffffff77442f40 task.stack: 0xfffffffd776fc000
+```
+
+**这证明"每次 boot 都能拿到栈地址"是可重复的** —— 同一份日志里出现了
+三次，且 `task.stack` 与 `stack limit` 一致（互相印证）。
+
+但实验本身没跑完，原因是一个重要的副作用：
+
+```
+INFO: rcu_preempt detected stalls on CPUs/tasks:
+        Tasks blocked on level-0 rcu_node (CPUs 0-7): P207
+detected by 6, t=116333 jiffies
+```
+
+故障发生后，出事的任务**不会干净退出**：它的某个线程卡在中断的
+`rt_mutex_adjust_prio_chain()` 里，而 `SIGKILL` 杀不掉一个卡在内核态的
+线程。父进程随后被 RCU stall 拖住，`waitpid`/`kill` 都不再推进。
+
+三个 `task.stack` 值**完全相同**（`0xfffffffd776fc000`），
+说明它们全部来自同一个卡住的任务，而不是连续新建的线程 ——
+实验设计没有达到"逐轮新建线程再泄露"的目的。
+
+## 十九、这带来一条新的设计约束
+
+**OOPS 不能当常规泄露手段反复使用。** 它会留下一个卡在内核态的线程，
+8 个 vCPU 上很快触发 RCU stall，把整个系统拖到不可用。
+
+所以"用诱饵线程泄露栈地址再预测目标线程"这条路，
+必须在**一次** OOPS 之内完成，而不是多轮试错。
+
+可行的形态因此收紧为：
+
+```
+1. 创建目标线程 T（它将是最终被写坏的那个）
+2. 另建一个诱饵线程 D，D 触发**一次** OOPS
+3. 从那一次日志里拿到 D 的 stack
+4. 由 D 的 stack 推算 T 的 stack（需要验证 16 KiB 步长）
+5. 立刻用 T 完成攻击 —— 在 RCU stall 把系统拖死之前
+```
+
+第 4 步的步长关系仍然是**未验证**的那一环，而验证它本身也需要
+OOPS，所以每次 boot 只能测一个数据点。
+
+## 二十、下一步
+
+既然每次 boot 只能可靠地做 **一次** OOPS，验证步长的办法是：
+**把"多轮"搬到"多次 boot"**。写一个脚本跑 N 次 boot，每次只让
+一个线程故障，记录它的 `task.stack`；跨 boot 比较没有意义
+（KASLR 与分配顺序都变），但**同一 boot 内创建顺序可控**这点仍需验证。
+
+更实际的替代方案：绕开"预测栈地址"，改成**让 T 自己先泄露自己的栈**。
+T 触发 OOPS 会死，但如果 T 在死之前已经把 fake waiter 写好、
+并且 `sched_setattr` 的 walk 在**同一次系统调用**里完成，
+那 T 的生命周期就不重要了 —— 需要重新审视这条时序是否可行。
