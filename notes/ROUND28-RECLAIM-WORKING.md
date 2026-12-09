@@ -303,3 +303,67 @@ KPF_SLAB 位恒为 0**：
 其中第 3 条最可靠：`/proc/self/pagemap` 在本内核上对 root **返回真实 PFN**
 （实测 `pfn=0x4203b`），可以把"我们分配的对象"逐个映射到物理页，
 再和目标 pfn 比对。这是不依赖 kpageflags 的直接证据。
+
+---
+
+## 十四、修正 seed 与 pre 的释放语义（两个真实 bug）
+
+用页内容（marker）而不是 kpageflags 作为判据后，逐步看清了每个阶段，
+并发现两个直接破坏回收顺序的 bug：
+
+### bug 1：pre 被批量杀死，而不是逐个释放
+
+`kill_processes(pre, pre_count)` 让 34 个进程同时退出，
+它们的 mm 在同一瞬间全部释放，`pobjects` 来不及累积。
+SLUB 的 `cpu_partial` 对 mm_struct（size 896）是 **13**，
+只有超过它才会把 slab 从 per-CPU frozen 链表刷到 node partial 链表；
+`was_frozen` 的 slab 直接跳过 discard 判定。
+
+修法：先 `close_process_fds(pre, ...)` 逐个关 fd（＝逐个释放对象），
+再 reap 进程。
+
+### bug 2：seed 被杀死，等于放弃它们的作用
+
+`kill_processes(seeds, ...)` 把 `SEED_SLABS*36 = 576` 个 mm 一次性释放，
+每个 seed slab 都被清空 → node partial 链表反而是空的。
+而 seed 的唯一用途就是让每个 slab 变成 **partial**（释放 1 个、留 35 个），
+把 `nr_partial` 撑到 `min_partial`(5) 以上，
+这样空的目标 slab 才会被 DISCARD 而不是留在链表上。
+
+修法：seed 进程**不杀**，只关每个 slab 的第 1 个 fd；
+到验证窗口结束后再统一 reap。
+
+### 修正后的观测演进
+
+| 阶段 | 目标页 `page[0]` | 含义 |
+|---|---|---|
+| 修正前 | `0xda946fceb1302672` + 其余字段完好 | 已释放的 mm 对象残留（读得太晚） |
+| 修 bug 1 后 | `0x251c852f68091972` + 全 0 | 空闲对象在 slab 上，slab 未被丢弃 |
+| 修 bug 2 后 | `0xffffffe337386600`（内核指针）+ 代码指针 | **被另一个活的 mm_struct 抢走** |
+| 移除中间分配后 | `0x259c842364089972` + 全 0 | 又变回空闲对象 |
+
+第三行是重要进展：它证明 **DISCARD 确实发生了**，页被重新分配了，
+只是抢到它的是别人（某个 fork 出来的 mm），不是我们的 payload。
+第四行说明把 kill→spray 之间的分配挪走后，
+窗口里没有 mm 来抢了，但 payload 也没抢到。
+
+## 十五、当前精确状态
+
+已确证成立的部分：
+
+- mm 泄漏有效（GDB 逐字段核对：`task_size=0x80000000`、`pgd` 页对齐、
+  `mmap` 为有效 vma 指针）
+- leaker 存活，mm 在回收前未被释放
+- slab 几何实测正确（36 对象/slab）
+- **DISCARD 会发生**（已被"页被新的活 mm 抢走"这一观测证明）
+
+尚缺一步：payload 必须在 DISCARD 后**第一个**拿到那块 32 KiB。
+目前这个窗口被两类东西抢走：fork 出来的 mm_struct，
+或者根本没被接受（页停在 partial 链表上）。
+
+下一步方向：
+1. 让 spray 发生在 kill 之后**同一个 syscall 序列**里，中间零分配
+   （当前已做到无函数调用，但 xattr 需要先 open 文件，这本身会分配）
+2. 预先创建好所有 tmpfs 文件、预先 open 所有 socket，
+   使 DISCARD 后只剩一次 `setxattr`/`send` 的分配
+3. 或者把目标 slab 推进到确定的高阶再抢（参考实现的 ionfull 思路）
