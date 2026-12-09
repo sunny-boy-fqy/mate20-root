@@ -1,0 +1,35 @@
+# ---- 大件二进制 / 可再生成物（不入库） ----
+# 华为开源源码包（566MB，可重新下载）
+HMA-AL00-TL00_HormonyOS4.0.0_opensource.tar.gz
+
+# 内核构建树（6.4GB，可由源码包重建）
+/build/
+
+# 交叉工具链（330MB，可重新下载）
+/toolchain/
+
+# ---- 参考实现：都是上游 git clone，用 URL + commit 记录出处即可 ----
+/refs/
+
+# ---- 构建产物 ----
+*.o
+*.a
+*.so
+*.elf
+exploit/build/
+work/mm-reclaim/
+
+# ---- 日志：体积大且可重跑；只保留人工提炼的 baseline 结论 ----
+# baseline 里的 System.map/kernel.config 是 6MB+ 的派生物
+work/baseline/System.map
+work/baseline/kernel.config
+work/logs/
+
+# ---- 缓存 ----
+__pycache__/
+*.pyc
+
+# ---- 编辑器 ----
+.vscode/
+.idea/
+*~
