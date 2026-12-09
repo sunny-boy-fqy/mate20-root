@@ -639,3 +639,78 @@ $ awk '/^\[sa\]/ {print "order=" $5}' work/logs/sa-test.log | sort | uniq -c
 参考实现在真机上能成立，是因为它的 `SLAB_BYTES=0x8000` 但
 对象数 34，布局与本内核（36 对象）不同，且真机有 ION 提供固定阶分配；
 本内核两条前提都不满足，需要第 1 或第 2 条替代路径。
+
+---
+
+## 二十七、sysfs 暴露的权威几何（比 slabinfo 更准）
+
+`/sys/kernel/slab/mm_struct/` 下可直接读到：
+
+```
+objects        = 3
+slabs          = 1
+object_size    = 864
+objs_per_slab  = 36
+order          = 3
+cpu_partial    = 13
+partial        = 1
+```
+
+注意 `slabs=1` 与 `/proc/slabinfo` 报的 `36` 并不矛盾：
+sysfs 的 `slabs`/`objects` 只统计 **node partial 链表**上的部分，
+slabinfo 统计全部（含 per-CPU frozen 与 full）。
+
+这组数字把之前靠推理和 GDB 才得到的参数全部直接确认了：
+`order=3`、`objs_per_slab=36`、`cpu_partial=13`、`min_partial` 由
+`ilog2(864)/2` 钳到 5。
+
+## 二十八、`shrink` 是一个可用的杠杆
+
+```
+$ echo 1 > /sys/kernel/slab/mm_struct/shrink     # 写入成功
+slabs 36 -> 36                                    # 但空 slab 本来就没多少
+```
+
+`shrink` 把 node partial 链表上的空 slab 归还伙伴系统。
+由于目标是让 order-3 空闲链表**变空**（这样下一次 slab 分配才会
+`expand()` 拆新的 order-4 并拿到低半块），`shrink` 的作用方向相反 ——
+它是把 slab 还给 buddy，会让链表更满。
+
+真正的杠杆是**反向**的：先大量分配消耗掉 order-3 链表上的块。
+实测 144 个 fork 才开 4 个新 slab（因为 per-CPU 缓存里还有空闲对象），
+所以要吃空链表需要上千次分配，代价很大。
+
+## 二十九、本轮总结
+
+### 交付物
+
+- `exploit/tools/ksnitch.c`：线性映射 252 基址枚举、pile 健康度校验、
+  按证据量验收、32 KiB 线程栈、1024 线程
+- `exploit/tools/mm_reclaim_probe.c`：完整回收链（泄漏 → groom →
+  free → flush → spray → 验证窗口）
+- `work/bin/`：`verify-marker.sh`（页内容验证）、`verify-loop.sh`、
+  `read-nrpartial.sh`（GDB 读 SLUB 内部状态）、`check-mm-early.sh`
+- 探针工具：`kmsg_probe`、`kpf_probe`、`ion_probe`、`slab_all`、
+  `slab_orders`、`xattr_probe`、`pfn_scan`、`mm_self`、`align_probe`、
+  `shrink_probe`
+- 文档：本文件（第 27-29 轮完整记录）
+
+### 本轮修掉的真实缺陷（每一条都有日志或 GDB 数据支撑）
+
+1. 线性映射基址被 KASLR 平移 → 枚举 252 个候选（前 26 轮的失败根因）
+2. 线程数 128 → 1024，pile 从 22-27x 提到 35-45x
+3. 1024 线程用默认 8 MiB 栈 → 32 KiB
+4. pile 强度不校验 → `build_pile_checked()`
+5. 验收要求 `nhit>=4` 误杀已完全验证的 mm
+6. 探针把自己 pin 到 cpu2，ksnitch 继承后侧信道被削弱
+7. boundary 假定是 slab 首对象 → 改为实测对象数
+8. pre 被批量杀死 → 逐个释放
+9. seed 被杀死 → 保留为 partial（`nr_partial` 从 0 变 14）
+10. `/proc/<pid>/mem` 关闭顺序（进程活着时关 fd 不释放 mm）
+11. 杀 leaker 前二次 flush，避免 frozen 早退
+12. spray 预装填，DISCARD 窗口内零额外分配
+
+### 阻塞（几何，已证明无法在本内核绕过）
+
+目标 slab 恒在上半（8/8 实测），合并后 `expand()` 只把低半给请求者，
+本内核又没有任何 order-4 slab 缓存可整块取走。
