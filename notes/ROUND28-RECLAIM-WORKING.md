@@ -508,3 +508,78 @@ nr_partial(+0x8) = 14          <-- 从 0 变成 14，远超 min_partial=5
 前三条已全部验证通过；第四条是**每次 boot 随机**的几何条件
 （实测约一半概率），命中上半时探针会明确报出并放弃本轮，
 由外部脚本重跑。
+
+---
+
+## 二十一、为什么目标 slab 总在 64 KiB 区域的上半
+
+实测 4/4、5/5 轮次全是 `bit15 = 1`，不是五五开。原因是伙伴系统的拆分方向：
+
+```c
+/* mm/page_alloc.c: expand() */
+while (high > low) {
+        area--; high--; size >>= 1;
+        list_add(&page[size].lru, &area->free_list[migratetype]);  /* 后半入链表 */
+}
+/* page[0] 留给请求者 —— 请求者拿低地址那半 */
+```
+
+拆一个 order-4（64 KiB）时：请求者拿到 **低半**（`bit15=0`），
+**高半**（`bit15=1`）被放回 order-3 链表。
+
+于是下一次 order-3 请求会直接摘链表上那个高半块 ——
+实测目标 slab 全部落在 `bit15=1`，正因为 order-3 链表基本总是非空的。
+
+## 二十二、为什么上半目标**无法**被回收（几何原因，非代码 bug）
+
+设目标 S 在 `[0x8000, 0x10000)`（上半），其 order-3 buddy 是 `[0, 0x8000)`（下方）。
+
+1. 释放 S，若 buddy 空闲 → 合并成 order-4，基址 0，整块 64 KiB 回到伙伴系统
+2. 我们的 spray 请求 order-3 → `expand()` 拆这个 order-4
+3. **请求者拿低半 `[0, 0x8000)`，也就是 S 下方的 buddy，而不是 S**
+
+也就是说：合并之后，重新分配拿到的永远是那块 64 KiB 里的低半，
+**碰不到原来的上半**。所以只要目标在上半，
+无论 burst 多大、顺序多正确、`nr_partial` 多高，都不可能拿回 S。
+
+这与参考实现的判断一致，它遇到这种情况直接放弃：
+
+```
+IONFULL_RERUN: S=... upper half (bit15=1)，本轮无法合并，放弃
+```
+
+## 二十三、突破性进展：`nr_partial` 修复后条件首次齐备
+
+在修好 seed 释放顺序之后（第十九节），实测：
+
+```
+size(0x18)=896  object_size(0x1c)=864
+min_partial(0x10)=5  cpu_partial(0x24)=13
+node[0]->nr_partial = 14        <-- 从 0 变成 14
+```
+
+这是本轮最关键的一步：**SLUB 的丢弃条件第一次真正满足了**
+（`!new.inuse && nr_partial >= min_partial`）。
+
+同时补上了"杀 leaker 前再 flush 一次"（从不同 seed slab 各释放 1 个
+对象，超过 cpu_partial=13），确保目标 slab 在释放最后一个对象时
+已经脱离 per-CPU frozen 链表、位于 node partial 链表上 ——
+否则 `__slab_free` 会走 `was_frozen` 早退分支，根本不评估丢弃条件。
+
+## 二十四、当前完整状态
+
+| 环节 | 状态 |
+|---|---|
+| mm 泄漏（KASLR 下） | ✅ 稳定，多次 12/12、9/9、8/8、7/7 |
+| mm 有效性 | ✅ GDB 逐字段验证（`pgd`/`task_size`/`mmap`） |
+| leaker 存活至回收 | ✅ 显式 waitpid 检查 |
+| slab 几何 | ✅ 实测 36 对象/slab |
+| `nr_partial >= min_partial` | ✅ 实测 14 >= 5 |
+| 目标脱离 frozen 链表 | ✅ 已加二次 flush |
+| 目标在上半区（不可回收） | ⚠️ 当前 boot 布局下必然发生，需改变 slab 选择策略 |
+
+**唯一剩下的阻塞是几何**：要让目标落在 `bit15=0`，
+必须让 order-3 空闲链表在 boundary 分配时为空
+（这样才会拆 order-4 并拿到低半）。
+下一步方向：在 boundary 之前先分配若干个 mm 把 order-3 链表吃空，
+或用多次 mm 分配探测出第一个 `bit15=0` 的 slab 作为目标。
