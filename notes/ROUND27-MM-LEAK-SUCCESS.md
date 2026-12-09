@@ -103,3 +103,29 @@ in-slab offset = 0x1500 = 5376 = 6 × 896   <- 整除，落在对象边界
 
 第 2-5 步一次都没跑通过。见
 [ROUND27-RECLAIM-BLOCKERS.md](ROUND27-RECLAIM-BLOCKERS.md)。
+
+---
+
+## 追加：线程数是成功率的主导变量（128 -> 1024）
+
+前面所有失败运行都用 `KS_THREADS=128`。参考实现
+（`refs/ghostlock-hlk-al00/exploit/ghost1.c:54`）用的是 **2048**。
+
+实测 pile 强度与线程数的关系：
+
+| KS_THREADS | pile 时延 | 减速 | 确认数 | 结果 |
+|---|---|---|---|---|
+| 128 | 50k-53k | 22x-27x | 0-2 | 多数失败 |
+| 512 | 87804 | 41.8x | 10 | **MM_LEAKED** |
+| 1024 | 93704 | 44.9x | 10 | **MM_LEAKED** |
+
+70 次 128 线程采样的中位数是 53.4k；一旦提到 512/1024，
+pile 稳定落在 88k-94k，与之前偶然出现的 92k/113k 高值一致 ——
+说明那些"高值"才是这个侧信道正常工作时的强度，
+低值是线程数不足导致（部分线程还没排上 vCPU 就返回了）。
+
+同时补上 `pthread_attr_setstacksize(32 KiB)`（同参考实现）：
+1024 个线程用默认 8 MiB 栈要预留 8 GiB，用 32 KiB 才不会
+把客户机内存吃光，从而让更多线程真正进入 FUTEX_WAIT。
+
+`KS_THREADS` 现在默认 1024（`exploit/tools/ksnitch.c:27`）。
