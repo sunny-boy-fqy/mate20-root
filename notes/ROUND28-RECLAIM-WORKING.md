@@ -367,3 +367,46 @@ SLUB 的 `cpu_partial` 对 mm_struct（size 896）是 **13**，
 2. 预先创建好所有 tmpfs 文件、预先 open 所有 socket，
    使 DISCARD 后只剩一次 `setxattr`/`send` 的分配
 3. 或者把目标 slab 推进到确定的高阶再抢（参考实现的 ionfull 思路）
+
+---
+
+## 十六、关键约束：目标 slab 必须是 64 KiB 区域的**下半**
+
+参考实现在 `ghost1.c` 里有一条我们一直缺的检查：
+
+```
+/* ionfull 需要 S 是 order-4 的下半（bit15=0），其 order-3 buddy 才是紧随其后
+   分配的 post slab。否则合并无法构成，直接放弃本轮（清理 sleeper）等重跑。 */
+if (mode_ionfull && (page_base & 0x8000)) {
+    printf("IONFULL_RERUN: S=%#llx upper half (bit15=1)，本轮无法合并，放弃\n", ...);
+```
+
+含义：目标 slab 是 64 KiB（order-4）区域里的一个 32 KiB（order-3）块，
+`bit15` 决定它在上半还是下半：
+
+| bit15 | 位置 | order-3 buddy 在哪 | 能否合并 |
+|---|---|---|---|
+| 0 | 下半 | **上方**，正好是 `post` 分配的位置 | ✅ 可合并成确定的 order-4 |
+| 1 | 上半 | 下方，而 `post` 在上方 | ❌ 无法合并，本轮注定失败 |
+
+实测多次轮次里 `page_base & 0x8000` 有 0 也有 1。凡是 1 的轮次，
+无论 burst 多大、顺序多正确，页都不会回到我们手里 ——
+这不是代码 bug，是几何条件不满足。
+
+已在探针里加入该门禁：命中上半时打印明确原因并放弃本轮，
+外部脚本据此重跑。这与参考实现的处理一致。
+
+## 十七、spray 的"预装填"改造
+
+之前 `xattr_spray` 在 DISCARD 之后才 `open(O_CREAT)` 创建文件，
+这些 open 本身要分配 dentry/inode/file，会与 payload 争抢刚释放的块。
+（观测依据：修改前页内容一度变成"另一个活的 mm_struct"，
+说明窗口里有别的东西先拿到了它。）
+
+改成两段式：
+
+- `xattr_spray_arm()`：挂 tmpfs、创建全部 256 个文件、准备 payload
+  —— 全部在 **kill leaker 之前**完成
+- `xattr_spray()`：DISCARD 之后只做 `setxattr`，窗口内零额外分配
+
+探针打印 `[reclaim] order3 spray: armed=1 xattr=N ...` 便于确认。
