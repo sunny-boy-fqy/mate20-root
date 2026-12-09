@@ -51,6 +51,11 @@ mknod -m 666 ttyAMA0 c 204 64
 # kernel prints the linear-map base there at startup, and that base moves on
 # every boot, so it cannot be hard-coded.
 mknod -m 666 kmsg    c 1 11
+# The hwlog_exception misc device (minor 118) is the carrier for the 1288-byte
+# stack write: ioctl(fd, 0xad01, buf) copies our buffer onto the caller's kernel
+# stack at a known depth, which is what lets us rewrite the dangling
+# rt_mutex_waiter.  Root node here so the exploit does not have to mknod it.
+mknod -m 666 hwlog_exception c 10 118
 cd "$OUT"
 
 # --- pack -----------------------------------------------------------------
