@@ -111,3 +111,88 @@ mknod -m 666 hwlog_exception c 10 118
 3. 有了栈地址后构造自洽 fake `rt_mutex`，让 walk 干净走完，
    把两级解引用变成确定性的受限写
 4. 用该写原语改 `cred`（或把 `cred` 指向 `init_cred`）
+
+---
+
+## 七、决定性发现：OOPS 日志本身就打印栈地址
+
+之前整个 spec 卡在"栈地址不可知"：
+
+```
+/proc/<tid>/stack        EPERM
+/proc/<tid>/syscall      EPERM
+stat 的 kstkesp          0
+```
+
+于是"自洽 fake `rt_mutex`"这条设计无法落地，因为 fake `rt_mutex` 要放在
+己方内核栈上，必须知道它的绝对地址。
+
+**但内核自己在 OOPS 里打印了它。** `work/logs/kr-tasks.log`：
+
+```
+Internal error: Oops - BUG: 0 [#1] PREEMPT SMP
+Process exploit (pid: 206, stack limit = 0xffffffc4f76f0000)
+task: ffffffc4f79f0000 task.stack: ffffffc4f76f0000
+sp : ffffffc4f76f3c60
+PC is at rt_mutex_adjust_prio_chain+0x4d8/0x5a0
+```
+
+三个值一次给全：
+
+| 泄露值 | 含义 |
+|---|---|
+| `task: ffffffc4f79f0000` | task_struct 地址 |
+| `task.stack: ffffffc4f76f0000` | **内核栈基址** |
+| `sp: ffffffc4f76f3c60` | 故障时的栈指针 |
+
+`task.stack` 就是 spec 里那个"用户态无法读取"的值。
+
+## 八、两条能力合起来才成立
+
+单看任何一条都不够：
+
+- **只有 OOPS 泄露**：一崩就 panic，读到的地址没机会用（同一 boot 内已死）
+- **只有 `panic_on_oops=0`**：没有信息可读
+
+合起来才成立：`panic_on_oops=0` 让内核在 OOPS 后**继续运行**
+（实测 `work/logs/kr-tasks.log` 里 OOPS 之后仍有 9 条内核日志、
+PID 1 存活），于是同一次 boot 内就能拿这个栈地址去构造 fake `rt_mutex`。
+
+waiter 位置随之确定：
+
+```
+waiter = task.stack + 0x3bf0
+       = 0xffffffc4f76f0000 + 0x3bf0
+       = 0xffffffc4f76f3bf0
+```
+
+配合 1288 字节的 `erecovery_write_event_user` 载体（缓冲区偏移 `0x380`
+正好落在 waiter 上），就能把那个悬空 waiter 改写成任意内容 —— 包括
+让它自指，从而让两级解引用干净走完。
+
+## 九、读小值指针字段的核对
+
+顺带用 `init_task.mm` 验证了完整的读链（`swapper` 的 `mm` 应当为 NULL）：
+
+```
+输入  A = init_task + 0x630        (即 &init_task.mm - 0x10)
+内核  x24 = *(A+0x10) = init_task.mm = NULL
+      x0  = *(NULL + 0x38)  ->  fault
+输出  Unable to handle kernel NULL pointer dereference at virtual address 00000038
+```
+
+`0x38 = 0 + 0x38`，值 0 被正确回显。读原语端到端成立。
+
+限制也要记清：**只能回显小值**（0/1 之类）。大指针会让内核
+`*(P+0x38)` 读成功、`trylock` 不崩，没有任何回显（实测
+`init_task.tasks.next` 走成 `Oops - BUG` 而拿不到值）。
+所以读栈地址不能靠读 `task_struct.stack` 字段，必须靠 OOPS 打印。
+
+## 十、下一步
+
+1. 把"触发一次 OOPS → 从 `/dev/kmsg` 解析 `task.stack`"做成一个函数
+2. 用该栈地址构造自洽 fake `rt_mutex`：让 `*(A+0x10)` 与 `*(A_arg+0x38)`
+   互为引用，全部落在自己栈上
+3. 落到受限写，改 `cred`（或把 `cred` 指向 `init_cred`）
+4. 注意 OOPS 会留下未释放的 rq/pi 锁（实测有 RCU stall），
+   所以整条链要把 OOPS 次数压到最少（理想是 1 次）
