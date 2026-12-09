@@ -306,3 +306,35 @@ init_task:  task=0xffffff800a3f32c0  stack=0xffffff800a3d4000  diff=0x1f2c0
 
 `/dev/hwlog_exception`（misc 118）已加入 initramfs，与 `/dev/kmsg` 一起
 成为 root 可用的两个关键节点。
+
+---
+
+## 十七、栈步长实验的第一种尝试失败（记录以免重复）
+
+`exploit/tools/stack_stride.c` 试图让一个子进程在**内核里**故障，
+好让 OOPS 横幅打印出它的 `task.stack`，然后把多轮结果相减得到步长。
+
+第一版用的故障方式是：
+
+```c
+syscall(__NR_futex, (void *)0xdead0000dead0000ul, FUTEX_WAIT, 0, (void *)1, ...);
+```
+
+结果：
+
+```
+[ss] round 0 no stack line
+（整份日志里 "Unable to handle" / "Internal error" 出现 0 次）
+```
+
+**这不是内核崩溃被吞掉了，而是根本没有崩溃。** `get_futex_key()` 会先
+校验 `uaddr` 是否属于调用者的地址空间，不属于就直接返回 `-EFAULT`，
+压根不会去解引用它。
+
+所以"制造内核故障"必须走已经验证过的载体路径：伪造 `rt_mutex_waiter`
+的 `->lock`，再让 `sched_setattr()` 走进
+`rt_mutex_adjust_prio_chain()`。那条路才会真的解引用我们给的值
+（`kread` 就是这么工作的，崩溃地址精确等于填入值）。
+
+下一版应当把载体逻辑内联进子进程，而不是 `exec` 现有的探针——
+initramfs 里的 `/exploit` 就是当前正在运行的那个二进制，`exec` 它会递归。
