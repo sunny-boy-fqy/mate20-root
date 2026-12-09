@@ -62,9 +62,9 @@ timeout 200 ./toolchain/aarch64--glibc--stable-2020.02-2/bin/aarch64-linux-gdb -
     -ex 'printf "\n--- verdict ---\n"' \
     -ex 'set $got = *(unsigned long *)$target_va' \
     -ex 'printf "page[0]=%#lx expected=%#lx\n", $got, $marker' \
-    -ex 'detach' -ex 'quit' 2>&1 | tail -22 | tee "/tmp/$NAME.rslt"
+    -ex 'detach' -ex 'quit' 2>&1 | tail -22 | tee "work/logs/$NAME.rslt"
 
-GOT=$(grep -ao "page\[0\]=0x[0-9a-f]*" "/tmp/$NAME.rslt" | head -1 | sed 's/.*=//')
+GOT=$(grep -ao "page\[0\]=0x[0-9a-f]*" "work/logs/$NAME.rslt" | head -1 | sed 's/.*=//')
 echo "[mv] page[0]=$GOT marker=$MARKER"
 if [ -n "$GOT" ] && [ "$(printf '%d' "$GOT" 2>/dev/null)" = "$(printf '%d' "$MARKER" 2>/dev/null)" ]; then
     echo "[mv] RESULT: MARKER PRESENT -- our allocation owns the target page"
