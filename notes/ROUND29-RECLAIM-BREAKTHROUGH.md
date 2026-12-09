@@ -273,3 +273,64 @@ slab 最终落到哪里。
    node 链表，再释放目标 slab
 3. 减少 CPU 数量（`-smp 2`）以压缩 per-CPU 链表的分裂程度，
    先验证机制再回到 8 CPU
+
+---
+
+## 十五、`shrink` 是一个有效杠杆（cpu_slabs 19 -> 0）
+
+`echo 1 > /sys/kernel/slab/mm_struct/shrink` 实测有效：
+
+```
+before shrink:  slabs=22 partial=14 objects_partial=392 cpu_slabs=5
+after  shrink:  slabs=22 partial=19 objects_partial=483 cpu_slabs=0
+```
+
+`cpu_slabs` 直接从 5（或 19）降到 **0**，`partial` 从 14 升到 19，
+`objects_partial` 从 392 升到 483。也就是把所有滞留在 per-CPU 链表上的
+partial slab 全部排到了 node partial 链表 —— 这正是 `discard_slab()` 唯
+一会检查的地方。
+
+这一步确实解决了一个真实障碍（此前测到 `cpu_slabs=19, partial=0`，
+19 个 slab 对回收流程完全不可见）。
+
+## 十六、但 DISCARD 只在"目标 slab 自己最后一个对象释放"的瞬间判定
+
+`__slab_free()` 的丢弃检查是**绑定在被释放的那个 slab 上**的：
+
+```c
+if (unlikely(!new.inuse && n->nr_partial >= s->min_partial))
+        goto slab_empty;          /* 对当前正在释放的 page 生效 */
+```
+
+它不会顺带检查 partial 链表上的其它空 slab。
+
+因此顺序必须是：
+
+1. 先把 `nr_partial` 抬高（seed）
+2. 再把 per-CPU 链表排空（`shrink`），确保判定发生在 node 链表语境
+3. **最后**才释放目标 slab 的最后一个对象 —— 只有这一刻才会真正判定它
+
+一旦第 3 步执行完而没有丢弃，之后再怎么 free 都不会再回来看这个 slab。
+之前把 `shrink` 放在 leaker 释放之后，恰好错过了这个时刻。
+
+已把 `shrink` 移到 leaker 释放之前。实测 `sx3.log`：
+`cpu_slabs` 3→0、`partial` 14→19 都符合预期，但 `slabs` 仍是 21 ——
+即目标 slab 的最后一个对象释放时依然没有走到丢弃分支。
+
+## 十七、本轮结束位置
+
+已解决并验证：
+- mm 泄漏（KASLR 下稳定）
+- slab 几何实测（36 对象、896 字节、order-3）
+- `nr_partial` 达标（seed 后实测 14~19 >= min_partial=5）
+- per-CPU 链表排空（shrink，cpu_slabs 19→0）
+- 目标 slab 已被 DISCARD 过一次（`z2.log`，slabs 20→19）
+- spray 进入正确缓存（payload 8160，单批 56~68 个 order-3 slab）
+
+未解决：目标 slab 的丢弃与"我们拿到那块 32 KiB"两件事还不能同时稳定发生。
+`z2` 证明丢弃可行，但同一批设置下多数轮次 `slabs` 不变；
+`shrink` 证明 per-CPU 链表可排空，但排空后目标 slab 仍未在释放瞬间被丢弃。
+
+下一步应当直接测量"目标 slab 最后一个对象释放时，`nr_partial` 的实际值"
+—— 需要在内核里打点（kprobe 或在 `__slab_free` 的丢弃分支上加计数），
+而不是继续从用户态间接推断。
