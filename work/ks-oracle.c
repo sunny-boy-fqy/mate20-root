@@ -30,6 +30,8 @@
 #define KS_PAGE 4096u
 #define JHASH_INITVAL 0xdeadbeefu
 #define MM_STRIDE 896ull
+#define MM_SLAB_BYTES 32768ull   /* order-3 slab: /proc/slabinfo pages/slab=8 */
+#define MM_PER_SLAB 36ull        /* /proc/slabinfo objs/slab */
 #define LINEAR_START 0xffffffc000000000ull
 #define LINEAR_SPAN  0x80000000ull      /* 2 GiB of RAM in the QEMU target */
 
@@ -126,12 +128,20 @@ static int selftest(void)
                        0x7f934f5d14ull, 0x7f934ed7b0ull, 0x7f934f011cull,
                        0x7f934ec498ull, 0x7f934ec988ull, 0x7f934ed3dcull };
     int best = 0;
-    for (uint64_t m = LINEAR_START; m < LINEAR_START + LINEAR_SPAN; m += MM_STRIDE) {
-        uint32_t h0 = ks_hash(m, r[0]);
-        int cnt = 0;
-        for (int i = 0; i < 15; i++)
-            if (ks_hash(m, r[i]) == h0) cnt++;
-        if (cnt > best) best = cnt;
+    /* Walk slab by slab, exactly as ksnitch does.  A flat +896 stride is a
+     * different lattice: 32768 is not a multiple of 896 (36 objects only
+     * occupy 32256 of the 32768 bytes), so a flat walk visits positions no
+     * mm_struct can occupy and misses most that can. */
+    for (uint64_t slab = LINEAR_START; slab + MM_SLAB_BYTES <= LINEAR_START + LINEAR_SPAN;
+         slab += MM_SLAB_BYTES) {
+        for (uint64_t k = 0; k < MM_PER_SLAB; k++) {
+            uint64_t m = slab + k * MM_STRIDE;
+            uint32_t h0 = ks_hash(m, r[0]);
+            int cnt = 0;
+            for (int i = 0; i < 15; i++)
+                if (ks_hash(m, r[i]) == h0) cnt++;
+            if (cnt > best) best = cnt;
+        }
     }
     printf("[3] rejected run         max-consistent=%d/15 : %s\n",
            best, best < 15 ? "PASS" : "FAIL");
@@ -182,18 +192,30 @@ int main(int argc, char **argv)
     }
 
     if (strcmp(argv[1], "agree") == 0) {
+        /* Optional 5th argument: the linear-map base to scan from.  Without it
+         * we use the compile-time PAGE_OFFSET, which is only correct on a boot
+         * that did not relocate the linear map (i.e. with nokaslr).  Pass the
+         * base the kernel printed on its "memory  :" line to check a real
+         * KASLR boot. */
+        uint64_t scan_base = (argc >= 6) ? strtoull(argv[5], NULL, 0)
+                                         : LINEAR_START;
         int *hist = calloc((size_t)n + 1, sizeof(int));
         if (!hist) return 1;
-        for (uint64_t mm = LINEAR_START; mm < LINEAR_START + LINEAR_SPAN;
-             mm += MM_STRIDE) {
-            uint32_t h0 = ks_hash(mm, first);
-            int cnt = 0;
-            for (int i = 0; i < n; i++)
-                if (ks_hash(mm, a[i]) == h0) cnt++;
-            hist[cnt]++;
+        /* Same slab-by-slab lattice as ksnitch (see the note in selftest). */
+        for (uint64_t slab = scan_base; slab + MM_SLAB_BYTES <= scan_base + LINEAR_SPAN;
+             slab += MM_SLAB_BYTES) {
+            for (uint64_t k = 0; k < MM_PER_SLAB; k++) {
+                uint64_t mm = slab + k * MM_STRIDE;
+                uint32_t h0 = ks_hash(mm, first);
+                int cnt = 0;
+                for (int i = 0; i < n; i++)
+                    if (ks_hash(mm, a[i]) == h0) cnt++;
+                hist[cnt]++;
+            }
         }
-        printf("agreement histogram vs pile %#llx over the 2GiB linear map:\n",
-               (unsigned long long)first);
+        printf("agreement histogram vs pile %#llx over %#llx..%#llx:\n",
+               (unsigned long long)first, (unsigned long long)scan_base,
+               (unsigned long long)(scan_base + LINEAR_SPAN));
         for (int c = 0; c <= n; c++)
             if (hist[c]) printf("  %d/%d: %d mm's\n", c, n, hist[c]);
         free(hist);
