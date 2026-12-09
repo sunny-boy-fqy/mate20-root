@@ -1,14 +1,15 @@
-# 当前状态与下一步（第 25 轮结束时）
+# 当前状态与下一步（第 30 轮结束时）
 
-> 本文档取代 `notes/NEXT.md` 的时效性。权威细节见
-> [OFFLINE-STATUS.md](OFFLINE-STATUS.md)，本文只给"现在到哪、下一步做什么"。
+> 本文档取代此前所有 "CURRENT-STATE" 版本。权威细节见
+> [ROUND30-PANIC-OFF-MULTI-LEAK.md](ROUND30-PANIC-OFF-MULTI-LEAK.md)
+> 与 [ROUND29-RECLAIM-BREAKTHROUGH.md](ROUND29-RECLAIM-BREAKTHROUGH.md)。
 
 ---
 
 ## 一句话
 
-**写原语已证实**，但还没把它变成能改 `cred` 的任意写；
-缺的不是技巧，而是"地址已知 ∩ 内容可控"的那个内核对象。
+**写原语的最硬约束"栈地址不可知"已被打破**：`panic_on_oops` 可在运行时
+关掉，OOPS 日志会打印 `task.stack`。剩下的问题是"拿到栈地址的任务会死"。
 
 ---
 
@@ -18,96 +19,60 @@
 |---|---|
 | 原厂内核在 QEMU 跑到用户态 | `work/baseline/qemu-boot-ok.log` |
 | 110 项结构偏移对得上 | `scripts/verify-offsets.py` → 110/110 |
-| `nokaslr` 下 slide=0，vmlinux 符号可直接用 | `notes/GDB-OBSERVATION.md` |
-| gdb 观测基础设施 | `work/gdbwatch2.py`、`work/gdbinject.py` |
-| `-EDEADLK` + 悬空 `pi_blocked_on` | 多轮复现 |
-| **栈上 1288 字节覆盖悬空 waiter** | `exploit/tools/erec_carrier.c` |
-| **内核解引用我们填的 `waiter->lock`** | 三组值 → 三个精确匹配的崩溃地址 |
-| futex 桶计时侧信道 | `exploit/tools/ksnitch.c`，三相确认通过 |
-| KASLR slide | `/proc/kallsyms` 在 uid 2000 下给真实地址 |
+| 线性映射基址（KASLR 下） | `/dev/kmsg` 读 `memory  :` 行 |
+| mm 泄漏（KASLR 下） | KernelSnitch，多轮 4/4、7/7、8/8、12/12 |
+| `-EDEADLK` + 悬空 `pi_blocked_on` | 多轮复现，`requeue=-1 errno=35` |
+| 栈上 1288 字节覆盖悬空 waiter | `exploit/tools/erec_carrier.c` |
+| 内核解引用我们填的 `waiter->lock` | 崩溃地址精确等于填入值 |
+| **`panic_on_oops` 运行时关闭** | `[oo] panic_on_oops now = 0` |
+| **OOPS 后内核继续运行** | OOPS 后仍有 9 条日志、PID 1 存活 |
+| **OOPS 打印 `task.stack`** | `task: ffffffc4f79f0000 task.stack: ffffffc4f76f0000` |
+| 读小值指针字段 | `init_task.mm` → `NULL deref at 0x38` |
 
-## 关键几何（全部实测，不是推算）
+## 关键几何（全部实测）
 
 ```
-rt_mutex_waiter 在 task 自己内核栈的 stack+0x3bf0
-系统调用入口 sp 在 stack+0x3ec0        -> waiter 深度 0x2d0
-rt_mutex_waiter 布局（pahole + 实测）:
-   tree_entry 0x00 | pi_tree_entry 0x18 | task 0x30 | lock 0x38
-   major_prio 0x40 | major_only 0x44 | qos 0x48 | vip_prio 0x4c
-   prio 0x50 | deadline 0x58         size 96
+rt_mutex_waiter 在 stack+0x3bf0，系统调用入口 sp 在 stack+0x3ec0
+rt_mutex_waiter: tree_entry 0x00 | pi_tree_entry 0x18 | task 0x30
+                 lock 0x38 | major_prio 0x40 | ... size 96
 
 erecovery 载体:
-   SyS_ioctl 0x40 + do_vfs_ioctl 0x90 + erecovery_ioctl 0x10 = 0xe0
-   erecovery_write_event_user 帧 0x540, 缓冲区 sp+0x30, 长度 1288
-   缓冲区起点深度 0x5f0 -> 覆盖 [0xe8,0x5f0] -> waiter 在偏移 0x380
+  SyS_ioctl 0x40 + do_vfs_ioctl 0x90 + erecovery_ioctl 0x10 = 0xe0
+  erecovery_write_event_user 帧 0x540, 缓冲区 sp+0x30, 长度 1288
+  缓冲区起点深度 0x5f0 -> waiter 在缓冲偏移 0x380
+
+结构偏移: mm_struct.owner 0x318, mm_struct.start_stack 0x120
+          task_struct.stack 0x20, task_struct.mm 0x640, tasks 0x5f0
+          sizeof(struct page) 0x40, sizeof(mm_struct) 0x360
 ```
 
-## 内核做的两级解引用（写原语的核心）
+## 设备节点（initramfs 已备）
 
 ```
-x24 = *(u64 *)(A + 0x10)      ; A = waiter->lock（我们控制）
-x0  = *(u64 *)(x24 + 0x38)
+/dev/kmsg             c 1 11    读内核日志（含 OOPS 的 task.stack）
+/dev/hwlog_exception  c 10 118  1288 字节栈载体
 ```
 
-要让它不崩、干净走完，需要 A 处内容可控且地址已知。
+## 已经排除的路（不要重复尝试）
 
-## 四类候选，已全部排除
+| 思路 | 结论 |
+|---|---|
+| 静态 `.data`/`.bss` 构造两级解引用链 | 离线扫描 **0 处**（`work/scan_deref.py`） |
+| 从 `task_struct` 地址推算栈地址 | 偏移不固定（0x1f2c0 vs 0x300000） |
+| 读大指针字段 | 只回显小值（0/1）；大指针走成 `Oops - BUG` |
+| 无 OOPS 拿栈地址 | 9 线程运行后日志无 `task.stack` 行 |
+| `/proc/<tid>/stack`、`syscall`、`kstkesp` | 全部 EPERM / 0 |
 
-| 候选 | 地址已知 | 内容可控 | 排除依据 |
-|---|---|---|---|
-| 线程内核栈 | ❌ | ✅ | `/proc/<tid>/{stack,syscall,personality}` 均 EPERM；`stat` 的 `kstkesp`=0 |
-| `add_key` payload | ❌ | ✅ | `/proc/keys` 只给序列号 |
-| `unix_sock` | ✅ | ❌ | 字段全为标量/内核指针 |
-| 静态 `.data` | ✅ | ❌ | 扫 0x408610 字节，满足两级链的 0 处 |
+## 下一步（唯一待验证项）
 
-安全开关：`kptr_restrict=0`、`perf_event_paranoid=3`、`dmesg_restrict=1`、
-`SLAB_FREELIST_RANDOM=y`、`SLAB_MERGE_DEFAULT=y`、`PANIC_ON_OOPS=y`。
+**验证 OOPS 之后创建的线程，其栈地址是否按固定步长排列。**
 
-## 已验证：futex 桶计时侧信道可泄露 `mm`
+若固定 → 一个诱饵线程触发 OOPS 泄露栈地址，就能预测目标线程 T 的栈，
+进而构造自洽 fake `rt_mutex`，把两级解引用变成确定性的受限写。
 
-参考实现（`refs/ghostlock-hlk-al00/exploit/ghost1.c`）不用任何泄露接口，
-而是靠 `KernelSnitch` 侧信道拿 `mm`，再走页回收把 `mm_struct` 那一页换成
-可控的 `AF_UNIX` skb 数据。
+`CONFIG_VMAP_STACK` 未开，栈是线性映射下 `thread_stack` 缓存的
+16 KiB（order-2）slab 对象，步长固定是有希望的。
 
-在 QEMU 的 `nokaslr` 启动中，GDB 直接观察 `hash_futex` 的 key 得到实际
-`current->mm`。同一轮 `ksnitch` 搜索结果与该值完全相同，8/8 个三相确认地址
-命中 pile 桶；另取 48 个预测碰撞地址和 48 个非碰撞地址做交叉检查，结果为
-8/8 慢、48/48 快。可复核日志：
-[ksnitch-qemu-mm-verified.log](/home/fangqiyu/projects/mate20-root/work/logs/ksnitch-qemu-mm-verified.log)
-和 [ksnitch-gdb-mm-verified.log](/home/fangqiyu/projects/mate20-root/work/logs/ksnitch-gdb-mm-verified.log)。
-
-本轮实测：
-
-```
-A: empty=2220ns, pile=75380ns (34.0x), scan 16384 页
-B: pile 拆掉后，确认地址恢复到约 4.1–4.2us
-C: 重建 pile 后，8 个候选升到约 40–67us
-GDB current->mm 与 ksnitch 结果均为 0xffffffc075660e00
-```
-
-QEMU 上 `futex_hashsize=2048`。`ksnitch` 会从 `/proc/slabinfo` 读取 `mm_struct`
-cache 几何，再扫 arm64 高地址区间中的 slab 对象。全区间结束地址用 `0` 表示
-`2^64`，避免 `start + span` 回绕成 0 后搜索被跳过。QEMU 全区间复跑也得到
-`MM_LEAKED=0xffffffc075665780`，见
-[ksnitch-qemu-full-va-range.log](/home/fangqiyu/projects/mate20-root/work/logs/ksnitch-qemu-full-va-range.log)。
-HMA-AL00 的只读 `/proc/slabinfo` 报告 stride 896B、36 objects/slab、8 pages/slab。
-QEMU 的 `slab_class_probe` 发送 64 个 3776B AF_UNIX datagrams 后，`dma-kmalloc-4k`
-active 对象数增加 56，排空后回落；`kmalloc-4k` 计数不变。手机 `/proc/slabinfo`
-也有 `dma-kmalloc-4k` cache。喷射计数应跟踪这个 cache。
-
-## 下一步
-
-1. **[本机可做]** 实现并验证页回收：设备 `/proc/slabinfo` 报告
-   `mm_struct` cache stride 896B / 36 obj / order 3，
-   用 `AF_UNIX` DGRAM 3776B 载荷重占该页。
-2. 把验证过的页内 fake waiter 接入当前 HMA 利用链，继续验证写原语和
-   `cred` 替换。端到端 root 尚未完成。
-3. 完成 QEMU 侧链路后再准备真机验证；本项目当前没有在手机上运行 exploit。
-
-## 方法论备忘（避免重犯）
-
-- 每条结论必须有**对照运行**（去掉输入后必须不同）。
-- 跨运行的地址不能混用（每次 boot 的 mmap / 栈地址都变）。
-- 函数内相对深度 ≠ 入口相对深度，加调用链帧才算。
-- 参考实现的几何参数是按**它的**内核测的，不能照搬
-  （本内核 MCAST 走 `memdup_user`，根本没有栈缓冲）。
+实现要点：把"创建线程"和"触发 OOPS"接进同一个程序
+（`exploit/tools/oops_multi.c` 已有前半部分），
+从 `/dev/kmsg` 读出每个故障任务的 `task.stack` 再比较。
