@@ -223,3 +223,53 @@ mm slabs 20 -> 20 -> 19
 下一步需要把"丢弃"与"spray"之间的间隙压到最小，
 并显式检查伙伴系统 order-3 链表的行为（`/proc/pagetypeinfo` 可按迁移类型
 和阶数给出空闲块计数，可用它判断合并是否发生）。
+
+---
+
+## 十三、新的关键发现：`cpu_slabs` 才是真正的阻塞
+
+用 sysfs 逐轮记录后，两类运行的差别非常清楚：
+
+| 运行 | cpu_slabs | partial | 结果 |
+|---|---|---|---|
+| `z2`（成功丢弃） | 4 | **14** | `slabs 20 -> 19` |
+| `po5`（未丢弃） | **19** | **0** | `slabs 22 -> 22` |
+| `po8`（未丢弃） | 3 | 14 | `slabs 21 -> 21` |
+
+`cpu_slabs=19, partial=0` 的含义是：19 个 slab 全部滞留在
+**per-CPU partial 链表**里，node partial 链表是空的。
+`discard_slab()` 只处理 node partial 链表上的空 slab，
+所以这些 slab 永远不会被回收 —— 与被释放对象多少无关。
+
+`put_cpu_partial()` 会把 partial slab 先挂到当前 CPU 的链表，
+只有当该链表的 `pobjects` 超过 `cpu_partial`（本内核 = 13）时，
+才调用 `__unfreeze_partials()` 把它们移到 node partial 链表。
+8 个 CPU 各有一份这样的链表，所以"在哪个 CPU 上释放"直接决定
+slab 最终落到哪里。
+
+这解释了为什么同样是 `partial=14`，`z2` 能丢弃而 `po8` 不能：
+前者 `cpu_slabs=4`（大部分已在 node 链表上），后者 `cpu_slabs=3` 但
+目标 slab 恰好不在那 14 个里。
+
+## 十四、本轮结束时的确切位置
+
+已经打通并有日志证据的环节：
+
+1. **mm 泄漏**（KASLR 开启下）—— 多次 `MM_LEAKED`，约束全中
+2. **目标 slab 定位** —— 实测 36 对象/slab，`objects_in_slab` 与缓存一致
+3. **`nr_partial` 达标** —— seed 释放后实测 `partial=14 >= min_partial=5`
+4. **目标 slab 被 DISCARD** —— `z2.log`：`total_objects 720->684`（少 36，
+   正好一个 slab）、`slabs 20->19`、`partial 14->13` 三项互证
+5. **spray 进入正确缓存** —— payload 8160 后 `kmalloc-8k` 单批增 56~68 个 slab
+
+尚缺：**spray 拿到的不是目标那块 32 KiB**。
+当前证据指向 per-CPU partial 链表（`cpu_slabs` 高时目标 slab 根本
+进不了 node 链表，也就谈不上被丢弃后重新分配）。
+
+下一步的三个具体方向：
+1. 把释放动作**固定在同一 CPU**（当前只 pin 了父进程，而 `post`/seed 的
+   对象是在各自子进程退出时释放的，落在不同 CPU 上）
+2. 用 `echo 1 > /sys/kernel/slab/mm_struct/shrink` 强制把 CPU 链表排空到
+   node 链表，再释放目标 slab
+3. 减少 CPU 数量（`-smp 2`）以压缩 per-CPU 链表的分裂程度，
+   先验证机制再回到 8 CPU
