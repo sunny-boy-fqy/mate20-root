@@ -410,3 +410,41 @@ if (mode_ionfull && (page_base & 0x8000)) {
 - `xattr_spray()`：DISCARD 之后只做 `setxattr`，窗口内零额外分配
 
 探针打印 `[reclaim] order3 spray: armed=1 xattr=N ...` 便于确认。
+
+---
+
+## 十八、`/proc/<pid>/mem` 的引用语义（一个反复搞错的点）
+
+`fs/proc/base.c: proc_mem_open()`：
+
+```c
+if (!IS_ERR_OR_NULL(mm)) {
+        /* ensure this mm_struct can't be freed */
+        mmgrab(mm);          /* mm_count++ */
+        /* but do not pin its memory */
+        mmput(mm);           /* mm_users-- ，抵消 mm_access 里的 get_task_mm */
+}
+```
+
+净效果：打开 `/proc/<pid>/mem` **只增加 `mm_count`，不持有 `mm_users`**。
+于是释放时机取决于进程是否还活着：
+
+| 步骤 | mm_users | mm_count | mm 是否存活 |
+|---|---|---|---|
+| 进程存活，未开 fd | ≥1 | ≥1 | 是 |
+| 打开 mem_fd | ≥1 | 2 | 是 |
+| **杀进程**（exit_mm → mmput） | 0 | 1 | **仍是**（fd 撑着） |
+| 关闭 mem_fd | 0 | 0 | 释放 |
+
+所以：
+
+- **进程活着时关 fd，什么都不会释放**（只掉 mm_count）
+- 进程死后关 fd，才会真正释放 mm_struct
+
+我一开始写的是"先关 fd 再杀进程"，那一步什么都没释放，
+`mm slabs` 自然纹丝不动。正确顺序是 **kill → reap → close**。
+
+同理，逐个关 fd 而不是一次性关闭，是为了让每次 free 成为独立事件：
+SLUB 对 mm_struct（size 896）的 `cpu_partial` 是 13，
+一次性释放 34 个对象会让目标 slab 停在 per-CPU frozen 链表上，
+而 frozen slab 直接跳过 discard 判定。
