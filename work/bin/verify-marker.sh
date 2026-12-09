@@ -17,6 +17,15 @@ LOG="work/logs/$NAME.log"
 rc=0
 
 rm -f "$LOG"
+# The gdbstub port must be free before QEMU starts: a previous run that was
+# killed rather than reaped leaves it bound, and QEMU then exits immediately with
+# "Failed to find an available port", producing a 2-line log that looks like a
+# probe failure.  Wait for it instead of failing.
+for _ in $(seq 1 30); do
+    ss -tln 2>/dev/null | grep -q ':1247 ' || break
+    sleep 2
+done
+
 QEMU_DEBUG=1 bash scripts/run-exploit.sh exploit/build/mm_reclaim_probe "$NAME" 900 \
     0xffffffc000000000,0xffffffc080000000 >"work/logs/$NAME.out" 2>&1 &
 QP=$!
@@ -74,5 +83,11 @@ else
     rc=1
 fi
 kill $QP 2>/dev/null
+wait $QP 2>/dev/null
+# Give the stub a moment to release the port before the next attempt.
+for _ in $(seq 1 10); do
+    ss -tln 2>/dev/null | grep -q ':1247 ' || break
+    sleep 1
+done
 echo "[mv] done rc=$rc"
 exit $rc

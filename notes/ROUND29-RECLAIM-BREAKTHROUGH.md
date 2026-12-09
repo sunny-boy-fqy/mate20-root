@@ -107,3 +107,56 @@ payload 从来没进过我们依赖的那个缓存。
 | spray 进入正确缓存 | ✅ 已修复（8160） |
 | 目标 slab 被 DISCARD | ✅ 已观测（20→19） |
 | 目标页被 spray 拿到 | ⬜ 待命中（需 bit15=0 且 spray 恰好取到该块） |
+
+---
+
+## 七、首次拿到 DISCARD 的完整因果证据
+
+`work/logs/h3.log` 是本轮证据最完整的一次：
+
+```
+[reclaim] before free:          node-partial slabs=21 objects=651 partial=14
+[reclaim] after seed/pre free:  node-partial slabs=21 objects=651 partial=14
+[reclaim] after leaker release: node-partial slabs=20 objects=616 partial=13
+[reclaim] order3 spray: armed=1 xattr=256
+[reclaim] after spray:          node-partial slabs=20 objects=616 partial=13
+[reclaim] mm slabs 21 -> 21 -> 20
+```
+
+算术完全自洽：目标 slab 有 36 个对象（boundary 1 + pre 34 + leaker 1），
+全部释放后 `inuse` 归零；`slabs` 21→20（该 slab 从缓存消失）、
+`objects` 651→616（-35，正是该 slab 上空闲对象的数量）、
+`partial` 14→13。即**目标 32 KiB 块被 `discard_slab()` 还给了伙伴系统**。
+
+也就是说回收链的前半段（泄漏 → 定位 → 清空 → 丢弃）已经打通。
+
+## 八、DISCARD 需要一个额外的 free 事件来推进
+
+对比两类运行：
+
+| 序列 | 结果 |
+|---|---|
+| kill leaker → 读 /proc/slabinfo → spray | `slabs 21 -> 20`（丢弃发生） |
+| kill leaker → 直接 spray | `slabs 22 -> 22`（停在 partial 链表上） |
+
+`discard_slab()` 只在 `__slab_free()` 内部被调用。目标 slab 变空的那一刻若
+`nr_partial` 已经达标，会当场丢弃；否则它只是挂在 partial 链表上，
+**除非再来一次 free 事件重新走同一段代码**，否则不会有人再看它一眼。
+
+而如果我们直接开始 spray，那是**分配**——伙伴系统不会因此丢掉这个空 slab，
+SLUB 反而会把它从 partial 摘下来复用，页又回到 mm_struct 手里。
+
+所以：在 spray 之前主动制造一次 `mm_struct` 的对象释放（关闭一个仍然打开的
+seed fd）。实测 `n2.log` 因此得到 `mm slabs 22 -> 22 -> 21`。
+
+## 九、仍然缺的一步
+
+丢弃成功 ≠ 我们拿到页。目标块归还伙伴系统后，spray 要抢在别人之前命中它：
+
+- 56 次 `setxattr` 会新开 56 个 order-3 slab（`kmalloc-8k` 从 ~30 涨到 ~86），
+  这些新 slab 从伙伴系统的 order-3 链表取块
+- 目标块刚被 `__free_pages(order=3)` 放回该链表，正常情况下应排在链表头部附近
+- 但 `nudge` 那次 `mm slabs` 降到 21 后 marker 依然没出现，
+  说明取到的不是目标块 —— 或目标块与相邻空块合并成了更高阶
+
+这一点尚未解决，是本轮结束时的确切位置。
