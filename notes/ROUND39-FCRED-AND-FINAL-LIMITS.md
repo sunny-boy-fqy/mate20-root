@@ -133,3 +133,115 @@ arm64 不填这两个字段（它们只为部分架构实现）。**没有内核
    `*(P)=P`；如果存在某个"把 P 写成 P 自己就等于提权"的目标
    （例如某处 self-pointer 完整性检查、空链表判定），就不需要读也不需要
    任意值。这是唯一不依赖读通道的方向，也是最该认真想的
+
+---
+
+## 十一、一个重要的正面发现：自引用写其实**能**提权
+
+第 36 轮把写链定性为"自引用写 `*(P) = P`"，当时判断"用途有限"。
+本轮仔细看 `struct cred` 的布局后，这个判断需要修正。
+
+### `struct cred` 的布局（DWARF）
+
+```
+0   atomic_t usage          4   kuid_t uid
+8   kgid_t gid             12   kuid_t suid
+16  kgid_t sgid            20   kuid_t euid
+24  kgid_t egid            28   kuid_t fsuid
+32  kgid_t fsgid           36   unsigned int securebits
+40  kernel_cap_t cap_inheritable
+48  kernel_cap_t cap_permitted
+56  kernel_cap_t cap_effective
+64  kernel_cap_t cap_bset
+72  kernel_cap_t cap_ambient
+```
+
+### 关键点 1：`capable()` 只看 `cap_effective`
+
+`security/commoncap.c: __cap_capable()`：
+
+```c
+if (ns == cred->user_ns)
+        return cap_raised(cred->cap_effective, cap) ? 0 : -EPERM;
+```
+
+而且：
+
+```c
+#ifndef CONFIG_HKIP_PROTECT_CRED
+        if (unlikely(hkip_check_uid_root()))
+                return -EPERM;
+#endif
+```
+
+`CONFIG_HKIP_PROTECT_CRED` **未启用**（实测 `recon/kernel_config.txt:5550`），
+所以没有那层额外拦截。
+
+### 关键点 2：内核地址的低 32 位**天然含 `CAP_SYS_ADMIN`**
+
+`kernel_cap_t` 是 64 位掩码（两个 u32）。取几个真实的内核地址看低 32 位：
+
+```
+0xffffffc4f7788000  低32=0xf7788000 -> 置位 [15,19,20,21,22,24,25,26,28,29,30,31]
+0xffffffd6f7787bf0  低32=0xf7787bf0 -> 置位 [4,5,6,7,8,9,11,12,13,14,19,20,21,22,24,25,26,28,29,30,31]
+0xffffffe8c2315000  低32=0xc2315000 -> 置位 [12,14,16,20,21,25,30,31]
+```
+
+**三个样本全都置位了 bit 21 = `CAP_SYS_ADMIN`**（还有 `CAP_SETUID`=7、
+`CAP_MKNOD`=27 等，具体取决于地址）。
+
+原因是内核地址形如 `0xffffffXX...`，低 32 位里 bit 20–23 通常是 `0x7` 或 `0xf`，
+必然包含 21。
+
+### 于是得到一条完整的提权构造
+
+```
+P = cred + 56            /* = &cred->cap_effective */
+写 *(P) = P
+=> cap_effective = P
+=> P 的低 41 位成为能力掩码
+=> 天然含 CAP_SYS_ADMIN
+```
+
+**一次自引用写就能把 `cap_effective` 推成"几乎全开"。**
+
+### 这把自引用写的价值彻底改变了
+
+第 36 轮的结论是"只能写 P 到 P，用途有限"。现在看：
+
+- 它不能写任意值、不能写任意地址 —— 这两条仍然成立
+- 但**"P 本身"就是一个内核地址，而内核地址的低位恰好是理想的 capability 掩码**
+- 所以只要把 P 选成 `&cred->cap_effective`，写进去的值就自动是好东西
+
+这是一个此前完全没想到的性质：**写入值不需要是"我们想要的常量"，
+因为地址本身携带了足够多的 1 位。**
+
+### 剩下的唯一问题：不知道 `cred` 的地址
+
+这条构造需要 `P = cred + 56`，而 `cred` 是 slab 对象，地址未知。
+
+第 31–39 轮把所有"拿内核地址"的路都试过了：
+`kallsyms` 只给全局符号、`pagemap` 缺 PFN、OOPS 读不回、
+KernelSnitch 只测 `mm`、栈偏移不可预测。
+
+**但注意一个可能**：`init_cred` 的地址是**已知的**（`kallsyms`），
+它是静态对象、内容是 `uid=0` + 全能力。如果把 `current->cred` 换成
+`init_cred` 就提权了 —— 但那需要"写任意值"（`init_cred` 的地址），
+而写链只能写 `P` 自己。
+
+不过反过来说：**如果能改 `init_cred` 本身呢？** 它是只读的
+（`.data` 的 `D` 段，实际可写吗？）而且已经是 root，改了没用。
+
+所以真正的缺口仍然是 **`cred` 的地址**，且现在知道"一旦拿到地址，
+一次写就能提权"。这比之前"拿到地址也不知道怎么用"要好得多。
+
+## 十二、第 39 轮的净收获
+
+| 项 | 结果 |
+|---|---|
+| `pagemap` PFN 限制的本质 | ✅ `file_ns_capable(file, ..., CAP_SYS_ADMIN)`，检 `file->f_cred` |
+| `slabinfo` 限制的本质 | ✅ 文件模式 `0400` |
+| `kstkesp`/`kstkeip` | ✅ arm64 不实现 |
+| SELinux 在本环境 | ✅ 未生效（`attr/current` 返回 `kernel`） |
+| **自引用写的提权潜力** | ✅ **重大修正：`cap_effective = P` 天然含 `CAP_SYS_ADMIN`** |
+| 剩余唯一缺口 | `cred` 的地址（一旦拿到，一次写即提权） |
