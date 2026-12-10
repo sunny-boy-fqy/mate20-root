@@ -159,3 +159,55 @@ initramfs 里**本来就**有 `/dev/hwlog_exception`（`mknod -m 666`，
 原则上可以二分搜索内核地址空间。但这需要内核地址参与哈希，
 而 ste 的地址是我们自己 mmap 的 —— 目前的设计只反推 `mm`。
 值得重新审视能否把待测地址从"用户页地址"换成"内核地址"。
+
+## 九、KernelSnitch 能否扩展到内核地址（结论：不能）
+
+第 8 节末尾提到一个待试方向："KernelSnitch 的哈希输入是 `(mm, address)`，
+若能把待测地址从用户页换成内核地址，原则上可二分搜索内核地址空间。"
+
+读了 `kernel/futex.c: get_futex_key()` 之后这条路被明确堵死：
+
+```c
+address -= key->both.offset;
+
+if (unlikely(!access_ok(rw, uaddr, sizeof(u32))))   /* 用户地址范围检查 */
+        return -EFAULT;
+
+if (!fshared) {                                     /* FUTEX_PRIVATE_FLAG */
+        key->private.mm = mm;
+        key->private.address = address;
+        get_futex_key_refs(key);
+        return 0;                                   /* 不查页表 */
+}
+```
+
+两点关键事实：
+
+1. **私有 futex 只做 `access_ok` 就返回，完全不查页表** —— 所以
+   `address` 可以是一个**尚未映射**的用户地址（这正是 KernelSnitch
+   能"探测"任意用户地址同桶的前提）。
+2. 但 `access_ok` 在 arm64 上是 `__range_ok(addr, size)`，它拿
+   `current_thread_info()->addr_limit`（用户态 = `TASK_SIZE`）做上界比较。
+   **内核地址直接越界，返回 `-EFAULT`，哈希根本不会发生。**
+
+所以内核地址无法进入 `jhash2` 的输入，KernelSnitch 只能反推 `mm`，
+无法用于搜索内核地址空间。这条路到此为止。
+
+## 十、第 34 轮净结论
+
+本轮做的是**校准**，而不是又一层"突破"：
+
+1. **查清了真实威胁模型**（uid 2000）下哪些原语还活着。
+   结论：载体设备、`ioctl(0xad01)`、`/proc/kallsyms`、纯 futex、
+   KernelSnitch（mm 泄漏）都活着；`/dev/kmsg`、`pagemap`、
+   `/proc/*/stack`、`slabinfo`、`shrink`、`panic_on_oops` 写全部死掉。
+2. **收回了第 33 轮"线性别名"那条突破的实战价值**（机制为真、但用不了），
+   同时保留了它带来的认识：写链语义、断言可满足。
+3. **用一次不崩模式证明了写原语确实执行**（`*(target+0x20)==A` 时
+   walk 走完、零 OOPS）。
+4. **排除了 KernelSnitch 扩展到内核地址的可能**（`access_ok` 挡死）。
+
+至此，"内容可控的内核地址"仍然只能来自内核栈，而栈地址的取得方式
+在 uid 2000 下只剩侧信道一条路，且已确认 futex 侧信道不适用。
+
+**这是一个真实的卡点，需要新的想法，而不是继续跑实验。**
