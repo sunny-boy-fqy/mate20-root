@@ -168,3 +168,80 @@ C2 走的是 `else if (ret)` 分支，**从来没有被加进 `wake_q`**。
 下一轮的唯一目标：**让 `sched_setattr` 真正走进 `rt_mutex_adjust_prio_chain`**。
 最可能的原因是我在第 4 节列的第 1 条 —— 超时路径把状态修好了，
 所以要让 C2 以 `-EDEADLK` 而不是 `-ETIMEDOUT` 返回。
+
+---
+
+## 六、追加：矛盾点已经明确 —— 悬空和"醒来"是两件互斥的事
+
+第 4 节列的第 1 条假设本轮查实了**一半**，并且暴露出一个真正的矛盾。
+
+### 6.1 超时路径确实会修复 `pi_blocked_on`
+
+`futex_wait_requeue_pi()` 的收尾（`kernel/futex.c`）：
+
+```c
+debug_rt_mutex_free_waiter(&rt_waiter);
+/*
+ * Fixup the pi_state owner and possibly acquire the lock if we
+ * haven't already.
+ */
+res = fixup_owner(uaddr2, &q, !ret);
+if (res)
+        ret = (res < 0) ? res : 0;
+/* Unqueue and drop the lock. */
+unqueue_me_pi(&q);
+```
+
+而 `fixup_owner()` 在几种情况下都会调到 `fixup_pi_state_owner()`：
+
+```c
+if (q->pi_state->owner != current)
+        return fixup_pi_state_owner(uaddr, q, current);
+...
+if (WARN_ON_ONCE(rt_mutex_owner(&q->pi_state->pi_mutex) == current))
+        return fixup_pi_state_owner(uaddr, q, current);
+```
+
+`fixup_pi_state_owner()` 会重新建立 owner 关系。**所以 C2 以 `-ETIMEDOUT`
+返回时，那个悬空的 `pi_blocked_on` 已经被收拾干净了。**
+
+这就解释了 v4 的实测现象：`C2 survived`、零 OOPS、`panic` 没变 ——
+因为等到 C2 执行 `sched_setattr` 的时候，悬空指针早就不存在了。
+
+### 6.2 矛盾就在这里
+
+- **悬空**只由 `rt_mutex_start_proxy_lock()` 的失败路径产生
+  （`rtmutex.c:1847`），而这条路径**在第三方 R 的上下文里**执行，
+  被清的却是 **R 自己的** `pi_blocked_on`，受害任务 C2 的字段被留下来悬空
+- **但 C2 完全不知道这件事**：它仍在 `futex_wait_requeue_pi()` 里睡着，
+  没有任何人把它从等待队列里唤醒（第 3 节已说明它没进 `wake_q`）
+- C2 唯一的出路是**超时**，而超时路径**必然**会调 `fixup_owner()`
+  把悬空修好
+
+也就是说：**"被留下悬空"和"能醒来继续执行"目前是互斥的。**
+
+### 6.3 这三条出路
+
+要让 C2 既保留悬空、又能继续执行，只有三种可能：
+
+1. **让 C2 不是通过超时醒来，而是被别的东西唤醒**
+   —— 例如另一个 `FUTEX_UNLOCK_PI` 或 `FUTEX_WAKE` 把它从队列里弄出来。
+   但如果它被正常唤醒，`fixup_owner()` 同样会跑。
+2. **让 C2 在悬空产生之后、但超时之前就被杀死/打断**，然后由一个
+   *同栈*的新线程接手 —— 这条回到第 41 轮的"栈复用"思路，
+   但要求新线程拿到同一块 `thread_stack`。
+3. **根本不用 `sched_setattr` 去触发 walk**，而是找一个内核会**自动**
+   对当前任务走 `rt_mutex_adjust_prio_chain` 的时机。
+   例如 C2 醒来后立刻去拿另一把 PI 锁 —— 那时内核会遍历它的
+   `pi_blocked_on` 链。而"醒来后去拿锁"这个动作可以发生在
+   `fixup_owner()` 之前吗？不能，因为恢复用户态代码已经是之后的事了。
+
+第 3 条是最值得试的：`fixup_owner()` 修的是 `pi_state` 的 owner 关系，
+**但它是否一定把 `task->pi_blocked_on` 置回 NULL**，还需要直接核对
+`fixup_pi_state_owner()` 的函数体。如果它只改 `pi_state->owner`
+而不管 `pi_blocked_on`，那悬空其实**仍然存在**，
+那么 v4 里 walk 没触发的真正原因就在别处（比如 `sched_setattr` 的路径）。
+
+**这是下一轮要做的第一件事：把 `fixup_pi_state_owner()` 读到底，
+确认它到底动没动 `pi_blocked_on`。**
+这决定了整条路线是否还成立。
