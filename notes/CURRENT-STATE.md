@@ -21,7 +21,9 @@
 | 执行环境 | **仅本机 QEMU 虚拟机**（TCG，`-machine virt -cpu cortex-a76 -smp 8 -m 2048`） |
 | 不涉及 | 真机刷写、分区修改、固件/二进制分发、bootloader 解锁 |
 | 内核来源 | 华为已公开的 GPL 源码包，本机重新编译 |
-| 用途 | 漏洞分析与防御研究；研究自己的设备 |
+| 用途 | 分析漏洞成因、给出检测与加固建议；研究自己的设备 |
+| 产出重心 | 防御性结论（[SECURITY-IMPACT.md](SECURITY-IMPACT.md)）；沙箱复现只用于验证这些结论 |
+| 明确不做 | 不针对第三方系统；不发布面向任意设备的成品工具；不涉及持久化/恶意载荷 |
 
 ---
 
@@ -104,6 +106,7 @@ QEMU_DEBUG=1 TIMEOUT=800 bash scripts/run-exploit.sh ...
 
 1. **[EVIDENCE.md](EVIDENCE.md)** —— 所有实测结论与证据路径
 2. **[OPEN-PROBLEMS.md](OPEN-PROBLEMS.md)** —— 未解问题与待验证假设
-3. **[PORTING.md](PORTING.md)** —— 参考实现哪些能抄、哪些不能
-4. **[CVE-2025-38352-TRANSPLANT.md](CVE-2025-38352-TRANSPLANT.md)** —— 早期移植笔记
-5. `notes/ROUND*.md` —— 历史过程记录（结论已被 EVIDENCE 取代，仅备查）
+3. **[SECURITY-IMPACT.md](SECURITY-IMPACT.md)** —— 影响、检测特征、加固建议（防御性产出）
+4. **[PORTING.md](PORTING.md)** —— 参考实现哪些能抄、哪些不能
+5. **[CVE-2025-38352-TRANSPLANT.md](CVE-2025-38352-TRANSPLANT.md)** —— 早期移植笔记
+6. `notes/ROUND*.md` —— 历史过程记录（结论已被 EVIDENCE 取代，仅备查）

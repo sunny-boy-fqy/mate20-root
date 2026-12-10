@@ -9,6 +9,7 @@
 | **[EVIDENCE.md](EVIDENCE.md)** | 全部实测结论与证据路径（含 22 条已排除路径） |
 | **[OPEN-PROBLEMS.md](OPEN-PROBLEMS.md)** | 未解问题、根因分析、待验证假设、需要外部输入的问题 |
 | **[PORTING.md](PORTING.md)** | 参考实现哪些能抄、哪些不能（`HW_FUTEX_PI` 与 futex 键序） |
+| **[SECURITY-IMPACT.md](SECURITY-IMPACT.md)** | 漏洞影响、可达条件、检测特征、加固建议 |
 
 ## 参考资料
 
@@ -45,3 +46,4 @@ CURRENT-STATE / EVIDENCE 为准**，历史文档仅作过程备查。
 | 参考实现能不能直接抄 | [PORTING.md](PORTING.md) |
 | 哪些路已经排除了 | [EVIDENCE.md](EVIDENCE.md) §六 |
 | 关键偏移是多少 | [EVIDENCE.md](EVIDENCE.md) §五 |
+| 这个漏洞怎么检测/怎么修 | [SECURITY-IMPACT.md](SECURITY-IMPACT.md) §3–§4 |

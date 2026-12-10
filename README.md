@@ -14,8 +14,9 @@
 | 设备 | 自有设备；内核来自华为已公开的 GPL 源码包，本机重新编译 |
 | 运行环境 | 只在本机 QEMU 虚拟机内运行，不接触实体设备 |
 | 不涉及 | 真机刷写、分区/bootloader 修改、固件或二进制分发 |
-| 用途 | 漏洞机理分析与防御研究（研究自己持有的设备） |
-| 产出物 | 复现程序、偏移回归脚本、实测证据与文档 |
+| 用途 | 分析 CVE-2026-43499 的成因并给出加固建议（研究对象为自己持有的设备） |
+| 产出物 | ① 影响/检测/加固建议（[notes/SECURITY-IMPACT.md](notes/SECURITY-IMPACT.md)）<br>② 偏移回归脚本与实测证据<br>③ 沙箱内的复现环境 |
+| 明确不做 | 不针对任何第三方系统；不发布可直接用于任意设备的成品工具；不涉及持久化或恶意载荷 |
 
 ---
 
@@ -38,6 +39,7 @@
 **实测证据**：[notes/EVIDENCE.md](notes/EVIDENCE.md)
 **未解问题**：[notes/OPEN-PROBLEMS.md](notes/OPEN-PROBLEMS.md)
 **移植差异**：[notes/PORTING.md](notes/PORTING.md)
+**影响与加固**：[notes/SECURITY-IMPACT.md](notes/SECURITY-IMPACT.md)
 
 ---
 
