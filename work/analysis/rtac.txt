@@ -1,0 +1,373 @@
+
+build/kout-arm64/vmlinux:     file format elf64-littleaarch64
+
+
+Disassembly of section .text:
+
+ffffff800811e3b0 <rt_mutex_adjust_prio_chain>:
+ffffff800811e3b0:	a9b27bfd 	stp	x29, x30, [sp, #-224]!
+ffffff800811e3b4:	910003fd 	mov	x29, sp
+ffffff800811e3b8:	a90153f3 	stp	x19, x20, [sp, #16]
+ffffff800811e3bc:	aa0003f3 	mov	x19, x0
+ffffff800811e3c0:	d0011760 	adrp	x0, ffffff800a40c000 <not_preferred+0x10>
+ffffff800811e3c4:	9123a000 	add	x0, x0, #0x8e8
+ffffff800811e3c8:	a9025bf5 	stp	x21, x22, [sp, #32]
+ffffff800811e3cc:	f0014076 	adrp	x22, ffffff800a92d000 <g_trans_qos_lock>
+ffffff800811e3d0:	910b02d6 	add	x22, x22, #0x2c0
+ffffff800811e3d4:	aa0403f5 	mov	x21, x4
+ffffff800811e3d8:	a90363f7 	stp	x23, x24, [sp, #48]
+ffffff800811e3dc:	aa0403f7 	mov	x23, x4
+ffffff800811e3e0:	aa0303f8 	mov	x24, x3
+ffffff800811e3e4:	a9046bf9 	stp	x25, x26, [sp, #64]
+ffffff800811e3e8:	2a0103fa 	mov	w26, w1
+ffffff800811e3ec:	a90573fb 	stp	x27, x28, [sp, #80]
+ffffff800811e3f0:	f90033e2 	str	x2, [sp, #96]
+ffffff800811e3f4:	b9006fff 	str	wzr, [sp, #108]
+ffffff800811e3f8:	a90717e0 	stp	x0, x5, [sp, #112]
+ffffff800811e3fc:	52800020 	mov	w0, #0x1                   	// #1
+ffffff800811e400:	b9006be0 	str	w0, [sp, #104]
+ffffff800811e404:	f9403be0 	ldr	x0, [sp, #112]
+ffffff800811e408:	b9406fe1 	ldr	w1, [sp, #108]
+ffffff800811e40c:	b9400000 	ldr	w0, [x0]
+ffffff800811e410:	11000421 	add	w1, w1, #0x1
+ffffff800811e414:	b9006fe1 	str	w1, [sp, #108]
+ffffff800811e418:	6b01001f 	cmp	w0, w1
+ffffff800811e41c:	5400172b 	b.lt	ffffff800811e700 <rt_mutex_adjust_prio_chain+0x350>  // b.tstop
+ffffff800811e420:	9125d274 	add	x20, x19, #0x974
+ffffff800811e424:	52800c79 	mov	w25, #0x63                  	// #99
+ffffff800811e428:	14000008 	b	ffffff800811e448 <rt_mutex_adjust_prio_chain+0x98>
+ffffff800811e42c:	f9401f7c 	ldr	x28, [x27, #56]
+ffffff800811e430:	aa1c03e0 	mov	x0, x28
+ffffff800811e434:	9452232f 	bl	ffffff80095a70f0 <_raw_spin_trylock>
+ffffff800811e438:	35000820 	cbnz	w0, ffffff800811e53c <rt_mutex_adjust_prio_chain+0x18c>
+ffffff800811e43c:	aa1403e0 	mov	x0, x20
+ffffff800811e440:	9452227c 	bl	ffffff80095a6e30 <_raw_spin_unlock_irq>
+ffffff800811e444:	d503203f 	yield
+ffffff800811e448:	aa1403e0 	mov	x0, x20
+ffffff800811e44c:	94522199 	bl	ffffff80095a6ab0 <_raw_spin_lock_irq>
+ffffff800811e450:	f944ce7b 	ldr	x27, [x19, #2456]
+ffffff800811e454:	b400131b 	cbz	x27, ffffff800811e6b4 <rt_mutex_adjust_prio_chain+0x304>
+ffffff800811e458:	b40000b7 	cbz	x23, ffffff800811e46c <rt_mutex_adjust_prio_chain+0xbc>
+ffffff800811e45c:	f94033e0 	ldr	x0, [sp, #96]
+ffffff800811e460:	f9400c00 	ldr	x0, [x0, #24]
+ffffff800811e464:	f27ff81f 	tst	x0, #0xfffffffffffffffe
+ffffff800811e468:	54001260 	b.eq	ffffff800811e6b4 <rt_mutex_adjust_prio_chain+0x304>  // b.none
+ffffff800811e46c:	f9401f60 	ldr	x0, [x27, #56]
+ffffff800811e470:	eb18001f 	cmp	x0, x24
+ffffff800811e474:	54001201 	b.ne	ffffff800811e6b4 <rt_mutex_adjust_prio_chain+0x304>  // b.any
+ffffff800811e478:	b4000155 	cbz	x21, ffffff800811e4a0 <rt_mutex_adjust_prio_chain+0xf0>
+ffffff800811e47c:	f944c260 	ldr	x0, [x19, #2432]
+ffffff800811e480:	b40011a0 	cbz	x0, ffffff800811e6b4 <rt_mutex_adjust_prio_chain+0x304>
+ffffff800811e484:	f944c660 	ldr	x0, [x19, #2440]
+ffffff800811e488:	d1006000 	sub	x0, x0, #0x18
+ffffff800811e48c:	eb0002bf 	cmp	x21, x0
+ffffff800811e490:	54000080 	b.eq	ffffff800811e4a0 <rt_mutex_adjust_prio_chain+0xf0>  // b.none
+ffffff800811e494:	7100075f 	cmp	w26, #0x1
+ffffff800811e498:	540010e1 	b.ne	ffffff800811e6b4 <rt_mutex_adjust_prio_chain+0x304>  // b.any
+ffffff800811e49c:	b9006bff 	str	wzr, [sp, #104]
+ffffff800811e4a0:	a9087fff 	stp	xzr, xzr, [sp, #128]
+ffffff800811e4a4:	a9097fff 	stp	xzr, xzr, [sp, #144]
+ffffff800811e4a8:	a90a7fff 	stp	xzr, xzr, [sp, #160]
+ffffff800811e4ac:	a90b7fff 	stp	xzr, xzr, [sp, #176]
+ffffff800811e4b0:	a90c7fff 	stp	xzr, xzr, [sp, #192]
+ffffff800811e4b4:	a90d7fff 	stp	xzr, xzr, [sp, #208]
+ffffff800811e4b8:	b4000f93 	cbz	x19, ffffff800811e6a8 <rt_mutex_adjust_prio_chain+0x2f8>
+ffffff800811e4bc:	aa1303e0 	mov	x0, x19
+ffffff800811e4c0:	9402e174 	bl	ffffff80081d6a90 <get_task_qos>
+ffffff800811e4c4:	b9406e61 	ldr	w1, [x19, #108]
+ffffff800811e4c8:	7100081f 	cmp	w0, #0x2
+ffffff800811e4cc:	1a9fc000 	csel	w0, w0, wzr, gt
+ffffff800811e4d0:	7100243f 	cmp	w1, #0x9
+ffffff800811e4d4:	1a9f8021 	csel	w1, w1, wzr, hi  // hi = pmore
+ffffff800811e4d8:	b94002c3 	ldr	w3, [x22]
+ffffff800811e4dc:	b9414264 	ldr	w4, [x19, #320]
+ffffff800811e4e0:	12000463 	and	w3, w3, #0x3
+ffffff800811e4e4:	b9405365 	ldr	w5, [x27, #80]
+ffffff800811e4e8:	71000c7f 	cmp	w3, #0x3
+ffffff800811e4ec:	54000ce1 	b.ne	ffffff800811e688 <rt_mutex_adjust_prio_chain+0x2d8>  // b.any
+ffffff800811e4f0:	71018cbf 	cmp	w5, #0x63
+ffffff800811e4f4:	7a59c084 	ccmp	w4, w25, #0x4, gt
+ffffff800811e4f8:	54000c8d 	b.le	ffffff800811e688 <rt_mutex_adjust_prio_chain+0x2d8>
+ffffff800811e4fc:	291907e0 	stp	w0, w1, [sp, #200]
+ffffff800811e500:	f9402761 	ldr	x1, [x27, #72]
+ffffff800811e504:	f94067e0 	ldr	x0, [sp, #200]
+ffffff800811e508:	eb00003f 	cmp	x1, x0
+ffffff800811e50c:	54fff901 	b.ne	ffffff800811e42c <rt_mutex_adjust_prio_chain+0x7c>  // b.any
+ffffff800811e510:	b9404760 	ldr	w0, [x27, #68]
+ffffff800811e514:	7100001f 	cmp	w0, #0x0
+ffffff800811e518:	7a450084 	ccmp	w4, w5, #0x4, eq  // eq = none
+ffffff800811e51c:	54fff881 	b.ne	ffffff800811e42c <rt_mutex_adjust_prio_chain+0x7c>  // b.any
+ffffff800811e520:	7100075f 	cmp	w26, #0x1
+ffffff800811e524:	54000c81 	b.ne	ffffff800811e6b4 <rt_mutex_adjust_prio_chain+0x304>  // b.any
+ffffff800811e528:	f9401f7c 	ldr	x28, [x27, #56]
+ffffff800811e52c:	b9006bff 	str	wzr, [sp, #104]
+ffffff800811e530:	aa1c03e0 	mov	x0, x28
+ffffff800811e534:	945222ef 	bl	ffffff80095a70f0 <_raw_spin_trylock>
+ffffff800811e538:	34fff820 	cbz	w0, ffffff800811e43c <rt_mutex_adjust_prio_chain+0x8c>
+ffffff800811e53c:	f94033e0 	ldr	x0, [sp, #96]
+ffffff800811e540:	eb1c001f 	cmp	x0, x28
+ffffff800811e544:	54001820 	b.eq	ffffff800811e848 <rt_mutex_adjust_prio_chain+0x498>  // b.none
+ffffff800811e548:	f9400f80 	ldr	x0, [x28, #24]
+ffffff800811e54c:	f9403fe1 	ldr	x1, [sp, #120]
+ffffff800811e550:	927ff800 	and	x0, x0, #0xfffffffffffffffe
+ffffff800811e554:	eb00003f 	cmp	x1, x0
+ffffff800811e558:	54001780 	b.eq	ffffff800811e848 <rt_mutex_adjust_prio_chain+0x498>  // b.none
+ffffff800811e55c:	b9406be0 	ldr	w0, [sp, #104]
+ffffff800811e560:	340010e0 	cbz	w0, ffffff800811e77c <rt_mutex_adjust_prio_chain+0x3cc>
+ffffff800811e564:	f9400b98 	ldr	x24, [x28, #16]
+ffffff800811e568:	f9401f00 	ldr	x0, [x24, #56]
+ffffff800811e56c:	eb00039f 	cmp	x28, x0
+ffffff800811e570:	540018c1 	b.ne	ffffff800811e888 <rt_mutex_adjust_prio_chain+0x4d8>  // b.any
+ffffff800811e574:	f9400360 	ldr	x0, [x27]
+ffffff800811e578:	eb1b001f 	cmp	x0, x27
+ffffff800811e57c:	540000a0 	b.eq	ffffff800811e590 <rt_mutex_adjust_prio_chain+0x1e0>  // b.none
+ffffff800811e580:	91002381 	add	x1, x28, #0x8
+ffffff800811e584:	aa1b03e0 	mov	x0, x27
+ffffff800811e588:	9451da26 	bl	ffffff8009594e20 <rb_erase_cached>
+ffffff800811e58c:	f900037b 	str	x27, [x27]
+ffffff800811e590:	b9414260 	ldr	w0, [x19, #320]
+ffffff800811e594:	b9005360 	str	w0, [x27, #80]
+ffffff800811e598:	f9426260 	ldr	x0, [x19, #1216]
+ffffff800811e59c:	f9002f60 	str	x0, [x27, #88]
+ffffff800811e5a0:	b4001b13 	cbz	x19, ffffff800811e900 <rt_mutex_adjust_prio_chain+0x550>
+ffffff800811e5a4:	aa1303e0 	mov	x0, x19
+ffffff800811e5a8:	9402e13a 	bl	ffffff80081d6a90 <get_task_qos>
+ffffff800811e5ac:	7100081f 	cmp	w0, #0x2
+ffffff800811e5b0:	1a9fc000 	csel	w0, w0, wzr, gt
+ffffff800811e5b4:	b9004b60 	str	w0, [x27, #72]
+ffffff800811e5b8:	b9406e60 	ldr	w0, [x19, #108]
+ffffff800811e5bc:	7100241f 	cmp	w0, #0x9
+ffffff800811e5c0:	1a9f8000 	csel	w0, w0, wzr, hi  // hi = pmore
+ffffff800811e5c4:	aa1b03e1 	mov	x1, x27
+ffffff800811e5c8:	b9004f60 	str	w0, [x27, #76]
+ffffff800811e5cc:	aa1c03e0 	mov	x0, x28
+ffffff800811e5d0:	97fffef8 	bl	ffffff800811e1b0 <rt_mutex_enqueue>
+ffffff800811e5d4:	aa1403e0 	mov	x0, x20
+ffffff800811e5d8:	945221f2 	bl	ffffff80095a6da0 <_raw_spin_unlock>
+ffffff800811e5dc:	9100a262 	add	x2, x19, #0x28
+ffffff800811e5e0:	f9800051 	prfm	pstl1strm, [x2]
+ffffff800811e5e4:	885f7c40 	ldxr	w0, [x2]
+ffffff800811e5e8:	51000400 	sub	w0, w0, #0x1
+ffffff800811e5ec:	8801fc40 	stlxr	w1, w0, [x2]
+ffffff800811e5f0:	35ffffa1 	cbnz	w1, ffffff800811e5e4 <rt_mutex_adjust_prio_chain+0x234>
+ffffff800811e5f4:	d5033bbf 	dmb	ish
+ffffff800811e5f8:	340014a0 	cbz	w0, ffffff800811e88c <rt_mutex_adjust_prio_chain+0x4dc>
+ffffff800811e5fc:	f9400f80 	ldr	x0, [x28, #24]
+ffffff800811e600:	f27ff81f 	tst	x0, #0xfffffffffffffffe
+ffffff800811e604:	54001880 	b.eq	ffffff800811e914 <rt_mutex_adjust_prio_chain+0x564>  // b.none
+ffffff800811e608:	f9400f93 	ldr	x19, [x28, #24]
+ffffff800811e60c:	927ffa73 	and	x19, x19, #0xfffffffffffffffe
+ffffff800811e610:	9100a279 	add	x25, x19, #0x28
+ffffff800811e614:	f9800331 	prfm	pstl1strm, [x25]
+ffffff800811e618:	885f7f20 	ldxr	w0, [x25]
+ffffff800811e61c:	11000400 	add	w0, w0, #0x1
+ffffff800811e620:	88017f20 	stxr	w1, w0, [x25]
+ffffff800811e624:	35ffffa1 	cbnz	w1, ffffff800811e618 <rt_mutex_adjust_prio_chain+0x268>
+ffffff800811e628:	9125d274 	add	x20, x19, #0x974
+ffffff800811e62c:	aa1403e0 	mov	x0, x20
+ffffff800811e630:	9452210c 	bl	ffffff80095a6a60 <_raw_spin_lock>
+ffffff800811e634:	f9400b95 	ldr	x21, [x28, #16]
+ffffff800811e638:	f9401ea0 	ldr	x0, [x21, #56]
+ffffff800811e63c:	eb00039f 	cmp	x28, x0
+ffffff800811e640:	54001241 	b.ne	ffffff800811e888 <rt_mutex_adjust_prio_chain+0x4d8>  // b.any
+ffffff800811e644:	eb15037f 	cmp	x27, x21
+ffffff800811e648:	54001280 	b.eq	ffffff800811e898 <rt_mutex_adjust_prio_chain+0x4e8>  // b.none
+ffffff800811e64c:	eb18037f 	cmp	x27, x24
+ffffff800811e650:	54001040 	b.eq	ffffff800811e858 <rt_mutex_adjust_prio_chain+0x4a8>  // b.none
+ffffff800811e654:	f944ce60 	ldr	x0, [x19, #2456]
+ffffff800811e658:	b4000ec0 	cbz	x0, ffffff800811e830 <rt_mutex_adjust_prio_chain+0x480>
+ffffff800811e65c:	f9401c18 	ldr	x24, [x0, #56]
+ffffff800811e660:	aa1403e0 	mov	x0, x20
+ffffff800811e664:	945221cf 	bl	ffffff80095a6da0 <_raw_spin_unlock>
+ffffff800811e668:	aa1c03e0 	mov	x0, x28
+ffffff800811e66c:	945221f1 	bl	ffffff80095a6e30 <_raw_spin_unlock_irq>
+ffffff800811e670:	b4000098 	cbz	x24, ffffff800811e680 <rt_mutex_adjust_prio_chain+0x2d0>
+ffffff800811e674:	7100075f 	cmp	w26, #0x1
+ffffff800811e678:	fa5b12a4 	ccmp	x21, x27, #0x4, ne  // ne = any
+ffffff800811e67c:	54ffec40 	b.eq	ffffff800811e404 <rt_mutex_adjust_prio_chain+0x54>  // b.none
+ffffff800811e680:	52800015 	mov	w21, #0x0                   	// #0
+ffffff800811e684:	14000010 	b	ffffff800811e6c4 <rt_mutex_adjust_prio_chain+0x314>
+ffffff800811e688:	6b05009f 	cmp	w4, w5
+ffffff800811e68c:	54ffed01 	b.ne	ffffff800811e42c <rt_mutex_adjust_prio_chain+0x7c>  // b.any
+ffffff800811e690:	36fff484 	tbz	w4, #31, ffffff800811e520 <rt_mutex_adjust_prio_chain+0x170>
+ffffff800811e694:	f9402f60 	ldr	x0, [x27, #88]
+ffffff800811e698:	f9426261 	ldr	x1, [x19, #1216]
+ffffff800811e69c:	eb00003f 	cmp	x1, x0
+ffffff800811e6a0:	54fff400 	b.eq	ffffff800811e520 <rt_mutex_adjust_prio_chain+0x170>  // b.none
+ffffff800811e6a4:	17ffff62 	b	ffffff800811e42c <rt_mutex_adjust_prio_chain+0x7c>
+ffffff800811e6a8:	52800000 	mov	w0, #0x0                   	// #0
+ffffff800811e6ac:	52800001 	mov	w1, #0x0                   	// #0
+ffffff800811e6b0:	17ffff8a 	b	ffffff800811e4d8 <rt_mutex_adjust_prio_chain+0x128>
+ffffff800811e6b4:	52800015 	mov	w21, #0x0                   	// #0
+ffffff800811e6b8:	aa1403e0 	mov	x0, x20
+ffffff800811e6bc:	9100a279 	add	x25, x19, #0x28
+ffffff800811e6c0:	945221dc 	bl	ffffff80095a6e30 <_raw_spin_unlock_irq>
+ffffff800811e6c4:	f9800331 	prfm	pstl1strm, [x25]
+ffffff800811e6c8:	885f7f20 	ldxr	w0, [x25]
+ffffff800811e6cc:	51000400 	sub	w0, w0, #0x1
+ffffff800811e6d0:	8801ff20 	stlxr	w1, w0, [x25]
+ffffff800811e6d4:	35ffffa1 	cbnz	w1, ffffff800811e6c8 <rt_mutex_adjust_prio_chain+0x318>
+ffffff800811e6d8:	d5033bbf 	dmb	ish
+ffffff800811e6dc:	340003c0 	cbz	w0, ffffff800811e754 <rt_mutex_adjust_prio_chain+0x3a4>
+ffffff800811e6e0:	2a1503e0 	mov	w0, w21
+ffffff800811e6e4:	a94153f3 	ldp	x19, x20, [sp, #16]
+ffffff800811e6e8:	a9425bf5 	ldp	x21, x22, [sp, #32]
+ffffff800811e6ec:	a94363f7 	ldp	x23, x24, [sp, #48]
+ffffff800811e6f0:	a9446bf9 	ldp	x25, x26, [sp, #64]
+ffffff800811e6f4:	a94573fb 	ldp	x27, x28, [sp, #80]
+ffffff800811e6f8:	a8ce7bfd 	ldp	x29, x30, [sp], #224
+ffffff800811e6fc:	d65f03c0 	ret
+ffffff800811e700:	d0013802 	adrp	x2, ffffff800a820000 <g_ta_render+0x11c68>
+ffffff800811e704:	b943d841 	ldr	w1, [x2, #984]
+ffffff800811e708:	6b01001f 	cmp	w0, w1
+ffffff800811e70c:	54000120 	b.eq	ffffff800811e730 <rt_mutex_adjust_prio_chain+0x380>  // b.none
+ffffff800811e710:	f9403fe4 	ldr	x4, [sp, #120]
+ffffff800811e714:	b903d840 	str	w0, [x2, #984]
+ffffff800811e718:	2a0003e1 	mov	w1, w0
+ffffff800811e71c:	f000cec0 	adrp	x0, ffffff8009af9000 <kallsyms_token_index+0xc300>
+ffffff800811e720:	913f2000 	add	x0, x0, #0xfc8
+ffffff800811e724:	9122c082 	add	x2, x4, #0x8b0
+ffffff800811e728:	b946f083 	ldr	w3, [x4, #1776]
+ffffff800811e72c:	94002989 	bl	ffffff8008128d50 <printk>
+ffffff800811e730:	9100a262 	add	x2, x19, #0x28
+ffffff800811e734:	f9800051 	prfm	pstl1strm, [x2]
+ffffff800811e738:	885f7c40 	ldxr	w0, [x2]
+ffffff800811e73c:	51000400 	sub	w0, w0, #0x1
+ffffff800811e740:	8801fc40 	stlxr	w1, w0, [x2]
+ffffff800811e744:	35ffffa1 	cbnz	w1, ffffff800811e738 <rt_mutex_adjust_prio_chain+0x388>
+ffffff800811e748:	d5033bbf 	dmb	ish
+ffffff800811e74c:	12800455 	mov	w21, #0xffffffdd            	// #-35
+ffffff800811e750:	35fffc80 	cbnz	w0, ffffff800811e6e0 <rt_mutex_adjust_prio_chain+0x330>
+ffffff800811e754:	aa1303e0 	mov	x0, x19
+ffffff800811e758:	97fe2336 	bl	ffffff80080a7430 <__put_task_struct>
+ffffff800811e75c:	2a1503e0 	mov	w0, w21
+ffffff800811e760:	a94153f3 	ldp	x19, x20, [sp, #16]
+ffffff800811e764:	a9425bf5 	ldp	x21, x22, [sp, #32]
+ffffff800811e768:	a94363f7 	ldp	x23, x24, [sp, #48]
+ffffff800811e76c:	a9446bf9 	ldp	x25, x26, [sp, #64]
+ffffff800811e770:	a94573fb 	ldp	x27, x28, [sp, #80]
+ffffff800811e774:	a8ce7bfd 	ldp	x29, x30, [sp], #224
+ffffff800811e778:	d65f03c0 	ret
+ffffff800811e77c:	aa1403e0 	mov	x0, x20
+ffffff800811e780:	94522188 	bl	ffffff80095a6da0 <_raw_spin_unlock>
+ffffff800811e784:	9100a262 	add	x2, x19, #0x28
+ffffff800811e788:	f9800051 	prfm	pstl1strm, [x2]
+ffffff800811e78c:	885f7c40 	ldxr	w0, [x2]
+ffffff800811e790:	51000400 	sub	w0, w0, #0x1
+ffffff800811e794:	8801fc40 	stlxr	w1, w0, [x2]
+ffffff800811e798:	35ffffa1 	cbnz	w1, ffffff800811e78c <rt_mutex_adjust_prio_chain+0x3dc>
+ffffff800811e79c:	d5033bbf 	dmb	ish
+ffffff800811e7a0:	340003a0 	cbz	w0, ffffff800811e814 <rt_mutex_adjust_prio_chain+0x464>
+ffffff800811e7a4:	f9400f80 	ldr	x0, [x28, #24]
+ffffff800811e7a8:	f27ff81f 	tst	x0, #0xfffffffffffffffe
+ffffff800811e7ac:	54000c40 	b.eq	ffffff800811e934 <rt_mutex_adjust_prio_chain+0x584>  // b.none
+ffffff800811e7b0:	f9400f93 	ldr	x19, [x28, #24]
+ffffff800811e7b4:	927ffa73 	and	x19, x19, #0xfffffffffffffffe
+ffffff800811e7b8:	9100a279 	add	x25, x19, #0x28
+ffffff800811e7bc:	f9800331 	prfm	pstl1strm, [x25]
+ffffff800811e7c0:	885f7f20 	ldxr	w0, [x25]
+ffffff800811e7c4:	11000400 	add	w0, w0, #0x1
+ffffff800811e7c8:	88017f20 	stxr	w1, w0, [x25]
+ffffff800811e7cc:	35ffffa1 	cbnz	w1, ffffff800811e7c0 <rt_mutex_adjust_prio_chain+0x410>
+ffffff800811e7d0:	9125d274 	add	x20, x19, #0x974
+ffffff800811e7d4:	aa1403e0 	mov	x0, x20
+ffffff800811e7d8:	945220a2 	bl	ffffff80095a6a60 <_raw_spin_lock>
+ffffff800811e7dc:	f944ce60 	ldr	x0, [x19, #2456]
+ffffff800811e7e0:	b4000200 	cbz	x0, ffffff800811e820 <rt_mutex_adjust_prio_chain+0x470>
+ffffff800811e7e4:	f9400b95 	ldr	x21, [x28, #16]
+ffffff800811e7e8:	f9401c18 	ldr	x24, [x0, #56]
+ffffff800811e7ec:	f9401ea0 	ldr	x0, [x21, #56]
+ffffff800811e7f0:	eb00039f 	cmp	x28, x0
+ffffff800811e7f4:	540004a1 	b.ne	ffffff800811e888 <rt_mutex_adjust_prio_chain+0x4d8>  // b.any
+ffffff800811e7f8:	aa1403e0 	mov	x0, x20
+ffffff800811e7fc:	94522169 	bl	ffffff80095a6da0 <_raw_spin_unlock>
+ffffff800811e800:	aa1c03e0 	mov	x0, x28
+ffffff800811e804:	9452218b 	bl	ffffff80095a6e30 <_raw_spin_unlock_irq>
+ffffff800811e808:	b5ffdff8 	cbnz	x24, ffffff800811e404 <rt_mutex_adjust_prio_chain+0x54>
+ffffff800811e80c:	52800015 	mov	w21, #0x0                   	// #0
+ffffff800811e810:	17ffffad 	b	ffffff800811e6c4 <rt_mutex_adjust_prio_chain+0x314>
+ffffff800811e814:	aa1303e0 	mov	x0, x19
+ffffff800811e818:	97fe2306 	bl	ffffff80080a7430 <__put_task_struct>
+ffffff800811e81c:	17ffffe2 	b	ffffff800811e7a4 <rt_mutex_adjust_prio_chain+0x3f4>
+ffffff800811e820:	f9400b80 	ldr	x0, [x28, #16]
+ffffff800811e824:	f9401c00 	ldr	x0, [x0, #56]
+ffffff800811e828:	eb00039f 	cmp	x28, x0
+ffffff800811e82c:	540002e1 	b.ne	ffffff800811e888 <rt_mutex_adjust_prio_chain+0x4d8>  // b.any
+ffffff800811e830:	aa1403e0 	mov	x0, x20
+ffffff800811e834:	9452215b 	bl	ffffff80095a6da0 <_raw_spin_unlock>
+ffffff800811e838:	52800015 	mov	w21, #0x0                   	// #0
+ffffff800811e83c:	aa1c03e0 	mov	x0, x28
+ffffff800811e840:	9452217c 	bl	ffffff80095a6e30 <_raw_spin_unlock_irq>
+ffffff800811e844:	17ffffa0 	b	ffffff800811e6c4 <rt_mutex_adjust_prio_chain+0x314>
+ffffff800811e848:	aa1c03e0 	mov	x0, x28
+ffffff800811e84c:	12800455 	mov	w21, #0xffffffdd            	// #-35
+ffffff800811e850:	94522154 	bl	ffffff80095a6da0 <_raw_spin_unlock>
+ffffff800811e854:	17ffff99 	b	ffffff800811e6b8 <rt_mutex_adjust_prio_chain+0x308>
+ffffff800811e858:	f9400f60 	ldr	x0, [x27, #24]
+ffffff800811e85c:	91006378 	add	x24, x27, #0x18
+ffffff800811e860:	eb18001f 	cmp	x0, x24
+ffffff800811e864:	54000540 	b.eq	ffffff800811e90c <rt_mutex_adjust_prio_chain+0x55c>  // b.none
+ffffff800811e868:	aa1803e0 	mov	x0, x24
+ffffff800811e86c:	91260261 	add	x1, x19, #0x980
+ffffff800811e870:	9451d96c 	bl	ffffff8009594e20 <rb_erase_cached>
+ffffff800811e874:	f9000f78 	str	x24, [x27, #24]
+ffffff800811e878:	f9400b9b 	ldr	x27, [x28, #16]
+ffffff800811e87c:	f9401f60 	ldr	x0, [x27, #56]
+ffffff800811e880:	eb00039f 	cmp	x28, x0
+ffffff800811e884:	540001a0 	b.eq	ffffff800811e8b8 <rt_mutex_adjust_prio_chain+0x508>  // b.none
+ffffff800811e888:	d4210000 	brk	#0x800
+ffffff800811e88c:	aa1303e0 	mov	x0, x19
+ffffff800811e890:	97fe22e8 	bl	ffffff80080a7430 <__put_task_struct>
+ffffff800811e894:	17ffff5a 	b	ffffff800811e5fc <rt_mutex_adjust_prio_chain+0x24c>
+ffffff800811e898:	f9400f00 	ldr	x0, [x24, #24]
+ffffff800811e89c:	91006315 	add	x21, x24, #0x18
+ffffff800811e8a0:	eb15001f 	cmp	x0, x21
+ffffff800811e8a4:	540000a0 	b.eq	ffffff800811e8b8 <rt_mutex_adjust_prio_chain+0x508>  // b.none
+ffffff800811e8a8:	91260261 	add	x1, x19, #0x980
+ffffff800811e8ac:	aa1503e0 	mov	x0, x21
+ffffff800811e8b0:	9451d95c 	bl	ffffff8009594e20 <rb_erase_cached>
+ffffff800811e8b4:	f9000f15 	str	x21, [x24, #24]
+ffffff800811e8b8:	aa1b03e1 	mov	x1, x27
+ffffff800811e8bc:	aa1303e0 	mov	x0, x19
+ffffff800811e8c0:	97fffe7c 	bl	ffffff800811e2b0 <rt_mutex_enqueue_pi>
+ffffff800811e8c4:	f944c260 	ldr	x0, [x19, #2432]
+ffffff800811e8c8:	d2800001 	mov	x1, #0x0                   	// #0
+ffffff800811e8cc:	b4000060 	cbz	x0, ffffff800811e8d8 <rt_mutex_adjust_prio_chain+0x528>
+ffffff800811e8d0:	f944c660 	ldr	x0, [x19, #2440]
+ffffff800811e8d4:	f9400c01 	ldr	x1, [x0, #24]
+ffffff800811e8d8:	aa1303e0 	mov	x0, x19
+ffffff800811e8dc:	97ff0e0d 	bl	ffffff80080e2110 <rt_mutex_setprio>
+ffffff800811e8e0:	f9400b95 	ldr	x21, [x28, #16]
+ffffff800811e8e4:	f944ce60 	ldr	x0, [x19, #2456]
+ffffff800811e8e8:	f9401ea1 	ldr	x1, [x21, #56]
+ffffff800811e8ec:	eb01039f 	cmp	x28, x1
+ffffff800811e8f0:	b4fff9e0 	cbz	x0, ffffff800811e82c <rt_mutex_adjust_prio_chain+0x47c>
+ffffff800811e8f4:	f9401c18 	ldr	x24, [x0, #56]
+ffffff800811e8f8:	54ffeb40 	b.eq	ffffff800811e660 <rt_mutex_adjust_prio_chain+0x2b0>  // b.none
+ffffff800811e8fc:	17ffffe3 	b	ffffff800811e888 <rt_mutex_adjust_prio_chain+0x4d8>
+ffffff800811e900:	52800000 	mov	w0, #0x0                   	// #0
+ffffff800811e904:	b9004b7f 	str	wzr, [x27, #72]
+ffffff800811e908:	17ffff2f 	b	ffffff800811e5c4 <rt_mutex_adjust_prio_chain+0x214>
+ffffff800811e90c:	aa1503fb 	mov	x27, x21
+ffffff800811e910:	17ffffea 	b	ffffff800811e8b8 <rt_mutex_adjust_prio_chain+0x508>
+ffffff800811e914:	f9400b80 	ldr	x0, [x28, #16]
+ffffff800811e918:	f9401c01 	ldr	x1, [x0, #56]
+ffffff800811e91c:	eb01039f 	cmp	x28, x1
+ffffff800811e920:	54fffb41 	b.ne	ffffff800811e888 <rt_mutex_adjust_prio_chain+0x4d8>  // b.any
+ffffff800811e924:	eb00031f 	cmp	x24, x0
+ffffff800811e928:	54000060 	b.eq	ffffff800811e934 <rt_mutex_adjust_prio_chain+0x584>  // b.none
+ffffff800811e92c:	f9401800 	ldr	x0, [x0, #48]
+ffffff800811e930:	97ff08ac 	bl	ffffff80080e0be0 <wake_up_process>
+ffffff800811e934:	aa1c03e0 	mov	x0, x28
+ffffff800811e938:	52800015 	mov	w21, #0x0                   	// #0
+ffffff800811e93c:	9452213d 	bl	ffffff80095a6e30 <_raw_spin_unlock_irq>
+ffffff800811e940:	17ffff68 	b	ffffff800811e6e0 <rt_mutex_adjust_prio_chain+0x330>
+ffffff800811e944:	d503201f 	nop
+ffffff800811e948:	d503201f 	nop
+ffffff800811e94c:	d503201f 	nop
+
+ffffff800811e950 <task_blocks_on_rt_mutex>:
+ffffff800811e950:	a9ba7bfd 	stp	x29, x30, [sp, #-96]!
+ffffff800811e954:	910003fd 	mov	x29, sp
+ffffff800811e958:	a90153f3 	stp	x19, x20, [sp, #16]
+ffffff800811e95c:	a9025bf5 	stp	x21, x22, [sp, #32]

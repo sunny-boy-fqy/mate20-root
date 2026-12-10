@@ -1,0 +1,11 @@
+parsed MM=0xfffffff077337a80
+mm_users@0xfffffff077337ac8 mm_count@0xfffffff077337acc
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0xffffff9d54c9b5dc in ?? ()
+0xfffffff077337ac8:	0x00000000
+0xfffffff077337acc:	0x00000008
+0xfffffff077337a80:	0xfffffff076c09300	0xfffffff06eb25b60
+0xfffffff077337a90:	0x00000000000003fc	0xffffff9d54e2e2c0
+0xfffffff077337aa0:	0x0000007f89d2c000	0x0000000000000000
+[Inferior 1 (process 1) detached]

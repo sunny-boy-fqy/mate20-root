@@ -33,3 +33,7 @@ __pycache__/
 .vscode/
 .idea/
 *~
+
+# ---- 外部参考工程（上游 clone，体积含大量二进制 payload）----
+# 与 refs/ 同类处理：记录出处即可，不入库。
+/LIO-AL00-Proot/

@@ -1,0 +1,7 @@
+MM=0xffffffe1772c2a00
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0xffffff9f39a9b5dc in ?? ()
+0xffffffe1772c2a48:	0x00000000
+0xffffffe1772c2a4c:	0x00000001
+[Inferior 1 (process 1) detached]

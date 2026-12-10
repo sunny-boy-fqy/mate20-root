@@ -25,6 +25,14 @@ echo "[*] compiling qemu-init.c"
 rm -rf "$OUT"
 mkdir -p "$OUT"/{proc,sys,dev,tmp}
 
+# A uid-2000 attacker needs somewhere it can drop a helper binary, exactly as
+# it can use /data/local/tmp on the real device.  Without one, any escalation
+# plan that ends in "the kernel execs a file we wrote" cannot be tested here at
+# all: /exploit is root-owned, and / is not writable.  1777 mirrors the device's
+# world-writable scratch dirs.
+mkdir -p "$OUT/data/local/tmp"
+chmod 1777 "$OUT/tmp" "$OUT/data/local/tmp"
+
 cp "$ROOT/build/qemu-init" "$OUT/init"
 chmod 755 "$OUT/init"
 
