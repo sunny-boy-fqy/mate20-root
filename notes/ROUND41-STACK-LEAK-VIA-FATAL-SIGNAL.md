@@ -255,3 +255,76 @@ el0_inv:
 而是"能拿到，但取回方式受限于是否能读日志"。
 这和前 10 轮的性质完全不同 —— 之前是机制层面就没有出口，
 现在是机制存在、只差一个传递方式。
+
+---
+
+## 九、实测：内核栈地址确实会被复用（3/7 次完全相同）
+
+第 7.4 节提出的思路——"借子进程释放的栈"——本轮做了实测。
+`exploit/tools/stack_reuse.c`：连续 8 轮，每轮 fork 一个子进程让它段错误、
+从 `/dev/kmsg` 读回内核报告的 `task.stack`。
+
+```
+[sr] round 0: stack=0xffffffdbf7798000
+[sr] round 1: stack=0xffffffdbf77a4000  delta=0xc000
+[sr] round 2: stack=0xffffffdbf77a4000  delta=0            <-- SAME OBJECT
+[sr] round 3: stack=0xffffffdbf77c4000  delta=0x20000
+[sr] round 4: stack=0xffffffdbf77c4000  delta=0            <-- SAME OBJECT
+[sr] round 5: stack=0xffffffdbf77c4000  delta=0            <-- SAME OBJECT
+[sr] round 6: stack=0xffffffdbf77d4000  delta=0x10000
+[sr] round 7: stack=0xffffffdbf77c4000  delta=-0x10000
+[sr] identical-stack rounds: 3/7
+```
+
+### 怎么读这组数据
+
+1. **地址确实复用**：8 轮里 3 次与上一轮完全相同，说明死掉的子进程的栈
+   被还回 `thread_stack` 缓存，下一次 `fork` 又拿到了同一块。
+2. **取值集中在一个很小的窗口内**：全部落在
+   `0xffffffdbf7798000` .. `0xffffffdbf77d4000`，宽度 `0x3c000`（240 KiB），
+   也就是大约 **15 个 16 KiB 的栈对象**。这和第 31 轮"跨 boot 散布 1.3 MiB"
+   完全不同 —— 在**同一次 boot、同一个进程反复 fork** 的场景下，
+   栈地址的分布是非常紧的。
+3. **步长是 `0x4000` 的整数倍**（`0xc000`、`0x20000`、`0x10000`），
+   与 `THREAD_SIZE = 16 KiB` 的 order-2 slab 对象完全吻合。
+
+### 这条对闭环意味着什么
+
+第 7.4 节的思路可以细化成一条**可操作的攻击序列**：
+
+```
+1. 让子进程段错误，从日志拿到 stack_child（print-fatal-signals=1）
+2. 子进程死，stack_child 还回 thread_stack 缓存
+3. 父进程立即 clone 一个新线程 T
+4. T 的栈有相当概率就是 stack_child（实测 3/7 直接命中，
+   且即使不命中也在 ±240 KiB 的窗口内）
+5. 让 T 用载体写 A = stack_child + 0x3870
+6. 若第 4 步没命中，A 会指向别处 -> walk 崩溃（一次 boot 一发）
+```
+
+**但它仍然卡在第 1 步的"读日志"上。** 所以这条思路本身不解决闭环，
+只是把"栈地址复用"这个前提**证明了下来** —— 而这个前提本身是有价值的：
+它说明"泄漏一次 → 复用同一地址"在原理上成立，
+只要哪天解决了读日志的问题，序列就可以直接用。
+
+## 十、第 41 轮总账
+
+这一轮做了三件事，第 1 件是决定性的：
+
+| # | 内容 | 结果 |
+|---|---|---|
+| 1 | 找到一条**无需特权**就能让内核打印 `task`/`stack` 真实地址的路 | ✅ `print-fatal-signals=1` + 普通 SIGSEGV，uid 2000 实测 |
+| 2 | 把闭环的两条候选（`bad_el0_sync` / 借子进程栈）分析清楚 | ✅ 前者形状完美但入口未知；后者前提被证实 |
+| 3 | 实测内核栈地址复用 | ✅ 3/7 完全相同，全部在 240 KiB 窗口内 |
+
+**项目状态的变化：**
+
+- 第 29-40 轮：`stack` 完全拿不到，是硬墙
+- 第 41 轮：`stack` **能拿到**（一个 SIGSEGV + 一个启动参数），
+  卡点从"机制没有出口"变成"取回日志需要特权"
+
+这是一个性质上的变化。真机上若 `print-fatal-signals` 默认是 1
+（厂商 debug/beta 镜像常见），那么攻击者只需：
+**段错误 → 读日志 → 算出栈地址 → 载体写 A → 一次自引用写把
+`cap_effective` 变成天然含 `CAP_SYS_ADMIN` 的内核地址**。
+这条链的每一环现在都有实测依据。
