@@ -245,3 +245,115 @@ if (WARN_ON_ONCE(rt_mutex_owner(&q->pi_state->pi_mutex) == current))
 **这是下一轮要做的第一件事：把 `fixup_pi_state_owner()` 读到底，
 确认它到底动没动 `pi_blocked_on`。**
 这决定了整条路线是否还成立。
+
+---
+
+## 七、最重要的发现：一个**根本性的时序矛盾**
+
+第 6 节的"矛盾"我写错了一半（[第 8 节](#八修正超时路径确实会清理但载体写入的时序才是真矛盾) 会纠正），
+但继续追下去发现了一个更硬的矛盾，而且它是**结构性的**。
+
+### 7.1 载体和 waiter 在同一块栈上，而且重叠
+
+```
+载体缓冲区 : stack + 0x3870 .. 0x3870 + 1288 = 0x3870 .. 0x3d78
+rt_mutex_waiter : stack + 0x3bf0 .. 0x3bf0 + 96 = 0x3bf0 .. 0x3c50
+```
+
+`0x3bf0` 落在载体偏移 **`0x380`** 处 —— 这正是载体里 `waiter->lock` 的那个位置
+（`0x380 + 0x38 = 0x3b8`，与第 32 轮反汇编里的 `#0x38` 对应）。
+
+也就是说：**载体覆盖的就是那个 waiter 本身**。这正是整条利用链的设计基础 ——
+用我们的数据盖住内核留下的死 waiter，让 `pi_blocked_on` 解引用到我们控制的内容。
+
+### 7.2 但时序上三件事无法同时成立
+
+要让 walk 解引用我们的数据，必须依次发生：
+
+| # | 事件 | 谁来做 |
+|---|---|---|
+| 1 | 内核在 `stack+0x3bf0` 放下假 waiter | `FUTEX_WAIT_REQUEUE_PI`（C2 自己） |
+| 2 | requeue 失败，waiter 被摘除，`C2->pi_blocked_on` 悬空 | 第三方 R |
+| 3 | **用载体覆盖 `0x3870..0x3d78`（含那个死 waiter）** | 必须写 C2 自己的栈 |
+| 4 | 对 C2 走 `rt_mutex_adjust_prio_chain` | 任何能 `sched_setattr(C2)` 的人 |
+
+矛盾在于 **第 3 步和第 2/4 步互相排斥**：
+
+- 写自己的内核栈只有一个入口：`ioctl(0xad01)`，它只能由**该栈的所属线程**
+  自己执行（`copy_from_user` 到自己的栈帧）
+- 但 C2 一旦从 `futex_wait_requeue_pi()` 返回（无论是超时还是被唤醒），
+  它就会走到
+  ```c
+  if (ret && !rt_mutex_cleanup_proxy_lock(pi_mutex, &rt_waiter))
+          ret = 0;
+  ```
+  而 `rt_mutex_cleanup_proxy_lock()` 内有
+  ```c
+  if (rt_mutex_owner(lock) != current) {
+          remove_waiter(lock, waiter);     /* current == waiter->task，清理正确 */
+          cleanup = true;
+  }
+  ```
+  **把 `C2->pi_blocked_on` 置回 NULL**，悬空就此消失
+- 所以 C2 执行第 3 步的时刻，一定是在悬空被清掉之后 —— 第 4 步再也走不通
+
+反过来，如果设法让 C2 保持睡着（不超时、不被唤醒），那它就无法执行
+`ioctl` 去写自己的栈，第 3 步永远做不到。
+
+### 7.3 这不是实现问题，是设计问题
+
+前面几轮的 `selfmutex` / `alias_test` 之所以能跑通，是因为它们把
+**`A` 指向了另一个地址**（别名页），载体里只需要放"指向 A 的指针"，
+不需要用载体去覆盖 waiter 本身：
+
+```
+*(A + 0x10) = x27        <- A 在别名页，这是我们的内存
+waiter->lock = A         <- 载体里只写这一个字段
+```
+
+而栈地址方案里 `A` 就是载体自己的起点，**必须同时扮演"载体"和"被覆盖的 waiter"**
+两个角色，于是撞上了 7.2 的矛盾。
+
+### 7.4 唯一的出路：把 `A` 分离开
+
+要让栈方案成立，必须**让 `A` 不等于载体起始地址**：
+
+- 载体写在 `stack + 0x3870`，其中 `waiter->lock` 位于 `stack + 0x3ba8`
+- 若 `A = stack + 0x3ba8`（即 `waiter->lock` 自己的位置），那么
+  `*(A+0x10)` 会读到 `stack + 0x3bb8`（载体里可控）
+- 于是 `x27 = *(stack+0x3bb8)` 是我们填的值，**可以是任意地址**
+- 而断言 `*(x27+0x38) == A` 里的 `A` 变成 `stack+0x3ba8` —— 一个栈地址
+- 那么 `*(x27+0x38)` 必须等于这个栈地址，**这要求 `x27+0x38` 处恰好存着它**
+  —— 又回到"要么可控、要么已知道"的老问题
+
+**所以栈方案的天花板就在这里**：`A` 必须在载体内部，而载体内部的值
+同时也是"被覆盖的死 waiter 的字段"，两个角色互相牵制。
+
+## 八、修正：超时路径确实会清理，但载体写入的时序才是真矛盾
+
+第 6 节的表述不准确，这里更正：
+
+- `fixup_pi_state_owner()` / `unqueue_me_pi()` 里 **`pi_blocked_on` 出现 0 次**（已统计），
+  它们只动 `pi_state`，**不碰任务字段**
+- 真正清掉悬空的是 `rt_mutex_cleanup_proxy_lock()` → `remove_waiter()`
+  （`rtmutex.c:1953`），而那里 `current == waiter->task`，清理是**正确**的
+- 所以"超时会把悬空修好"这个结论是对的，但**修它的不是 `fixup_owner`**，
+  而是 `rt_mutex_cleanup_proxy_lock`
+
+这处更正很重要，因为它说明：**清掉悬空的是 C2 自己醒来后做的**，
+而不是别的路径顺手做的 —— 于是第 7.2 的矛盾才是真矛盾。
+
+## 九、第 43 轮净收获
+
+| 项 | 结果 |
+|---|---|
+| CVE 确切代码位置 | ✅ `rtmutex.c:1847` `rt_mutex_start_proxy_lock()` |
+| `-EDEADLK` 需要第三方 + 闭环 owner 链 | ✅ 实测 |
+| C2 超时的源码级原因 | ✅ `else if (ret) { break; }`，C2 从未进 `wake_q` |
+| 清掉悬空的确切函数 | ✅ `rt_mutex_cleanup_proxy_lock()`，**不是** `fixup_owner` |
+| 父进程可对同 uid 的 C2 调 `sched_setattr` | ✅ 实测返回 0（提高 nice 不需 `CAP_SYS_NICE`） |
+| **栈方案的结构性矛盾** | ✅ **载体必须覆盖 waiter，而覆盖只能由已醒来的 C2 做** |
+
+**这是一个真正的设计瓶颈**，不是再调几次时序能解决的。
+下一轮应当把精力放在"如何让 `A` 与载体解耦"上，
+或者回到已验证可行的别名路径（但那需要 `CAP_SYS_ADMIN` 才有的真实 PFN）。
