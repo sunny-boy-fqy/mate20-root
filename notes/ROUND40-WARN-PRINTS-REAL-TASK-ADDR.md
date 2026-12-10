@@ -120,3 +120,59 @@ kernel/rcu/tree_plugin.h:329 rcu_note_context_switch
 第 4 条是唯一还没扫过的方向，下一轮可以做：**在 vmlinux 里枚举
 `WARN` 调用点，筛出那些参数不依赖特权状态的**，再逐个看能否从
 `/dev/hwlog_exception` 的 ioctl 或 proc 写入路径到达。
+
+---
+
+## 七、第二轮候选也全部失败（记录以免重复）
+
+`exploit/tools/warn_hunt2.c` 又试了一批常见的"非特权代码里会 WARN"的路径：
+
+```
+[w2] RLIMIT_NPROC exhaustion (fork until EAGAIN)    -> forked 200，无 WARN
+[w2] mmap 1TiB then touch (ENOMEM path)             -> ENOMEM，无 WARN
+[w2] pipe stress                                     -> 无 WARN
+[w2] sched_setaffinity(cpu 9999)                     -> EINVAL，无 WARN
+[w2] prctl(op 1..69, 垃圾参数)                        -> 无 WARN
+```
+
+再加上第一轮的 `sched_setscheduler(9999)`、`setpriority(-1000)`、
+`sched_setattr(SCHED_DEADLINE)`、`prctl(PR_SET_MM)`、`futex(999)`、
+`mbind`、`/proc/self/clear_refs` —— **全部没有触发 WARN**。
+
+这说明本内核在这些"明显该有 WARN_ON"的地方都没有放 WARN
+（或者被厂商裁掉了），用户态能碰到的面比通常的发行版内核小得多。
+
+## 八、诚实的状态评估
+
+这个发现目前是**"机制成立、触发点没找到"**：
+
+| 环节 | 状态 |
+|---|---|
+| `"%stask: %p task.stack: %p"` 用 `%p`，总是打印真实地址 | ✅ vmlinux 里搜到格式串 |
+| WARN 在 `panic_on_warn=0` 时不杀任务 | ✅ 源码确认 |
+| WARN 输出里确实含这一行 | ✅ 日志证据（`blind-1.log`） |
+| 找到一个 uid 2000 可主动触发的 WARN | ❌ 两轮共 13 个候选全部失败 |
+
+所以它还不能算作可用能力。要把它变成能力，需要的是一条
+**确实走到 `show_regs()` 或 `dump_stack()` 的非特权路径**。
+
+## 九、还剩下的、值得一试的具体点
+
+1. **`/dev/hwlog_exception` 的 ioctl 走 `copy_from_user` + 一堆日志操作**，
+   如果给它一个**未对齐或超长**的指针，`erecovery_write_from_kernel`
+   里可能有 `WARN_ON`。本轮只查了 `erecovery_*.c` 与 `hwlogger/*.c`
+   里没有 `WARN_ON`，但没查它调用的通用函数（printk 内部、
+   `vmalloc` 边界等）
+2. **`ioctl(0xad02)` 读空缓冲区会永久阻塞**（第 35 轮实测），
+   而阻塞的任务如果被 `khungtaskd` 判定超时，内核会打印它的信息。
+   但 `sched_show_task()` 的格式不含 `task.stack`，所以大概不行 ——
+   除非本内核的 hung_task 打印路径也改过（`task:` 这个格式串就是厂商加的，
+   值得确认它到底被谁调用）
+3. **直接找那个格式串的调用者**：vmlinux 里没有对该 `.rodata` 地址的
+   绝对引用（第 40 轮试过，0 处），说明是用 `adrp`+`add` 相对寻址的。
+   下一轮可以对整个 `.text` 做一次**指令级扫描**，找出所有
+   计算出 `0xffffff8009afb058` 的 `adrp/add` 组合，从而定位
+   **究竟是哪个函数在打印这一行**。
+
+第 3 条是最直接的：知道谁打印它，就知道该往哪个方向去触发。
+这是一个纯离线分析，不需要真机，适合下一轮做。
