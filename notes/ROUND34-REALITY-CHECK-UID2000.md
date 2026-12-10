@@ -34,7 +34,7 @@ uid 2000（`ksnitch.c` 里就有 `setgid(2000); setuid(2000);`，正是为了模
 | `/proc/self/stack` | ✅ | ❌ EACCES | 拿不到内核栈回溯 |
 | `/proc/slabinfo` | ✅ | ❌ EACCES | 读不到 slab 统计 |
 | `panic_on_oops` 可写 | ✅ | ❌ EACCES | 关不掉 panic，一崩就死 |
-| `/dev/hwlog_exception` | ✅ | ❌ ENOENT | **1288 字节载体可能也打不开** |
+| `/dev/hwlog_exception` | ✅ | ✅ **OK** | 载体可用（见第四节修正） |
 | `/proc/kallsyms` | ✅ | ✅ **OK** | 唯一在 uid 2000 下仍然可用的 |
 
 **只有 `/proc/kallsyms` 在 uid 2000 下可用**（`kptr_restrict=0`，
@@ -54,20 +54,22 @@ uid 2000（`ksnitch.c` 里就有 `setgid(2000); setuid(2000);`，正是为了模
 也就是说：**这些机制在机制层面是真的（实验确实做出来了），
 但在真实威胁模型下都够不着。** 这必须写清楚，否则会把项目带向错误的方向。
 
-## 四、`/dev/hwlog_exception` 这一条尤其要重查
+## 四、修正：`/dev/hwlog_exception` 其实可用（这是好消息）
 
-日志里 `open("/dev/hwlog_exception")` 返回 `ENOENT`，而 `/proc/misc` 里
-`hwlog_exception minor=118` 确实存在。原因是我 `mknod` 到 `/tmp/hw` 时
-uid 已经是 2000，`mknod` 失败（没有 CAP_MKNOD），所以 `open` 自然 ENOENT。
+第一版审计报 `ENOENT`，但那是我自己的 bug：测试里用
+`mknod("/tmp/hw", ...)` 重新建节点，而 uid 2000 没有 `CAP_MKNOD`，
+建节点失败，`open` 自然 `ENOENT`。
 
-而 `erecovery_write_event_user` 这条 1288 字节栈载体是整个写原语的根基。
-如果 uid 2000 连设备节点都建不出来、也打不开，
-那么**写原语在真实场景下同样不成立** —— 除非设备上 `/dev/hwlog_exception`
-本来就存在且对 uid 2000 / group log 可写（真机很可能如此，
-因为 hwlog 是给用户态日志服务用的）。
+initramfs 里**本来就**有 `/dev/hwlog_exception`（`mknod -m 666`，
+见 `scripts/mk-initramfs.sh`），直接打开它即可。重测：
 
-这一点本轮无法在 QEMU 里验证（initramfs 是我们自己搭的），
-必须记为**真机待验项**。
+```
+[ut] /dev/hwlog_exception   fd=3  OK
+[ut]   ioctl(0xad01) -> 0    （成功）
+```
+
+**uid 2000 下这条 1288 字节栈载体完全可用，ioctl 也返回成功。**
+这是整个写原语的根基，它的存活含义很大。
 
 ## 五、修正后的真实能力清单（uid 2000）
 
@@ -76,7 +78,7 @@ uid 已经是 2000，`mknod` 失败（没有 CAP_MKNOD），所以 `open` 自然
 | `/proc/kallsyms` 读全局符号地址 | ✅ |
 | KernelSnitch 泄漏 `mm_struct` 地址 | ✅（前几轮在 uid 2000 下实测成功 4/4、7/7、8/8） |
 | `-EDEADLK` 制造悬空 `pi_blocked_on` | ✅（纯 futex，不需要权限） |
-| 1288 字节栈覆盖载体 | ⚠️ 取决于真机上 `/dev/hwlog_exception` 的权限 |
+| 1288 字节栈覆盖载体 | ✅ 实测 uid 2000 下 `open` + `ioctl(0xad01)` 都成功 |
 | 线性映射别名 | ❌ 需要 pagemap + kmsg |
 | `panic_on_oops=0` | ❌ |
 | OOPS 日志读栈地址 | ❌ |
@@ -99,3 +101,61 @@ uid 已经是 2000，`mknod` 失败（没有 CAP_MKNOD），所以 `open` 自然
 
 这正是第 30-32 轮那个死结的原样。本轮的价值是把"看似已经突破"的假象
 拆掉了：那些突破依赖 root，而攻击者不是 root。
+
+
+## 七、修正后的结论：不是"全军覆没"，而是"少了两条路"
+
+把两版审计合起来，uid 2000 下的真实能力是：
+
+### 还活着（这是基础）
+
+| 能力 | 依据 |
+|---|---|
+| `/proc/kallsyms` 读**全局符号**地址 | 实测 `fd=3 OK`（`kptr_restrict=0`） |
+| `/dev/hwlog_exception` + `ioctl(0xad01)` | 实测 `fd=3 OK`、`ioctl -> 0` |
+| 1288 字节内核栈覆盖 | 上一条的直接结果 |
+| 纯 futex PI 制造悬空 `pi_blocked_on` | 无需任何权限 |
+| KernelSnitch 泄漏 `mm_struct` 地址 | 前几轮在 uid 2000 下 4/4、7/7、8/8 |
+
+### 死掉了
+
+| 能力 | 原因 |
+|---|---|
+| 线性映射别名（地址已知 ∩ 内容可控） | 需要 pagemap + kmsg |
+| `panic_on_oops = 0` | 不可写 |
+| 从 OOPS 日志读 `task.stack` | 需要 /dev/kmsg |
+| `shrink` 排空 per-CPU 链表 | sysfs 不可写 |
+| "一次 boot 多次尝试" | 一崩就 panic |
+
+### 所以第 33 轮的"突破"该怎么定位
+
+线性别名那套**在机制上是真的、也确实做出来了**，但它依赖 root 才有的
+两个读取点，因此**不能用于真实攻击**。它的价值在于：证明了
+`*(*(A+0x10)+0x18) = waiter->lock` 这条写链的语义、以及断言可以被满足。
+这些认识仍然有效，只是**不能再指望用别名页去承载 A**。
+
+于是"内容可控的内核地址"仍然只能来自**内核栈**（载体写得进去），
+而栈地址仍然只能靠侧信道或泄漏拿到 —— 回到第 30-32 轮那个死结，
+但这次是带着"写链语义已经完全清楚"回来的。
+
+## 八、下一步（收窄到一个具体问题）
+
+已知：
+- 载体能把任意 1288 字节写进**自己线程的内核栈**（uid 2000 下也可用）
+- 写链是 `*(*(A+0x10)+0x18) = waiter->lock`，`A` 必须指向那 1288 字节里
+- `A` 需要是**内核地址**
+
+所以问题精确化为：**在没有 pagemap / kmsg / OOPS 的前提下，
+如何知道自己内核栈的地址？**
+
+之前试过的路子：
+- `/proc/<tid>/stack` → uid 2000 下 EACCES
+- `stat` 的 `kstkesp` → arm64 为 0
+- KernelSnitch → 只能测 `mm`，不测栈
+- 跨 boot 预测 → 散布 1.3 MiB，不可行
+
+一个尚未试的方向：**KernelSnitch 的哈希输入是 `(mm, address)`**。
+如果能让它去测"某个内核地址是否与我们的 pile 同桶"，
+原则上可以二分搜索内核地址空间。但这需要内核地址参与哈希，
+而 ste 的地址是我们自己 mmap 的 —— 目前的设计只反推 `mm`。
+值得重新审视能否把待测地址从"用户页地址"换成"内核地址"。
