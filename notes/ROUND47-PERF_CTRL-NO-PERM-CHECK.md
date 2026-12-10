@@ -39,16 +39,24 @@ build/kout-arm64/System.map:
 
 符号在 vmlinux 里，说明是 `=y` 内建。真机上只要驱动注册成功，节点就一定存在。
 
-## 四、权限位：未显式设置 → 走默认 `0666`
+## 四、权限位：未显式设置 → 走默认 `0666`（注：属既有行为，本环境未直接验证）
 
 `perf_ctrl_device` 没有给 `.mode`。Linux 的行为是：
 
 - `misc_register()` → `misc_devnode()` 只在 `c->mode != 0` 时覆盖 `*mode`
 - 否则交给 `drivers/base/core.c` 的 `default_devnode()`，它写 `*mode = 0666`
 
-**结论：如果驱动注册成功，`/dev/hisi_perf_ctrl` 的模式是 `0666`，即任何 uid
-都能打开。** 对一个没有权限检查的接口来说，这意味着 uid 2000 拿到的是
-**完整、无限制**的内核操作面。
+**结论（基于 Linux 的既有行为）：如果驱动注册成功，`/dev/hisi_perf_ctrl`
+的模式是 `0666`，即任何 uid 都能打开。** 对一个没有权限检查的接口来说，
+这意味着 uid 2000 拿到的是**完整、无限制**的内核操作面。
+
+需要说明的核实程度：`exploit/tools/miscmode.c` 扫描了本环境 `/dev` 里所有
+misc（major 10）字符设备，结果只有 `/dev/hwlog_exception`（`mode=666`），
+而它是 initramfs 里**显式** `mknod -m 666` 建的，不是默认值。
+所以"`.mode` 未设置 → 0666"这个结论依据的是 `drivers/base/core.c` 里
+`default_devnode()` 的既有行为，**没有在本环境拿到直接的反证**；
+核心设备目录（`drivers/base/core.c`）也没有被提取出来，无法贴出原文。
+因此真机上仍需一并确认节点模式。
 
 ## 五、这个接口实际提供什么
 
@@ -110,7 +118,7 @@ QEMU 用的是 `linux,dummy-virt` 平台，日志里只有：
 |---|---|---|
 | 驱动是否编译进内核 | ✅ 符号在 vmlinux，`CONFIG_PERF_CTRL=y` | 是 |
 | 是否有权限检查 | ✅ 全文件 0 处 | 没有 |
-| 设备节点模式 | 未显式设置 → 默认 0666 | **应全局可读写** |
+| 设备节点模式 | 未显式设置 → 按 `default_devnode()` 惯例为 0666（本环境无反证，需真机确认） | **应全局可读写** |
 | 节点是否存在 | ❌ 本环境不存在 | **无法在此验证** |
 
 **为什么重要**：如果真机上 `/dev/hisi_perf_ctrl` 存在且按默认 0666 注册，
