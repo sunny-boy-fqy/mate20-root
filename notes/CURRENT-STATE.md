@@ -7,9 +7,13 @@
 
 ## 一句话
 
-**漏洞已源码级确认、诱导内核解引用我们填的值已端到端跑通；
-卡在"拿不到一个内容可控且地址已知的内核内存"。**
-uid 2000 的读取面已逐条核实到源码，确认不存在可用的地址泄露通道。
+**漏洞已源码级确认；内核栈地址现在能拿到了（一个普通 SIGSEGV + 一个启动参数）；
+整条链只剩"把内核日志读回来"这一个环节。**
+
+第 41 轮的突破：`print-fatal-signals=1` 时，一个没有信号处理器的用户态段错误
+会让内核打印 `task: <task_struct> task.stack: <stack_base>`，用的是 `%p`
+（真实地址），**uid 2000 实测有效，只杀那个进程、不碰内核**。
+此前 10 轮"栈地址完全拿不到"的硬墙被绕过了。
 
 ---
 
@@ -180,7 +184,8 @@ __do_user_fault            (用户态缺页路径)
 
 | # | 待验项 | 若成立会怎样 |
 |---|---|---|
-| 1 | `/proc/sys/debug/exception-trace` 默认是否为 1 | 一次故意段错误即可拿到 `task_struct` + 栈基址 → 配合 `cap_effective=P` 一次写提权 |
+| 1 | **`print-fatal-signals` 默认是否为 1**（★ 已证实机制） | 一次故意段错误即可拿到 `task_struct` + 栈基址 → 配合 `cap_effective=P` 一次写提权 |
+| 1b | `/proc/sys/debug/exception-trace` 默认是否为 1 | 同上（另一条等效路径） |
 | 2 | `/dev/hwlog_exception` 的真实权限与 ioctl 行为 | 本环境靠 initramfs 预置 `0666`；真机若仅 root 可开，1288 字节栈载体失效 |
 | 3 | SELinux 是否 enforcing 及其策略 | 本环境未生效（`attr/current` 返回 `kernel`）；enforcing 可能阻断上述路径 |
 | 4 | 是否还存在本环境没有的厂商 proc/设备节点 | 可能提供新的内容可控或地址泄露面 |
