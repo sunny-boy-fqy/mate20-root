@@ -123,6 +123,30 @@ erecovery:   ERECOVERY_WRITE_EVENT = _IO(0xAD,1) = 0xad01
              sizeof(struct erecovery_write_event) = 1288
 ```
 
+## 七点五、第 40 轮的关键发现：`task:` 行用 `%p`，且只差一个 sysctl
+
+完整调用链（全镜像 adrp/add 扫描 + BL 追踪，均有据）：
+
+```
+__do_user_fault            (用户态缺页路径)
+  -> __show_regs
+    -> show_regs_print_info
+      -> printk("%stask: %p task.stack: %p", regs, current->stack)
+```
+
+- 格式串用 **`%p` 而非 `%pK`**，所以总打印真实地址（不受 kptr_restrict 影响）
+- `sp_el0` 保存 `current`，`+0x20` 就是 `task_struct.stack` —— 打印的正是
+  **task_struct 地址和内核栈基址**
+- 触发条件是 `unhandled_signal(tsk,sig) && show_unhandled_signals`
+  —— 即"一个没有 handler 的用户态段错误"，**不需要特权，也不需要内核崩溃**
+
+实测卡在最后一步：`show_unhandled_signals` 默认 **0**
+（`/proc/sys/debug/exception-trace = 0`），且 uid 2000 **不可写**（EACCES）。
+
+**若真机上该值为 1**，则攻击者只需故意制造一次未处理的段错误，就能从日志
+拿到 `task_struct` 与内核栈基址；配合第 39 轮的 `cap_effective = P` 构造，
+**一次写即可提权**。这是目前最有希望的真机突破口，列真机待验清单第一位。
+
 ## 八、下一步：只剩两个方向
 
 ### 方向 A：真机差异（本环境无法验证）
@@ -146,3 +170,30 @@ erecovery:   ERECOVERY_WRITE_EVENT = _IO(0xAD,1) = 0xad01
 
 方向 B 需要进一步在 vmlinux 里搜"自引用即有利"的判定点。
 下一轮应当做这件离线分析。
+
+---
+
+## 九、真机待验清单（按希望排序）
+
+本环境是 QEMU + 自建 initramfs，与真机有以下已知差异。每一条都可能改变结论，
+而**都无法在离线环境判定**：
+
+| # | 待验项 | 若成立会怎样 |
+|---|---|---|
+| 1 | `/proc/sys/debug/exception-trace` 默认是否为 1 | 一次故意段错误即可拿到 `task_struct` + 栈基址 → 配合 `cap_effective=P` 一次写提权 |
+| 2 | `/dev/hwlog_exception` 的真实权限与 ioctl 行为 | 本环境靠 initramfs 预置 `0666`；真机若仅 root 可开，1288 字节栈载体失效 |
+| 3 | SELinux 是否 enforcing 及其策略 | 本环境未生效（`attr/current` 返回 `kernel`）；enforcing 可能阻断上述路径 |
+| 4 | 是否还存在本环境没有的厂商 proc/设备节点 | 可能提供新的内容可控或地址泄露面 |
+| 5 | 真机 `mm_struct` slab 几何（对象数、order） | 本环境实测 36 对象/32KiB/order-3；真机若不同，第 27-29 轮的回收结论需重算 |
+
+## 十、本环境已确认走不通的（不要再试）
+
+见第五节表格（15 条），另加第 39-40 轮新增：
+
+| 思路 | 结论 |
+|---|---|
+| 可主动触发的 WARN | 两轮 13 个候选（fork 耗尽、mmap 巨页、prctl 全 op、sysrq…）全部无 WARN |
+| `/proc/sysrq-trigger` | uid 2000 EACCES |
+| 打开 `exception-trace` | uid 2000 EACCES |
+| `pagemap` 的真实 PFN | 需 `CAP_SYS_ADMIN`（检 `file->f_cred`，只能靠降权前拿 fd） |
+| `slabinfo` / `numa_maps` / `kstkesp` | 0400 / 未编译 / arm64 不实现 |
