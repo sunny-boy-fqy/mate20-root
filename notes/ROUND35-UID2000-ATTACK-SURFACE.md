@@ -255,3 +255,95 @@ ffffff800ae118f8 b erecovery_wq
   改写它们就能得到内核任意读 —— 前提是"能写入任意 64 位值"
 - 而现有写链只能写 `A` 本身（写入值与解引用起点是同一个字段），
   这是本轮定位到的**关键技术障碍**
+
+---
+
+## 十、源码级确认：CVE-2026-43499 在本内核确实存在
+
+这一轮顺手把漏洞本身在源码里定位到了**确切行号**，此前只知道"现象"
+（`-EDEADLK` 后有悬空的 `pi_blocked_on`），没有指到具体代码。
+
+`kernel/locking/rtmutex.c` 里有两处清 `pi_blocked_on`：
+
+```c
+/* 928 行，mark_wakeup_next_waiter() 内 —— 正确 */
+raw_spin_lock(&task->pi_lock);
+task->pi_blocked_on = NULL;          /* 清的是 waiter->task 的 */
+
+/* 1111 行，remove_waiter() 内 —— 有缺陷 */
+static void remove_waiter(struct rt_mutex *lock,
+                          struct rt_mutex_waiter *waiter)
+{
+        ...
+        raw_spin_lock(&current->pi_lock);
+        rt_mutex_dequeue(lock, waiter);
+        current->pi_blocked_on = NULL;        /* <-- 清的是 current 的 */
+        raw_spin_unlock(&current->pi_lock);
+```
+
+`remove_waiter(lock, waiter)` 的语义是"把 `waiter` 从 `lock` 的等待队列里摘掉，
+并清理**它所属任务**的 `pi_blocked_on`"。但第 1111 行清理的是
+`current->pi_blocked_on` —— 只有在 `current == waiter->task` 时才等价。
+
+而在 `-EDEADLK` 回滚路径上，调用者未必等于 `waiter->task`：
+顶层 futex 调用是**另一个线程**在 `FUTEX_CMP_REQUEUE_PI` 里触发回滚，
+`current` 是那个线程，`waiter->task` 是阻塞在 futex 上的目标线程。
+于是：
+
+- `current->pi_blocked_on` 被清掉（本来就不该由这里清）
+- **`waiter->task->pi_blocked_on` 仍然指向那个已经被摘除的 waiter**
+
+回滚返回后，目标线程的 `pi_blocked_on` 就悬空指向它自己内核栈上的
+`rt_mutex_waiter`（即 `stack + 0x3bf0`）。之后任何让它进入
+`rt_mutex_adjust_prio_chain()` 的操作（例如 `sched_setattr`）都会去解引用
+这个悬空指针 —— 而那块内存正被 1288 字节的载体覆盖着。
+
+### 反汇编对照
+
+```
+remove_waiter+240:  ldr x0, [x21, #2456]   ; x21 = current, 2456 = 0x998
+                                            ; x0  = current->pi_blocked_on
+remove_waiter+244:  cbz x0, +360
+remove_waiter+248:  ldr x19, [x0, #56]     ; x19 = pi_blocked_on->lock
+```
+
+以及 `rt_mutex_adjust_prio_chain` 里那条我们已经用熟的链：
+
+```
++0x7dc  ldr x0,  [x19, #2456]    ; current->pi_blocked_on
++0x7e8  ldr x24, [x0, #56]       ; ->lock
++0x4c4  str x24, [x27, #24]      ; *(x27+0x18) = waiter->lock
++0x4d8  brk #0x800               ; 断言
+```
+
+两者用的是**同一个偏移 0x998**，互相印证。
+
+### 这条确认的价值
+
+1. 漏洞不是"疑似"，而是源码里明确写错了（`current` 应为 `waiter->task`）
+2. 由此可以确定：只要能让 `current != waiter->task`，就一定能得到悬空指针，
+   不依赖任何运气或时序巧合
+3. 也解释了为什么写链的"写入值"和"解引用起点"是同一个字段
+   （都来自 `pi_blocked_on->lock`）—— 这是 CVE 的固有形状，不是实现细节
+
+## 十一、第 35 轮净结论
+
+| 项 | 结果 |
+|---|---|
+| uid 2000 可写 sysctl | 0 个 |
+| uid 2000 可写 `/proc/self/*` | 2 个（都只写 task 内固定的 4/2 字节字段） |
+| uid 2000 可读写字符设备 | 8 个，唯一有实质能力的仍是 `/dev/hwlog_exception` |
+| `/dev/hwlog_exception` 命令表 | 只有 `0xad01`（写）/ `0xad02`（读），闭环无泄露 |
+| `erecovery_*` 全局变量地址 | ✅ 全部可从 kallsyms 取（uid 2000 可读） |
+| CVE-2026-43499 源码定位 | ✅ `rtmutex.c:1111`，`current` 应为 `waiter->task` |
+
+**关键技术障碍（本轮新定位）**：现有写链
+`*(*(A+0x10)+0x18) = waiter->lock` 里，"写入值"和"解引用起点 `A`"
+是同一个字段（`pi_blocked_on->lock`），因此这条链只能写 `A` 本身，
+不能写任意 64 位值。要改写 `erecovery_trans_buf`（从而得到任意读）
+或 `task->cred`（直接提权），都需要"能写任意值"。
+
+下一步该查的是：`x24`（写入值）与 `A`（解引用起点）在
+`+0x7e8` 到 `+0x4c4` 之间是否可能分离 —— 即中间的
+`rb_erase_cached`（`+0x4c0`）与 `str x24,[x27,#24]` 之间，
+`x24` 是否被重新装载过。
