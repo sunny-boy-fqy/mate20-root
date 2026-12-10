@@ -210,6 +210,7 @@ p->normal_vip_prio = prio;
 | `/proc/*/stack`、`/proc/*/syscall`、`kstkesp` | EACCES / 0 |
 | `/proc/slabinfo`、`sysfs` 的 slab 属性 | EACCES |
 | 崩溃地址回读 | 无通道 |
+| `syslog(2)` 系统调用 | EPERM（`dmesg_restrict=1`，本轮实测） |
 | `/proc/kallsyms` | ✅ 唯一可用，但只给静态符号地址 |
 | `hisi_vip_prio` | 可写可读，但只含自己写的值，无信息 |
 | mount / mknod 类手段 | 无 `CAP_SYS_ADMIN` / `CAP_MKNOD` |
@@ -241,3 +242,53 @@ objective 要求"完成所有不需要真机的部分，交付可运行的 explo
    用户态日志服务）
 2. 真机 SELinux 处于 enforcing，可能进一步限制；也可能有本环境没有的
    设备节点或 proc 接口
+
+
+## 十一、最后一条通道也关了：`syslog(2)`
+
+`/dev/kmsg` 与 `syslog(2)` 是进入同一个 printk 环形缓冲区的**两条不同路径**。
+后者（`klogctl`）的权限检查除了 `CAP_SYSLOG`，还有一种例外：
+**若 `kernel.dmesg_restrict == 0`，任何进程都可以读**。
+
+所以这一条值得单独测。`exploit/tools/syslog_probe.c` 实测：
+
+```
+[sl] uid=2000
+[sl] dmesg_restrict = 1
+[sl] SYSLOG_ACTION_SIZE_BUFFER -> -1 (Operation not permitted)
+[sl] SYSLOG_ACTION_READ_ALL -> -1 (Operation not permitted)
+```
+
+`dmesg_restrict = 1`，且两个动作都 `EPERM`。
+
+至此 **`/dev/kmsg`、`syslog(2)`、console、tty 四条通往内核日志的路全部关闭**，
+"把崩溃地址读回来"这件事在 uid 2000 下没有任何可行手段。
+
+## 十二、第 37 轮的完整结论
+
+本轮做了三件事，全部是否定性的，但都带着实测证据：
+
+1. **OOPS 横幅不会进入 tty 输入队列**（带真实故障实测，`banner seen on tty: 0`）
+2. **uid 2000 是零能力**（`CapEff=0`，无 `CAP_SYS_ADMIN` / `CAP_MKNOD`）
+3. **`syslog(2)` 也是 EPERM**（`dmesg_restrict=1`）
+
+外加确认 `hisi_vip_prio` 虽然是"可写可读"，但其内容只来自我们自己的写入，
+当不了内核数据通道。
+
+因此"内核任意读"这条路在本内核 + uid 2000 的组合下**已经走到尽头**。
+
+要继续推进 objective，需要的不是再找一个 proc 文件或 ioctl，
+而是一类全新的思路。以下是我认为还没被排除、但都需要新洞察的方向：
+
+1. **把一个内核地址"变成"用户可读的东西**：例如让内核把某个指针
+   当作字符串/标量输出到某个我们可读的界面（`/proc` 里大量 `%u`/`%s`
+   打印，若某个字段本来是地址却按数值打印，就能读出来）
+2. **利用 `hisi_vip_prio` 的可见性做"写-观察"闭环**：它虽然只打印
+   `vip_prio`，但 `set_vip_prio` 会引起调度器 re-enqueue。
+   如果某条路径能把别的值搬进 `vip_prio`（目前没找到），就能读出来
+3. **接受"没有任意读"，改走纯写路线**：第 36 轮证明写链是自引用写
+   `*(P)=P`。如果能找到"把 P 写成 P 自己就等价于提权"的目标
+   （例如某个"空链表"判定、某个 self-pointer 完整性检查），
+   那就不需要读也不需要任意值
+
+第 3 条是唯一不依赖读通道的方向，也是下一轮最该认真想的地方。
