@@ -194,3 +194,79 @@ ISV = 0, ISS = 0x00000004      (translation fault)
 但它是目前唯一一个 uid 2000 下能"问内核问题"的通道，
 值得沿这个方向继续想：**能否把 1 bit 变成多 bit**
 （例如让判据从"崩不崩"细化成"崩在哪个地址"，后者能携带更多信息）。
+
+---
+
+## 十、多-bit 读的钥匙：崩溃地址本身携带 `*(P)` 的值
+
+前面已经实测：把 `*(x27+0x18)` 填成一个非自引用的值时，`rb_erase_cached`
+会把它当 rb_node 去解引用，崩在 `marker + 0xe`：
+
+```
+Unable to handle kernel paging request at virtual address deadbeefcb0c
+PC  = rb_erase_cached+0xf0
+LR  = rt_mutex_adjust_prio_chain+0x504
+```
+
+**这个现象反过来就是一个读原语：**
+
+```
+设 *(A+0x10) = P - 0x18        （A 可控 → P 可控）
+则 walk 执行 rb_erase_cached(*(P))
+崩溃地址 ≈ *(P) + off          （off 是固定的一个小偏移）
+于是 *(P) = 崩溃地址 - off
+```
+
+sf-test 那次 `marker=0xdeadbeefcafe`、`fault=0xdeadbeefcb0c`，
+`off = 0xe` —— 偏移确实是固定的小常数，可以从一次已知实例标定出来。
+
+**所以"1 bit 探测"其实可以升级成"读任意已知地址的 8 字节"**，
+代价是每次读都要崩一次、并**把崩溃地址读回来**。
+
+## 十一、卡点：谁来读回崩溃地址
+
+崩一次之后，崩溃信息只在内核日志/控制台上。uid 2000 下：
+
+| 通道 | 状态 |
+|---|---|
+| `/dev/kmsg` | **EPERM**（第 34 轮实测） |
+| `/dev/console` | `open` **成功**，`read` 返回 `EAGAIN` |
+| `/dev/ttyAMA0` | `open` **成功**，`read` 返回 `EAGAIN` |
+
+`work/logs/cr-test.log`：
+
+```
+[cr] open(/dev/console, O_RDONLY) = 3 (ok)
+[cr]   poll -> 0 revents=0
+[cr]   read -> -1 (Resource temporarily unavailable)
+[cr] open(/dev/ttyAMA0, O_RDONLY) = 3 (ok)
+[cr]   read -> -1 (Resource temporarily unavailable)
+[cr] open(/dev/kmsg, O_RDONLY) = -1 (Operation not permitted)
+```
+
+也就是说：**设备能打开，但没有数据可读**。这有两种可能：
+
+1. 内核控制台输出不会回流到 tty 的**输入**队列（tty 的 read 端只拿键盘/串口
+   收到的字符，不拿自己写出去的）—— 这是通常情况，很可能就是它
+2. 有数据但要等（poll 显示 `revents=0`，说明当前没有）
+
+第一次探测（`c2` 那次）没有真正触发 OOPS，所以还不能断言"读不到 OOPS 文本"。
+**下一轮应当带着一个真正的故障去试**：子进程制造 OOPS，父进程同时 poll
+`/dev/ttyAMA0`，看崩溃横幅会不会出现在输入队列里。
+
+如果是 1（不会出现），那"崩溃地址读回"这条路对 uid 2000 就断了，
+多-bit 读也就不可用，只能保留那个 1-bit 探测。
+
+## 十二、第 36 轮净结论
+
+| 项 | 结果 |
+|---|---|
+| 写链真实语义 | ✅ 钉死为 `*(P) = P`，`P = *(A+0x10)+0x18` |
+| 写入前的行为 | ✅ 实测：`*(P)==P` 则整体跳过（零 OOPS）；否则先 `rb_erase_cached(*(P))` |
+| 1-bit 无损探测 | ✅ 实测可用（`sf2.log`，零 OOPS） |
+| 多-bit 读的条件 | ✅ 崩溃地址 = `*(P) + 常数偏移`，可反解 `*(P)` |
+| 读回崩溃地址 | ❌ uid 2000 下 `/dev/kmsg` EPERM；console/tty 可开但无数据（待用真故障复测） |
+
+本轮把"写链到底能干什么"这件事从错误的认知纠正过来了，并第一次把
+"读内核内存"拆成了两个可以分别验证的部分：**泄露机制（已证实）** 和
+**回读通道（未证实）**。下一步就是把回读通道这一件事确认掉。
