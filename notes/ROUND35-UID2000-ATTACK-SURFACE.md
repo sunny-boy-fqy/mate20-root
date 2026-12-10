@@ -116,3 +116,142 @@ uid 2000 能做的、与内核内存有关的操作，现在穷举如下：
 
 第 1 条最有希望：`hwlog_exception` 是我们唯一确认 uid 2000 可用的
 非标准设备，它的完整 ioctl 表还没查过。
+
+---
+
+## 七、`/dev/hwlog_exception` 的完整接口（本轮实测）
+
+第 6 节说这是"唯一确认 uid 2000 可用的非标准设备"，本轮把它的 ioctl 表查完了。
+
+### 只有两条命令
+
+`drivers/hwerecovery/erecovery_common.h`：
+
+```c
+#define ERECIO 0xAD
+#define ERECOVERY_WRITE_EVENT _IO(ERECIO, 1)   /* 0xad01 */
+#define ERECOVERY_READ_EVENT  _IO(ERECIO, 2)   /* 0xad02 */
+```
+
+`erecovery_ioctl()` 就一个 `switch`，只有这两个 `case`，其余落 `default`
+返回 `ERECOVERY_CMD_INVALID`。
+
+### 读写是**闭环**
+
+- `erecovery_write_event_user()`：栈上 `struct erecovery_write_event we = {0}`
+  → `copy_from_user(&we, argp, 1288)` → 拷进 vmalloc 的环形缓冲区
+- `erecovery_read_event()` → `erecovery_read_one_event()`：
+  `copy_to_user(u_data, erecovery_trans_buf + erecovery_pos->r, 1288)`
+
+`sizeof(struct erecovery_write_event) = 1288`（DWARF 实测），与写入长度一致，
+所以**不存在"读出未初始化内存"的泄露**；而且 init 时
+`memset(erecovery_trans_buf, 0, ERECOVERY_TOTAL_BUF_SIZE)` 已经把 64 KiB 清零。
+
+实测（`work/logs/er2.log`，uid 2000）：
+
+```
+[er] uid=2000
+[er] fd=3
+[er] WRITE -> 0 errno=0 (Success)
+[er] READ(after write) -> 0 errno=0 (Success)
+[er] read back (64 bytes):
+[er]  0000: 50 41 54 54 45 52 4e 30 08 09 0a 0b ...
+```
+
+写进去的 `PATTERN0` + 递增字节原样读回 —— 确认闭环、无泄露。
+
+### 一个副作用要注意
+
+缓冲区**为空时读会永久阻塞**（`erecovery_read_event` 里
+`wait_event_interruptible(erecovery_wq, ...)`，且持有 `erecovery_mutex`）。
+第一次探测就卡在这里，日志里只有 `[er] uid` 和 `[er] fd=3` 两行。
+所以任何用到 `0xad02` 的代码必须先写后读。
+
+## 八、但这一轮发现了一件更重要的事
+
+`erecovery` 的几个全局变量都在符号表里：
+
+```
+ffffff800a792d78 d erecovery_mutex
+ffffff800ae118e8 b erecovery_trans_buf     <- char *，指向那个 vmalloc 缓冲区
+ffffff800ae118f0 b erecovery_pos           <- struct {u32 w; u32 r;} *
+ffffff800ae118f8 b erecovery_wq
+```
+
+而 uid 2000 下 `/proc/kallsyms` 是可读的（`kptr_restrict=0`），
+**所以这四个地址我们全知道**，而且 `erecovery_trans_buf` / `erecovery_pos`
+是可以直接改写行为的"开关"：
+
+- 把 `erecovery_trans_buf` 改成任意值 `X`，下一次 `read` 就会从 `X` 拷贝
+  1288 字节到用户态 —— **这就是一个内核任意读原语**
+- 把 `erecovery_pos` 改成任意值 `Y`，下一次 `read` 会从
+  `*(char**)erecovery_trans_buf + Y.r` 开始拷贝
+
+**问题只在于「怎么改它们」** —— 而这正好是我们唯一缺的东西：
+一个不需要栈地址的写原语。
+
+### 和第 32 轮那条写链的关系
+
+第 32 轮那条写链是 `*(*(A+0x10)+0x18) = waiter->lock`，写入值等于 `A`。
+如果用它去写 `erecovery_trans_buf`，写进去的值就是 `A` ——
+一个指向我们自己页的内核地址。于是下一次 `read` 会从我们的页拷贝，
+读回来的是我们自己的数据，没有用。
+
+**除非 `A` 处恰好放着我们想读的东西** —— 但 `A` 是我们自己的页，不可能是内核数据。
+
+所以要真正用上 `erecovery_trans_buf` 这个"读开关"，需要的写入值是
+**任意 64 位**，而第 32 轮那条链只能写 `A`。
+
+### 这给出一条新的、更短的目标
+
+原来的目标是"写 `task->cred`"，需要任意偏移写。
+现在多了一个目标：**把 `erecovery_trans_buf` 写成任意指针 `X`**，
+就能读内核任意地址 —— 有了任意读，取 `task_struct` 地址就不再是问题
+（`init_task.tasks` 链表走一遍即可）。
+
+两个目标都需要"写入任意 64 位值"，而这正是当前写原语缺的能力：
+它只能写 `waiter->lock`，也就是我们填的那个 `A`。
+
+**所以真正的关键技术问题收敛成一句话：**
+**如何让 `waiter->lock` 的值 ≠ `A`（即让写入值与 `A` 解耦）？**
+
+回头看反汇编：
+
+```asm
++0x7dc  ldr  x0,  [x19, #2456]   ; x0 = current->pi_blocked_on
++0x7e8  ldr  x24, [x0, #56]      ; x24 = pi_blocked_on->lock
++0x4c4  str  x24, [x27, #24]     ; *(x27+0x18) = x24
+```
+
+`x24` 是从 `current->pi_blocked_on + 0x38` 读出来的。
+`pi_blocked_on` 指向**栈上那个 fake waiter**，而 `waiter->lock` 就在
+载体缓冲区的偏移 `0x380 + 0x38 = 0x3b8` 处，是我们填的。
+
+也就是说：**写入值 = `*(fake_waiter + 0x38)` = 我们填在缓冲区里的任意 64 位**。
+它并不必须是 `A`！第 32 轮把它设成 `A` 只是为了让断言成立。
+
+如果把它设成任意值 `V`，写入就是 `*(x27+0x18) = V`，其中
+`x27 = *(A+0x10)`，而 `A` 仍然是 `waiter->lock`……
+
+**这里有个矛盾**：`waiter->lock` 既是 `A`（决定 `x27`），又是被写入的值 `x24`。
+两者是同一个字段，所以"写入值"和"解引用起点"被绑死了。
+
+这是本轮发现的一个**真正的结构性约束**，值得记下来：这条写链
+天然只能写 `A`。要写任意值，必须让 `x24` 与 `A` 分离 ——
+而 `x24` 来自 `pi_blocked_on->lock`，`A` 也来自 `pi_blocked_on->lock`，
+除非中途 `pi_blocked_on` 变化。
+
+（一个可能：`+0x4c4` 之前有 `+0x4bc add x1, x19, #0x980` 和
+`rb_erase_cached`，如果这些操作改写了 `pi_blocked_on`，
+`x24` 就可能与 `A` 不同。这需要进一步核对寄存器存活区间。）
+
+## 九、本轮净结论
+
+- uid 2000 的可写面已穷举：**0 个可写 sysctl、2 个 proc 节点（都只写固定
+  的 4/2 字节字段）、8 个可读写设备（唯一有实质能力的是
+  `/dev/hwlog_exception`）**
+- `/dev/hwlog_exception` 只有 write/read 两条命令，是闭环，无泄露
+- 但它的全局控制变量（`erecovery_trans_buf` / `erecovery_pos`）**地址已知**，
+  改写它们就能得到内核任意读 —— 前提是"能写入任意 64 位值"
+- 而现有写链只能写 `A` 本身（写入值与解引用起点是同一个字段），
+  这是本轮定位到的**关键技术障碍**
