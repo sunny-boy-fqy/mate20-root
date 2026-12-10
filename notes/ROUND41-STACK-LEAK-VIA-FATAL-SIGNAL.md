@@ -147,3 +147,111 @@ A      = stack + 0x3870          （载体缓冲区起始）
 
 这是自第 29 轮以来**第一次真正把"栈地址"这一环打通**。
 整条链现在只剩"怎么把日志读回来"这一个问题。
+
+---
+
+## 七、剩下的问题：怎么让"泄漏"和"使用"发生在同一个进程里
+
+第 4 节说过 `full_chain` 能读到日志是因为它以 uid 0 运行。
+真实攻击里必须有办法让**将要使用栈地址的那个进程**自己拿到它。
+
+### 7.1 直觉上最自然的想法（行不通）
+
+> 让一个线程故意段错误 → 内核打印它自己的 task/stack → 主线程用这个地址。
+
+**不行**，原因很实在：每个线程有**独立的 `task_struct` 和独立的内核栈**
+（`CONFIG_VMAP_STACK` 未开，栈是 `thread_stack` 缓存里的 order-2 对象）。
+线程 A 崩溃时打印的是 **A 的**地址，主线程的栈是另一块，用不上。
+
+而且 SIGSEGV 的默认动作是**终止整个线程组**，所以连"A 崩溃后继续用 A 的栈"
+也做不到 —— A 的栈会随它一起被释放。
+
+### 7.2 `bad_el0_sync` 才是真正想要的形状
+
+回头看第 40 轮列出的三条 `__show_regs` 上游：
+
+```c
+/* arch/arm64/kernel/traps.c:698 */
+asmlinkage void bad_el0_sync(struct pt_regs *regs, int reason, unsigned int esr)
+{
+        ...
+        pr_crit("Bad EL0 synchronous exception detected on CPU%d, code 0x%08x -- %s\n", ...);
+        __show_regs(regs);          /* <-- 无条件，不检查任何 sysctl */
+
+        info.si_signo = SIGILL;     /* <-- 而且只发 SIGILL */
+        ...
+        force_sig_info(info.si_signo, &info, current);
+}
+```
+
+这个形状是理想的：
+
+- `__show_regs(regs)` **没有任何前置条件**（不像 `__do_user_fault` 要
+  `show_unhandled_signals`，也不像 `print_fatal_signal` 要 `print_fatal_signals`）
+- 它打印的是 **`current`**，也就是**正在运行这段代码的那个进程**——
+  如果这个进程就是我们自己的进程，泄漏的就是**我们自己的栈**
+- 而且它只投递 **SIGILL**，**不杀进程**。只要装一个 SIGILL handler，
+  `force_sig_info` 就会走到 handler 然后返回用户态继续执行
+
+也就是说：**一旦能让 `bad_el0_sync` 在我们自己身上触发一次，就能在同一个
+进程里拿到自己的栈地址并继续用它** —— 完全不需要读日志、不需要任何特权。
+
+### 7.3 但触发条件很难从用户态构造
+
+`bad_el0_sync` 的入口在 `entry.S`：
+
+```asm
+el0_dbg:
+        tbnz    x24, #0, el0_inv        // EL0 only
+        ...
+        bl      do_debug_exception
+        b       ret_to_user
+el0_inv:
+        enable_dbg
+        ct_user_exit
+        mov     x0, sp
+        mov     x1, #BAD_SYNC
+        mov     x2, x25
+        bl      bad_el0_sync
+```
+
+也就是：只有在 EL0 发生 **debug 类同步异常**、且 `x24`（ESR 相关标志）
+第 0 位为 1 时，才会落到 `bad_el0_sync`。
+
+用户态要制造"EL0 debug 同步异常"，通常需要调试寄存器（`DBGBVR`/`DBGBCR`）
+或 `BRK` 指令。`BRK` 在用户态会走 `do_debug_exception` 的 breakpoint 路径
+而不是 `el0_inv`；调试寄存器则基本不可写（`MDSCR_EL1` 等是 EL1 寄存器）。
+
+**所以这条路"形状完美、入口未知"**，需要下一轮去查：
+用户态到底有没有办法让 `x24 bit0 = 1` 走进 `el0_inv`。
+
+### 7.4 另一条可能：让父进程"借用"子进程的地址
+
+既然线程间栈不共享，但**父子进程的内核栈分配是同一个缓存**，
+而且 `thread_stack` 是 order-2 的 slab 对象。子进程死掉后它的栈会被释放，
+父进程**下一次 `clone` 出来的线程很可能拿到同一块内存**。
+
+如果这个假设成立：
+1. fork 子进程，让它段错误 → 日志给出 `stack_child`
+2. 子进程死，其栈被释放回 `thread_stack` 缓存
+3. 父进程创建新线程 T（`pthread_create`）
+4. **T 的栈有很大概率就是 `stack_child`**
+5. 于是可以让 T 用载体写 `A = stack_child + 0x3870`
+
+这条不需要读日志之外的新能力，但需要验证"栈地址复用"的可靠性。
+第 27-29 轮做过 slab 回收的实验（`mm_reclaim_probe`），有现成的方法论可以套用。
+
+## 八、第 41 轮结束时的准确状态
+
+| 环节 | 状态 |
+|---|---|
+| 让内核以真实地址打印本进程的 `task` / `stack` | ✅ `print-fatal-signals=1` + 普通 SIGSEGV（实测，uid 2000） |
+| 打印发生在我们自己进程里 | ⚠️ 打印的是崩溃进程自己；而它随后会死 |
+| 不靠特权把日志读回来 | ❌ `kmsg`/`syslog`/tty 都不行 |
+| 同进程闭环（不读日志） | ⏳ 只有 `bad_el0_sync` 具备这个形状，入口待查 |
+| 借子进程释放的栈 | ⏳ 思路成立，需验证复用概率 |
+
+**最重要的变化**：`stack` 这个值不再是"完全拿不到"，
+而是"能拿到，但取回方式受限于是否能读日志"。
+这和前 10 轮的性质完全不同 —— 之前是机制层面就没有出口，
+现在是机制存在、只差一个传递方式。
