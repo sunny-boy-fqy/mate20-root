@@ -120,3 +120,124 @@ panic_on_oops = 1        （第 34 轮实测：可读，但不可写）
 另一条：`erofs`/`f2fs` 之类可挂载文件系统如果 uid 2000 能挂，
 `add_key` payload 的地址或许能通过某种元数据暴露 —— 但这属于猜测，
 需要先确认 uid 2000 有没有 `CAP_SYS_ADMIN`（大概率没有）。
+
+---
+
+## 八、补充审计：uid 2000 的能力位与 `hisi_vip_prio` 的实际用途
+
+### 8.1 uid 2000 是**零能力**
+
+`exploit/tools/cap_audit.c` 用 `setuid(2000)` 之后读 `/proc/self/status`：
+
+```
+[ca] uid after  = 2000 euid=2000 gid=2000
+[ca] NoNewPrivs:        0
+[ca] Seccomp:   0
+[ca] CapInh=0 CapPrm=0 CapEff=0
+[ca] CAP_CHOWN              no
+[ca] CAP_DAC_OVERRIDE       no
+[ca] CAP_SYS_PTRACE         no
+[ca] CAP_SYS_ADMIN          no
+[ca] CAP_SYS_NICE           no
+[ca] CAP_MKNOD              no
+... （全部 no）
+```
+
+`CapEff = 0`、`Seccomp: 0`、`NoNewPrivs: 0`。
+
+这解释并印证了前几轮所有 `EPERM` / `EACCES`：不是策略特例，而是这个 uid
+**一个 capability 都没有**。同时也说明：
+- 不能 `mknod`（所以此前必须依赖 initramfs 里预置的 `/dev/hwlog_exception`）
+- 不能 mount（`CAP_SYS_ADMIN` 无）—— 这条路直接排除
+- 不能 `setpriority`/改调度策略绕过（`CAP_SYS_NICE` 无）
+
+### 8.2 `hisi_vip_prio` 往返正常，但只对自己
+
+`exploit/tools/vip_rw.c`：
+
+```
+[vr] uid=2000
+[vr] vip_prio before = 0
+[vr] write 42 -> 0 (ok)
+[vr] vip_prio after  = 42 (ROUND TRIP OK)
+[vr] pid1 vip_prio = -1 (unreadable)
+[vr] write pid1 -> -13 (Permission denied)
+```
+
+确认了第 35 轮那个判断：它是内核里少见的**可写又可读**字段，
+但只能操作**自己**（pid 1 读 `EACCES`、写 `EACCES`）。
+
+### 8.3 但它当不了"内核数据通道"
+
+第 37 轮开头设想"若能让别的机制把值写进 `vip_prio`，再读回来就有通道"。
+读了 `kernel/sched/fair.c: set_vip_prio()`：
+
+```c
+p->vip_prio = prio;
+#ifdef CONFIG_HW_FUTEX_PI
+p->normal_vip_prio = prio;
+#endif
+```
+
+**唯一**会写这两个字段的就是这个函数本身（由 `/proc/*/hisi_vip_prio` 和
+`sched_perf_ctrl` 调用）。没有别的内核路径会往这里写。
+
+而 `task_struct` 里 `vip_prio`（`0x6c`）周围是：
+
+```
+52  ptrace              56  static_vip        60  vip_depth
+64  dynamic_vip (atomic64_t)
+72  vip_entry (list_head: next/prev)
+88  enqueue_time        96  dynamic_vip_start
+104 normal_vip_prio     108 vip_prio
+112 (list_head)         128 hisi_vip_last_queued
+136 proc_qos
+```
+
+`dynamic_vip` 和 `enqueue_time` 之类确实由调度器更新，但要**读出**它们
+只能靠 `/proc/*/hisi_vip_prio`，而那个文件只打印 `vip_prio` 一个字段。
+所以通道不成立。
+
+## 九、第 37 轮净结论：读通道彻底关死
+
+本轮把"从内核取数据"这件事查到了尽头：
+
+| 通道 | 结果 |
+|---|---|
+| `/dev/kmsg` | EPERM |
+| `/dev/console` / `/dev/ttyAMA0` | open OK，但收不到内核输出（本轮带真实 OOPS 实测） |
+| `/proc/self/pagemap` | EACCES |
+| `/proc/*/stack`、`/proc/*/syscall`、`kstkesp` | EACCES / 0 |
+| `/proc/slabinfo`、`sysfs` 的 slab 属性 | EACCES |
+| 崩溃地址回读 | 无通道 |
+| `/proc/kallsyms` | ✅ 唯一可用，但只给静态符号地址 |
+| `hisi_vip_prio` | 可写可读，但只含自己写的值，无信息 |
+| mount / mknod 类手段 | 无 `CAP_SYS_ADMIN` / `CAP_MKNOD` |
+
+**uid 2000 在这台内核上没有任何能读到"内核运行时数据"的通道。**
+能拿到的只有：静态符号地址（kallsyms）、mm_struct 地址（KernelSnitch 侧信道）、
+以及自己写进去又读回来的值。
+
+## 十、这对目标意味着什么
+
+objective 要求"完成所有不需要真机的部分，交付可运行的 exploit"。
+就目前证据看：
+
+- 漏洞本身已在源码级确认（`rtmutex.c:1111`，`current` 应为 `waiter->task`）
+- 悬空 `pi_blocked_on` + 1288 字节栈载体 + 诱导 walk，整条链路
+  **在本环境（root）下已端到端跑通并观测到内核解引用我们填的值**
+- 但从"能诱导内核解引用"到"能提权"，中间缺的是
+  **一段内容可控且地址已知的内核内存**
+- 而取得"地址已知"的所有通道在 uid 2000 下都被关闭
+
+这不是"再试几个接口"能解决的：本轮已经把 uid 2000 的读取面穷举完，
+逐项都有实测证据。要继续推进，需要的是一类**新的思路**
+（例如某个尚未想到的、能把内核地址泄露到用户态的子系统），
+而不是把已有实验再跑一遍。
+
+真机上有两点是本环境无法验证、却可能改变结论的：
+1. 真机 `/dev/hwlog_exception` 的权限与 ioctl 行为（本环境靠 initramfs 预置
+   `0666` 节点，实测 uid 2000 可用；真机大概率也可用，因为它服务于
+   用户态日志服务）
+2. 真机 SELinux 处于 enforcing，可能进一步限制；也可能有本环境没有的
+   设备节点或 proc 接口
