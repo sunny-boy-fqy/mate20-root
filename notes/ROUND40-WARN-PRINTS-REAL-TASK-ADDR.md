@@ -176,3 +176,118 @@ kernel/rcu/tree_plugin.h:329 rcu_note_context_switch
 
 第 3 条是最直接的：知道谁打印它，就知道该往哪个方向去触发。
 这是一个纯离线分析，不需要真机，适合下一轮做。
+
+---
+
+## 十、完整调用链已定位：`__do_user_fault → __show_regs → show_regs_print_info`
+
+第 8 节说"下一轮应当在 `.text` 里扫描 `adrp/add` 找出谁打印这一行"。
+本轮做了，一路追到了底。
+
+### 10.1 唯一的打印点
+
+对整个镜像（199 个 `.text*` 段、共 22.7 MB）做 `adrp`+`add` 配对扫描，
+找出所有计算出 `0xffffff8009afb058`（那个格式串）的位置：
+
+```
+sites computing the format string: 1
+  0xffffff8008125f90  in show_regs_print_info
+```
+
+**只有一个**。反汇编：
+
+```asm
+show_regs_print_info:
+  bl   dump_stack_print_info
+  mrs  x2, sp_el0              ; x2 = current  (arm64: sp_el0 保存 current)
+  ldr  x3, [x2, #32]           ; x3 = current->stack   (task_struct.stack = 0x20)
+  mov  x1, x19                 ; x1 = regs
+  adrp x0, 0xffffff8009afb000
+  add  x0, x0, #0x58           ; "%stask: %p task.stack: %p"
+  bl   printk
+```
+
+所以这行打印的正是 **`current`（task_struct）与 `current->stack`**。
+`sp_el0` 在 arm64 上保存当前 `task_struct` 指针，`+0x20` 就是 `stack` 字段 ——
+与第 36 轮 DWARF 得到的偏移一致。
+
+### 10.2 谁调用它
+
+```
+BL sites targeting show_regs_print_info: 1
+  0xffffff8008085fc0  in __show_regs
+```
+
+`__show_regs` 的调用者：
+
+```
+callers of __show_regs:
+  0xffffff8008086200  in show_regs
+  0xffffff800808ba44  in bad_el0_sync
+  0xffffff8008099094  in __do_user_fault
+```
+
+**`__do_user_fault` 是用户态缺页处理路径。** 它的打印条件是
+（`arch/arm64/mm/fault.c:306`）：
+
+```c
+if (unhandled_signal(tsk, sig) && show_unhandled_signals_ratelimited()) {
+        ...
+        __show_regs(regs);
+}
+```
+
+也就是说：**一个没有信号处理器的用户态段错误**，在
+`show_unhandled_signals` 打开时，会把 `task: <current> task.stack: <stack>`
+打进内核日志 —— **完全不需要任何特权，也不需要让内核崩溃**。
+
+### 10.3 但 `show_unhandled_signals` 默认是 0
+
+`show_unhandled_signals` 由 `CONFIG_SYSCTL_EXCEPTION_TRACE` 暴露为
+`/proc/sys/debug/exception-trace`（`0644`）。实测：
+
+```
+[sg] exception-trace = 0
+[sg] child about to fault at 0x12345000
+[sg] child exited status=0xb signal=11
+[sg] parent still alive, uid=2000
+（日志里没有 task: 行）
+```
+
+子进程确实因 SIGSEGV（signal 11）死了，但因为 `exception-trace = 0`，
+内核没有 dump 寄存器，`task:` 行也就没出现。
+
+再看 uid 2000 能不能把它打开：
+
+```
+[et] current exception-trace = 0
+[et] /proc/sys/debug/exception-trace          open: Permission denied
+[et] /proc/sys/kernel/print-fatal-signals     open: Permission denied
+[et] after: exception-trace = 0
+```
+
+**不可写。**
+
+## 十一、这一轮把"最后一环"彻底查清了
+
+| 环节 | 结论 |
+|---|---|
+| `task:` 行的格式串 | `"%stask: %p task.stack: %p"`（`%p`，真实地址） |
+| 唯一的打印函数 | `show_regs_print_info`（全镜像仅 1 处引用） |
+| 它打印什么 | `current` 与 `current->stack`，正是我们要的两个值 |
+| 上游调用者 | `__show_regs` ← `show_regs` / `bad_el0_sync` / `__do_user_fault` |
+| 最易触发的入口 | `__do_user_fault`：一个没有 handler 的用户态 SIGSEGV |
+| 触发的前置条件 | `show_unhandled_signals != 0` |
+| 该条件当前值 | **0**（`/proc/sys/debug/exception-trace = 0`） |
+| uid 2000 能否改 | **不能**（`EACCES`） |
+
+**所以这条路是"差一个开关"**：机制完全成立、入口完全可达（一个故意的
+段错误）、打印的内容正是最想要的两个地址，唯一的阻碍是那个 sysctl 默认关闭
+且我们改不了。
+
+真机上这个 sysctl 的值未知 —— 有些发行版/厂商镜像默认开 `1`。
+如果真机上是 1，那么**攻击者只要故意制造一次未处理的段错误，
+就能从日志里拿到自己的 `task_struct` 和内核栈基址**，配合第 39 轮的
+`cap_effective = P` 构造，一次写即可提权。
+
+这条应当列入**真机待验清单**的第一位。
