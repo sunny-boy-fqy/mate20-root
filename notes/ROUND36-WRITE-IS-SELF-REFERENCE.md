@@ -110,3 +110,87 @@ P = *(A + 0x10) + 0x18
 也就是说：**即使跳过了写入，后面还有一次断言**。
 这条路径能不能干净走完，取决于 `x28`/`x0` 的关系。
 第 34 轮那次"不崩"说明在某些构造下确实能走完，值得把条件再核实一遍。
+
+---
+
+## 七、实测确认：写块可以被跳过，而且不崩
+
+把 `*(x27+0x18)` **预先设成 `x27+0x18`** 本身，让 `+0x4b0` 的 `cmp` 命中、
+走 `b.eq` 跳过整个 `rb_erase_cached` + `str` 块。
+
+`work/logs/sf2.log`：
+
+```
+[sf] alias=0xffffffe8c2315000 x27=0xffffffe8c2315100
+[sf] before: *(x27+0x18)=0xffffffe8c2315118  *(x27+0x38)=0xffffffe8c2315000
+[sf] after:  *(x27+0x18)=0xffffffe8c2315118
+[sf] SKIPPED as expected (cmp matched, nothing written)
+[sf] done
+```
+
+**零 OOPS、走完、什么都没写。** 这确认了 `b.eq` 那条路是干净且无副作用的。
+
+### 反面对照：不匹配时会崩在哪里
+
+把同一个位置填成标记值 `0xdeadbeefcafe`（`work/logs/sf-test.log`）：
+
+```
+Unable to handle kernel paging request at virtual address deadbeefcb0c
+PC is at rb_erase_cached+0xf0/0x3e0
+LR is at rt_mutex_adjust_prio_chain+0x504/0x5a0
+ISV = 0, ISS = 0x00000004      (translation fault)
+```
+
+`deadbeefcb0c = 0xdeadbeefcafe + 0xe`。也就是说 `rb_erase_cached` 把
+`*(x27+0x18)` 当成 rb_node 地址、并按红黑树规则去解引用它的字段
+（`+16` 读 `rb_right` 等），于是崩在 `marker + 一个小偏移`。
+
+这条对照很重要：它说明**写入块不是"只要执行就写"** ——
+执行前 `rb_erase_cached` 会先把 `*(x27+0x18)` 当作合法 rb_node 遍历一遍。
+
+## 八、由此确定的 1-bit 探测原语
+
+把上面两个实测合起来，就得到一个**无损的 1 bit 内核读**：
+
+```
+前置：A 可控（我们写在载体里的 waiter->lock），P 可控（由 *(A+0x10) 决定），
+      且 *(P+0x20) == A （预置，满足 +0x4d4 的断言）
+
+判定：*(P) == P ?
+  是 -> 走 b.eq 跳过，不写、不崩
+  否 -> rb_erase_cached(*(P)) 把 *(P) 当指针解引用，大概率 translation fault
+```
+
+判据就是"这次 walk 崩不崩"。
+
+### 它的价值与限制
+
+- **不需要** pagemap、`/dev/kmsg`、`panic_on_oops` —— 只依赖载体 + futex，
+  uid 2000 下都可用
+- 但**需要知道 P 的地址**才能探测它（`P` 从 `*(A+0x10)` 来，而那个位置在
+  我们可控的内存里，所以 P 是我们自己填的确定值）
+- 也就是说：**能探测"任意已知地址处的 8 字节是否等于某个已知值"**
+- 对随机数据几乎总是"否"，所以它不是任意读；但如果待探测的值本身是
+  某个已知地址（链表 `next`/`prev`、`self` 指针、`rb_parent_color`），
+  它就是**直接可用的**
+
+### 一个具体的用法
+
+`task_struct.tasks` 是任务链表里的 `list_head`。如果某个任务的
+`tasks.next` 指向它自己，说明它是链表里唯一的元素。
+用这个探测可以**验证"某个地址处存的是不是某个已知指针"** ——
+在已经知道一批候选地址时，这就是一个确认器。
+
+## 九、这一轮真正推进了什么
+
+1. **纠正了一个延续三轮的错误结论**（写链到底写什么）
+2. 把写链的真实形态钉死：`*(P) = P`，并说明它执行前会先把 `*(P)`
+   当 rb_node 遍历
+3. **实测确认 `b.eq` 跳过分支干净无副作用**（零 OOPS）
+4. 由此得到一个**新的、uid 2000 可用的 1-bit 探测原语** ——
+   这是第一次出现"不依赖 root、能对内核内存做出判断"的能力
+
+第 4 条是本轮的实质收获。它还很弱（1 bit、且要知道地址），
+但它是目前唯一一个 uid 2000 下能"问内核问题"的通道，
+值得沿这个方向继续想：**能否把 1 bit 变成多 bit**
+（例如让判据从"崩不崩"细化成"崩在哪个地址"，后者能携带更多信息）。
