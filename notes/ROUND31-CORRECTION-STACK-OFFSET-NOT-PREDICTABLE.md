@@ -87,3 +87,74 @@ sm-reveal.log           0x7774c000
 1. 让**目标线程自己**触发 OOPS，但把"泄露 + 利用"压缩进同一次内核路径
 2. 找一个**不杀死任务**的日志泄露源（`WARN` / soft lockup / hung task）
 3. 放弃栈方案，回到别的载体
+
+---
+
+## 七、追加核实：OOPS 之后进程**不能**继续执行
+
+`CURRENT-STATE.md` 的"下一步 1"曾猜测"OOPS 打印 `task.stack` 之后进程
+并没有立刻死，可以在这个窗口里再发一次载体 ioctl"。**这个猜测不成立**，
+必须划掉。
+
+按行号看 `work/logs/blind-1.log` 的顺序：
+
+```
+行 999   Unable to handle kernel NULL pointer dereference at virtual address 00000038
+行 1138  WARNING: CPU: 0 PID: 206 at kernel/softirq.c:154 ...
+行 1269  note: exploit[206] exited with preempt_count 3
+行 1271  WARNING: CPU: 0 PID: 206 at kernel/rcu/tree_plugin.h:329 ...
+```
+
+中间那些 `WARNING` 全是 OOPS 的**善后产物**（`__local_bh_enable_ip` 里
+抢占计数失衡、`rcu_note_context_switch` 里 RCU 状态异常），不是用户态
+代码还在跑。决定性的一行是：
+
+```
+note: exploit[206] exited with preempt_count 3
+```
+
+内核在打完 OOPS 后直接把这个任务 `do_exit()` 掉了，而且因为
+`preempt_count` 不平衡（=3）留下了告警。任务没有任何机会返回用户态
+再发下一次系统调用。
+
+**所以"用 OOPS 泄露自己的栈，再在同一次 boot 内用掉"这条路是死的。**
+栈地址的泄露与使用必须在*不同*任务之间衔接，而不同任务的栈地址
+又不能互相推算（第六节的 67 种差值）。
+
+## 八、第 31 轮净结论
+
+本轮把三条候选路线逐一证伪，并确认了一条正面事实：
+
+| 路线 | 结果 |
+|---|---|
+| 用户空间放 fake `rt_mutex` | ❌ PAN（permission fault，PTE 有效但 AP 禁止 EL1） |
+| 跨 boot 预测栈偏移 | ❌ 同一二进制散布 1.3 MiB |
+| OOPS 后同任务继续用栈地址 | ❌ 任务被 `do_exit`，`preempt_count=3` |
+| `waiter->lock` 是任意可控解引用起点 | ✅ 填入值精确决定崩溃地址 |
+
+至此，**"地址已知 ∩ 内容可控"这个交集在本内核上已经穷尽**：
+
+- 内核栈：内容可控，地址不可得（三种泄漏途径全灭）
+- 用户内存：地址可得，被 PAN 阻断
+- 静态数据：地址可得，无可用的两级链（离线扫描 0 处）
+- `add_key` payload：内容可控，地址不可得
+- `unix_sock`：地址可得，内容不可控
+
+## 九、因此需要换思路，而不是继续找载体
+
+三条已经走到底的路都指向同一个结论：**必须有一个"能把内容写进
+已知内核地址"的原语**，而这个原语正是我们想用 fake `rt_mutex` 去构造的
+——循环依赖。
+
+打破循环的可能方向（都还没试）：
+
+1. **利用 `_raw_spin_trylock` 本身的写入**：它在 `[x0]` 是"回文半字"时
+   会写 `old + 0x10000000`。如果我们能让 `x0` 指向一个**已知的内核地址**
+   （不需要它内容可控），就得到一个受限但真实的写。
+   而 `x0 = *(*(A+0x10) + 0x38)`，所以只要找到一个**已知地址 A**，
+   使 `*(A+0x10)` 是有效指针、且 `*(*(A+0x10)+0x38)` 正好落在我们想写的
+   目标上即可。离线扫描已排除静态区，但**没扫过动态分配的内核对象**
+   （它们的地址可以通过 mm 泄漏或侧信道获得）。
+2. 先用 KernelSnitch 之类的手段把某个内核对象的地址测出来，
+   再考虑它能否充当 A。
+3. 完全换 exploitation 路线（不再依赖 `rt_mutex_adjust_prio_chain`）。
