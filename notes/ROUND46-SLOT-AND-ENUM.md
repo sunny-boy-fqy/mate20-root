@@ -112,3 +112,81 @@ v10 里没有，说明 `futex6(park, FUTEX_CMP_REQUEUE_PI, ...)` 这行之前就
 `g_ready` 永远不会置位。
 
 这一点可以直接验证：在 `attack()` 里给 `g_ready` 的等待加超时和诊断输出。
+
+---
+
+## 六、修掉 v10 的时序 bug 之后，枚举跑通了但全部未命中
+
+第 5 节说的 `g_ready` 死等确认是问题。加超时后，所有候选都完整跑到了
+`sched_setattr`（`work/logs/v10-2.log`）：
+
+```
+[va] 7 candidates
+[va]   0: 0xfffffff9377b8000
+[va]   1: 0xfffffff9377b0000
+...
+[va] A=0xfffffff9377bb870 x27=0xffffff8d879fb38c
+[va] requeue=-1 errno=35 (Resource deadlock avoided)
+[va] cand 0 0xfffffff9377b8000 -> timeout
+[va] A=0xfffffff9377b3870 x27=0xffffff8d879fb38c
+[va] requeue=-1 errno=35 (Resource deadlock avoided)
+[va] cand 1 0xfffffff9377b0000 -> timeout
+...
+（零 OOPS）
+```
+
+**7 个候选全部：`-EDEADLK` 拿到、载体写了、`sched_setattr` 调了、没有 OOPS。**
+
+## 七、把 v5（唯一成功那次）和 v10 放在一起看，得到关键结论
+
+v5 的日志：
+
+```
+[v5] leaked stack = 0xfffffffeb77d0000
+[v5] A=0xfffffffeb77d3870
+...
+pid:214  task.stack: fffffffeb8b30000        <- 实际栈，与 A 差 0x13 万页
+pid:214  PC is at rt_mutex_adjust_prio_chain+0x4d8
+pid:214  x28: fffffffeb76cf870               <- = A
+pid:214  x24: ffffff96727fb38c               <- = 我们的 x27
+```
+
+v5 里 `A` **也是错配的**（`A` 指向 `b76cf870`，实际栈是 `b8b30000`）。
+它之所以崩溃，是因为 `b76cf870` 那块内存里**残留着某个旧载体的结构**，
+于是 `*(A+0x10)` 读到了一个看起来像指针的值，walk 一路走到了断言。
+
+v10 里 7 个候选全部未命中，说明它们指向的内存**没有这种残留**，
+`*(A+0x10)` 读到的值让 walk 提前退出（`if (!waiter) goto out_unlock_pi`），
+所以既不崩也不写。
+
+**这就把问题的本质彻底说清楚了：**
+
+> 栈方案要走通，`A` 必须精确指向**当前这个线程**的载体。
+> 错配时：
+> - 碰巧那块内存有旧残留 → 崩在无关位置（v5、v9 的现象）
+> - 那块内存干净 → walk 静默返回（v10 的现象）
+>
+> 两种都不是我们要的。
+
+## 八、第 46 轮最终状态与判断
+
+| 项 | 结果 |
+|---|---|
+| 槽位是否稳定 | ❌ 不稳定（1/5） |
+| 跨进程复用率（最小干扰） | ✅ 3/10 |
+| 候选集规模 | ✅ 小（个位数到十几个） |
+| 枚举能否覆盖到正确候选 | ✅ 集合里确实有（第 45 轮已直接证实） |
+| 枚举一次就命中的概率 | ❌ 实测 7/7 未命中 |
+| 命中时的判据 | ✅ 明确（崩在 `+0x4d8` 且 `x24`==我们的 `x27`） |
+
+**核心困难**：泄漏发生在牺牲进程里，攻击发生在另一个进程里，
+而 `thread_stack` 的分配顺序在 `fork`/`exec` 之后**不可控**。
+第 46 轮把命中率从 0/8 提到 3/10，但那是"两个进程各建一个 pthread"的
+对照测量，**不等于"泄漏值就是这个进程的栈"**。
+
+要把 3/10 变成可用的攻击，还需要一个**能在同一进程内观察到自己的栈**的
+手段；第 41 轮发现的 `print-fatal-signals` 做不到（段错误会杀掉整个进程），
+第 36 轮的 1-bit 探测可以验证候选但每次失败要 panic。
+
+**这一轮没有再往前推进"能交付的 exploit"，但把卡点收窄到了一个
+纯粹的分配顺序问题，并且排除了"槽位有固定偏移"这个可能的捷径。**
