@@ -1,22 +1,43 @@
 # 第 32 轮：终于读懂了 walk 的失败点——不是解引用失败，而是断言
 
+> ⚠️ **两处必须注意的修正：**
+>
+> **1. 写入值不是 `A`（第 36 轮修正）。** 本文说 `+0x4c4 str x24,[x27,#24]`
+> 写的是 `waiter->lock`（即 `A`）——**这是错的**。`+0x4ac` 有一条
+> `add x24, x27, #0x18` 把 `x24` 覆盖成了 `x27+0x18`。真实语义是
+> **自引用写 `*(P) = P`，`P = *(A+0x10) + 0x18`**。
+> 详见 [ROUND36-WRITE-IS-SELF-REFERENCE.md](ROUND36-WRITE-IS-SELF-REFERENCE.md)。
+>
+> **2. "地址已知 ∩ 内容可控 = ∅" 已被推翻（第 41–45 轮）。** 本文说栈地址
+> 拿不到，所以这条路走不通。**第 41 轮**发现 `print-fatal-signals=1` 时
+> 一个未处理 SIGSEGV 会让内核打印 `task:`/`task.stack:` 真实地址（uid 2000 有效）；
+> **第 44–45 轮**实测 `A = stack + 0x3870` 可行，walk 走到断言、载体数据被读到。
+> 当前卡点变成**分配顺序**（泄漏地址与实际栈错配，第 46 轮）。
+> 权威状态见 [CURRENT-STATE.md](CURRENT-STATE.md)。
+
 ## 一、反汇编给出的完整画面
 
-`rt_mutex_adjust_prio_chain+0x4b0` 起的反汇编（vmlinux）：
+`rt_mutex_adjust_prio_chain+0x4a8` 起的反汇编（vmlinux，**含第 36 轮补上的 `+0x4ac`**）：
 
 ```asm
++0x4a8  ldr  x0,  [x27, #24]            ; x0  = *(x27 + 0x18)
++0x4ac  add  x24, x27, #0x18            ; x24 = x27 + 0x18      <-- 覆盖 x24（第 36 轮补）
 +0x4b0  cmp  x0, x24
 +0x4b4  b.eq +1372
 +0x4b8  mov  x0, x24
 +0x4bc  add  x1, x19, #0x980
-+0x4c0  bl   rb_erase_cached            <-- 写原语在这里被执行
-+0x4c4  str  x24, [x27, #24]
++0x4c0  bl   rb_erase_cached            <-- 把 *(x27+0x18) 当 rb_node 遍历
++0x4c4  str  x24, [x27, #24]            <-- *(x27+0x18) = x27+0x18（自引用写）
 +0x4c8  ldr  x27, [x28, #16]            <-- 第一级：x27 = *(A + 0x10)
 +0x4cc  ldr  x0,  [x27, #56]            <-- 第二级：x0  = *(x27 + 0x38)
 +0x4d0  cmp  x28, x0                    <-- 断言：A == x0 ?
 +0x4d4  b.eq +1288                      <-- 相等 -> 正常路径
 +0x4d8  brk  #0x800                     <-- 不等 -> BUG()
 ```
+
+> **注意执行顺序**：`+0xc8`（第一级）/`+0xcc`（第二级）在 `+0x4c0`/`+0x4c4`
+> **之前**执行。也就是说：先解引用 `A`、取 `x27`、取 `*(x27+0x38)` 做断言检查
+> 的**准备**，然后才执行写块，最后在 `+0x4d0` 比较。断言失败则 `brk`。
 
 `brk #0x800` 就是 `BUG()`。这解释了此前反复看到的
 `Internal error: Oops - BUG: 0 [#1]`。

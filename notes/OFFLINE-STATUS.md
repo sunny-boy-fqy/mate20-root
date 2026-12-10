@@ -542,31 +542,40 @@ jhash2(0x75ba0e00, 0xffffffc0, 0x485000, 0, 0x9ea) & 0x3ff == 630  ✅ 与实测
 | 内核沿悬空指针走到 `rt_mutex_adjust_prio_chain` | ✅ 已证实 | 崩在 `_raw_spin_trylock`，`LR=+0x88` 正是 `waiter->lock` |
 | 栈几何标定 | ✅ 已标定并运行时校验 | `rt_waiter = E-0x2e8`，与 `x27` 实测一致 |
 | **盖章写到 `waiter->lock`** | ✅ **已打通（第 21 轮）** | `erecovery` 载体，缓冲区偏移 `0x380`；详见 §3.2m |
+| **内核栈地址能拿到（uid 2000）** | ✅ **已打通（第 41 轮）** | SIGSEGV + `print-fatal-signals=1` → 内核打印 `task:`/`task.stack:` 真实地址，只杀那个进程 |
+| **`A = stack + 0x3870` 可行** | ✅ **已证实（第 44–45 轮）** | walk 走到断言，`x28==A`、`x24==我们填的值`；**推翻第 43 轮"结构性矛盾"** |
+| **pthread 栈跨进程复用** | ✅ 已测（第 45 轮） | 6/11，候选集仅约 23 个对象 |
+| **槽位错配 / 分配顺序** | ❌ **当前核心卡点（第 46 轮）** | 泄漏地址与实际栈错配，7/7 未命中；最小干扰命中率 3/10 |
 | 页回收 / mm slab / AF_UNIX 3776 | ❌ 未实现 | 需要把某个页变成可控 slab，才能让 fake waiter 指向**可读写的内核内存**而不是栈 |
 | `rb_erase_cached` 写原语 | ❌ 未实现 | 有了任意 fake waiter 才能把 `rb_erase` 变成任意写 |
 | KASLR slide | ✅ **已解决，且比原计划简单** | uid 2000 下 `/proc/kallsyms` 仍给真实地址（`kptr_restrict=0`），slide 就是 `_text - base`。见 [SLIDE-AND-LEAKS.md](SLIDE-AND-LEAKS.md) |
+| `/dev/hisi_perf_ctrl` 无权限检查接口 | ⚠️ 已实测，能力有限 | 节点 0644，uid 2000 可 O_RDONLY；读类回读固定掩码，非任意内存（第 47–48 轮） |
 | `pid=0 → cred=init_cred` 提权 | ❌ 未实现 | |
 | 端到端 `uid=0` | ❌ 未实现 | |
 
-### 下一步的第一件事（明确）（**第 12 轮的记录，已过时**）
+### 下一步的第一件事（**第 48 轮的当前判断**）
 
-> ⚠️ 下面这段是第 12 轮写的计划。后续进展：
-> `erecovery` 载体在第 19–21 轮找到并证实了写原语；
-> 当前真正的下一步见 [CURRENT-STATE.md](CURRENT-STATE.md)。
+> ⚠️ 下面这段取代第 12 轮的旧计划。**权威状态见
+> [CURRENT-STATE.md](CURRENT-STATE.md)**。
 
-按 `WRITE-CARRIER-CONSTRAINT.md` 的三条出路，优先做第 1 条：
-**找一个能 copy_from_user 到更深栈缓冲的 syscall**（目的地在 E-0x2b0 附近、
-长度 ≥0x130）。这是唯一不需要先有堆原语的路径。
-候选方向：带大栈缓冲的 `getsockopt`、`recvmsg`（`___sys_recvmsg` 的 iovec/name
-缓冲）、`keyctl`、`bpf`、`quotactl`、`setsockopt(SO_ATTACH_FILTER)`。
-若全部不满足，再转第 2 条（页回收 + 堆上 fake waiter）。
+**核心卡点：让"泄漏到的栈地址"等于"被 walk 线程的实际栈"。**
 
-**为什么没继续**：上面每一项都不是“再写几十行”的量级。参考实现
-`refs/ghostlock-hlk-al00/exploit/ghost1.c` 是 **3954 行**，
-`refs/ghostlock-414-arm64` 的 rootchain 也是 4000+ 行，且**大量依赖真机时序标定**
-（KernelSnitch 的 `t_empty >= 100ns` 判据、burst 重试、stamp-loss 概率事件）。
-在没有真机时钟的情况下把 4000 行搬过来“一次写对”，是我做不到的事；
-强行写完再声称能用，等于给一个没验证过的东西贴上“能 root”的标签。
+栈地址方案每一环都已验证，只差分配顺序命中。候选策略（按可行性）：
+
+1. **同进程内不杀进程地打印自己栈**。`bad_el0_sync` 形状理想
+   （无条件 `__show_regs`、只发 SIGILL、可装 handler 不杀进程），
+   但 EL0 触发条件难构造（第 41 轮已记录，未解决）。
+2. **用 1-bit 探测在 8–11 个候选里搜索**。第 36 轮的 `*(P)==P` 探测可无损
+   判定；每次失败会 panic，但真机 `panic_on_oops=1` 本来就是一崩一重启，
+   最多 8–11 次 boot 可穷举。判据明确：命中时崩在 `+0x4d8` 且 `x24`==我们填的 `x27`。
+3. **缩短泄漏→攻击间隔**，把 3/10 的跨进程命中率继续提高（第 46 轮已证明
+   减少干扰有效）。
+
+**为什么没有端到端完成**：核心卡点是分配顺序，不是"再写几十行"能解决的；
+且提权还依赖真机条件（`print-fatal-signals`、`exception-trace`、节点模式等）。
+参考实现 `refs/ghostlock-hlk-al00/exploit/ghost1.c` 是 **3954 行**，
+`refs/ghostlock-414-arm64` 的 rootchain 也是 4000+ 行，且**大量依赖真机时序标定**。
+在没有真机的情况下强行写完再声称能用，等于给没验证过的东西贴上"能 root"的标签。
 
 ## 5. 真机仍然独占的部分（不会因为离线做得多而消失）
 
@@ -574,6 +583,13 @@ jhash2(0x75ba0e00, 0xffffffc0, 0x485000, 0, 0x9ea) & 0x3ff == 630  ✅ 与实测
 2. **真机 clang9+LTO 的栈帧几何** —— 探测程序需要**在真机跑一遍**，这正是 §3.2 那个探针存在的理由。
 3. **竞态时序** —— TCG 模拟的时钟不等于真机；KernelSnitch 类的判据必须在真机标定。
 4. **HKIP/HHEE 的 EL2 行为** —— QEMU 里走的是软件位图模拟路径，真机走 `hvc`。
+5. **`print-fatal-signals` / `exception-trace` 的真机默认值** —— 栈地址泄漏
+   依赖这两个开关（第 41 轮）。本环境靠内核 cmdline 打开；真机若默认 0 且不可写，
+   栈地址就拿不到。
+6. **`/dev/hisi_perf_ctrl` 的真机节点模式与是否存在** —— 本环境节点是 0644、
+   需手动 mknod（第 48 轮）；真机若为 0666，写类 handler 可能真可用，价值显著上升。
+7. **`/dev/hwlog_exception` 的真机权限与 ioctl 行为** —— 本环境靠 initramfs 预置
+   `0666`；真机若仅 root 可开，1288 字节栈载体失效。
 
 ## 6. 复现命令
 

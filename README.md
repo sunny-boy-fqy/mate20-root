@@ -12,9 +12,16 @@
 - **`-EDEADLK` 回滚 + 悬空 `pi_blocked_on` 稳定复现**
 - **KASLR slide 已解决**：uid 2000 下 `/proc/kallsyms` 仍给真实地址
 - **写原语已证实**：内核解引用了我们填进 `rt_waiter.lock` 的值
-- **提权（uid=0）未完成** —— 卡在"地址已知 ∩ 内容可控 = ∅"
+- **内核栈地址已能拿到**（第 41 轮）：一个普通 SIGSEGV + `print-fatal-signals=1`
+  即可让内核打印 `task:` 与 `task.stack:` 真实地址，uid 2000 有效
+- **栈方案 walk 已走到断言**（第 44–45 轮）：`A = stack + 0x3870` 可行，
+  载体数据被内核读到（`x28==A`、`x24==我们填的值`）
+- **提权（uid=0）未完成** —— 卡在"泄漏到的栈地址"与"实际使用的栈"
+  因 `fork`/`exec` 后的分配顺序而错配
 
-### 已证实的写原语（第 21 轮）
+> 权威状态见 **[notes/CURRENT-STATE.md](notes/CURRENT-STATE.md)**。
+
+### 已证实的写原语（第 21 轮，仍有效）
 
 载体：`erecovery_write_event_user`（`/dev/hwlog_exception`，`ioctl 0xad01`），
 1288 字节栈拷贝落在 T 自己的栈上，缓冲区偏移 `0x380` 正好覆盖悬空 waiter。
@@ -27,59 +34,71 @@
 | `0xdead0000dead0000` | `dead0000dead0000` | `_raw_spin_trylock+0x1c` |
 | `0xdead0000dead1111` | `dead0000dead1111` | `_raw_spin_trylock+0x1c` |
 
-内核做的两级解引用（反汇编 + 实测吻合）：
-
-```
-x24 = *(u64 *)(A + 0x10)     ; A = 我们控制的 lock 值
-x0  = *(u64 *)(x24 + 0x38)
-```
-
 详见 [notes/WRITE-PRIMITIVE-PROVEN.md](notes/WRITE-PRIMITIVE-PROVEN.md)、
 [notes/DEREF-CHAIN.md](notes/DEREF-CHAIN.md)。
 
-### 卡在哪：地址 × 内容 的交集为空
+### 写链的真实语义（第 36 轮修正，务必以此为准）
 
-要让 walk 干净走完、进而产生写入，需要 A 处 0x40 字节**内容可控**且**地址已知**。
-四类候选全部实测排除（第 23 轮）：
+第 21 轮的"写 A"是**错误**的。反汇编修正后是**自引用写**：
 
-| 候选 | 地址已知 | 内容可控 |
-|---|---|---|
-| 线程内核栈 | ❌ | ✅ |
-| `add_key` payload | ❌ | ✅ |
-| `unix_sock` | ✅ | ❌ |
-| 静态 `.data`（扫 0x408610 字节） | ✅ | ❌ |
-
-### 正在走的路：futex 桶计时侧信道（第 24–25 轮）
-
-参考实现不靠任何泄露接口，而是用 **`KernelSnitch`**：
-私有 futex 的哈希键是 `(current->mm, address, 0)`，桶号由 `mm` 决定；
-拥塞一个桶后，同桶地址的 `FUTEX_WAKE` 会慢 20~35 倍。
-
-已在本机跑通（`exploit/tools/ksnitch.c`）：
-
-```
-A: pile=69168ns (22.5x)   scan -> 7 个慢地址
-B: 拆掉 pile -> 同一批地址 2080ns     (快)
-C: 重建 pile -> 同一批地址 171208ns   (又慢)      <- 三相确认通过
-对照: 200 个随机地址中 0 个慢                     <- 信号是地址特定的
+```asm
++0x4a8  ldr  x0,  [x27, #24]      ; x0  = *(x27 + 0x18)
++0x4ac  add  x24, x27, #0x18      ; x24 = x27 + 0x18      <- 覆盖 x24
++0x4b0  cmp  x0,  x24
++0x4b4  b.eq +1372                ; 相等 -> 整个写块跳过
++0x4c0  bl   rb_erase_cached      ; 否则先把 *(x27+0x18) 当 rb_node 遍历
++0x4c4  str  x24, [x27, #24]      ; *(x27+0x18) = x27+0x18
++0x4d8  brk  #0x800               ; 断言 *(x27+0x38) == A
 ```
 
-**第 26 轮：哈希模型已用 gdb 真实值校准。**
-读到的真实参数：`futex_hashsize = 0x400`、`futex_hash_bucket` 64 字节、
-key 用**页对齐地址**（`address -= address % PAGE_SIZE`）+ `addr%PAGE` 作 initval。
+**`*(P) = P`，`P = *(A+0x10) + 0x18`**，`A = waiter->lock`。
+不能写任意值到任意地址。两个可用行为：
+`*(P)==P` 时**跳过写块、零 OOPS**（1-bit 探测）；否则先 `rb_erase_cached(*(P))`
+再自引用写。详见 [notes/ROUND36-WRITE-IS-SELF-REFERENCE.md](notes/ROUND36-WRITE-IS-SELF-REFERENCE.md)。
 
-```
-jhash2(0x75ba0e00, 0xffffffc0, 0x485000, 0, 0x9ea) & 0x3ff == 630
-内核实际返回的桶号                                          == 630   ✅
-```
+### 栈地址方案：每一环已验证，只差分配顺序命中（第 41–46 轮）
 
-交替对照：拥塞期间 pile 慢 10~14 倍，其它三个地址纹丝不动 ——
-信号确实与地址相关。
+1. **栈地址能拿到**（第 41 轮）：`print-fatal-signals=1` + 未处理 SIGSEGV →
+   内核打印 `task: %p task.stack: %p`（真实地址），uid 2000 有效。
+   调用链 `__do_user_fault → __show_regs → show_regs_print_info`。
+2. **`A = stack + 0x3870` 可行**（第 44 轮，**推翻了第 43 轮的"结构性矛盾"**）：
+   walk 走到断言 `+0x4d8`，`x28==A`、`x24==我们填的 x27`。
+3. **只有"主线程 walk 兄弟线程"这个形状能触发**（第 44–46 轮）：
+   自己 walk 自己、跨进程 walk 都不触发。
+4. **载体必须由被 walk 的线程自己写**：v5 里 `x28` 对、`x27` 错，
+   就是因为载体由 pthread 写而 `A` 指向主线程栈。
+5. **槽位错配**（第 46 轮）：同样"第 1 个 pthread"在不同进程拿不同地址
+   （1/5），无法用固定偏移修正；最小干扰把跨进程命中率从 0/8 提到 3/10。
+6. **候选集很小**（第 46 轮）：409 样本低 24 位仅 112 种，全部 `0x4000` 对齐。
+7. **枚举实测**（第 45–46 轮）：候选集里**确实包含正确答案**，
+   但跨进程错配，7/7 未命中、零 OOPS。
 
-**未解决**：爆破 `mm` 仍 0 解，需在同一次运行内取得
-`(mm, pile, confirmed[])` 三元组后才能定位。
+**一句话：链路每一环都验证过了，唯独"泄漏到的地址"与"实际使用的栈"
+不能保证是同一个对象。这是一个纯粹的分配顺序问题。**
 
-完整清单见 **[notes/OFFLINE-STATUS.md](notes/OFFLINE-STATUS.md)**。
+### 已排除：`/dev/hisi_perf_ctrl` 不是读原语（第 47–48 轮）
+
+发现一个**完全无权限检查**的 vendor misc 设备（`kernel/drivers/hisi/perf_ctrl/`），
+`perf_ctrl_open()` 直接 `return 0`，全文件无一处 capability 检查，且内建进内核。
+但实测：
+
+- 节点模式是 **0644**（不是推测的 0666），uid 2000 **只能 O_RDONLY**
+- `GET_DEV_CAP` 确实回读真实数据 `0x7`，但读类返回的是**固定能力掩码/统计值**，
+  **不是任意内核内存**
+- `SET_VIP_PRIO` 返回成功但效果未证实
+- **没有提供项目最缺的"任意内核内存读"原语**
+
+详见 [notes/ROUND47-PERF_CTRL-NO-PERM-CHECK.md](notes/ROUND47-PERF_CTRL-NO-PERM-CHECK.md)、
+[notes/ROUND48-PERF_CTRL-REACHABLE.md](notes/ROUND48-PERF_CTRL-REACHABLE.md)。
+
+### 卡在哪：泄漏地址 × 实际栈 错配
+
+要让 walk 解引用到我们的载体，`A` 必须精确等于**被 walk 线程的**
+`stack + 0x3870`。泄漏发生在会死的牺牲进程里，攻击发生在另一个进程里，
+而 `thread_stack` 的分配顺序在 `fork`/`exec` 之后不可控。
+
+完整清单见 **[notes/OFFLINE-STATUS.md](notes/OFFLINE-STATUS.md)** 与
+**[notes/CURRENT-STATE.md](notes/CURRENT-STATE.md)**。
 
 ---
 
@@ -87,11 +106,13 @@ jhash2(0x75ba0e00, 0xffffffc0, 0x485000, 0, 0x9ea) & 0x3ff == 630
 
 | 想了解 | 读这个 |
 |---|---|
-| **进展 / 证据 / 还没做什么** | **[notes/OFFLINE-STATUS.md](notes/OFFLINE-STATUS.md)** ← 先读 |
+| **权威状态 / 证据 / 还没做什么** | **[notes/CURRENT-STATE.md](notes/CURRENT-STATE.md)** ← 先读 |
+| 离线阶段门与实测结论 | [notes/OFFLINE-STATUS.md](notes/OFFLINE-STATUS.md) |
 | **各 syscall 栈帧几何（实测）** | [notes/CARRIER-GEOMETRY.md](notes/CARRIER-GEOMETRY.md) |
 | 内核算过哪些补丁、为什么 | [work/PATCHES.md](work/PATCHES.md) |
 | 全部实测数据与结论 | [notes/REPORT.md](notes/REPORT.md) |
 | 参数对照表 | [notes/GHOSTLOCK-PARAM-TABLE.md](notes/GHOSTLOCK-PARAM-TABLE.md) |
+| 栈地址方案各轮进展 | `notes/ROUND41` ~ `notes/ROUND48` |
 
 ---
 
@@ -136,21 +157,29 @@ python3 scripts/gen-target.py               # 刷新符号偏移
 | 内核沿悬空 `pi_blocked_on` 走进 walk 并崩在 `waiter->lock` | `work/logs/scan_0x58.log` |
 | **栈上盖章能命中 waiter** | ✅ `erecovery` 载体，偏移 `0x380`（第 21 轮） |
 | **内核解引用我们填的 `waiter->lock`** | ✅ 三组值 → 三个精确匹配的崩溃地址 |
+| **CVE 确切位置 `rtmutex.c:1847`** | `rt_mutex_start_proxy_lock()` 替别人排队却清 `current`（第 43 轮） |
+| **栈地址能拿到（uid 2000）** | SIGSEGV + `print-fatal-signals=1` → `task:`/`task.stack:`（第 41 轮） |
+| **`A = stack + 0x3870` 可行** | walk 走到断言，`x28==A`、`x24==我们填的值`（第 44–45 轮） |
+| **pthread 栈跨进程复用 6/11** | 候选集仅约 23 个对象（第 45 轮） |
+| **`/dev/hisi_perf_ctrl` 无权限检查、可达** | 节点 0644，uid 2000 可 O_RDONLY，`GET_DEV_CAP` 回读 `0x7`（第 47–48 轮） |
 
 ---
 
 ## 还没做的（离"能 root"还差这些）
 
-1. **缺"地址已知 ∩ 内容可控"的内核对象** —— 有了它才能让两级解引用
-   干净走完。四类候选已全部实测排除，见
-   [notes/ADDRESS-CONTENT-GAP.md](notes/ADDRESS-CONTENT-GAP.md)
-2. **页回收原语** —— 现在 fake waiter 只能落在**栈**上（生命周期极短）。
-   需要把 mm 的 order-3 slab 释放掉、用 AF_UNIX 3776 字节 skb 抢回来。
-   前提是先拿到 `mm` 地址；正在用 futex 桶计时侧信道攻这一步（第 24–25 轮，
-   三相确认已通过，`mm` 爆破模型尚未对齐）。
+1. **解决"泄漏地址 × 实际栈"错配** —— 这是当前唯一的核心卡点。
+   栈地址方案每一环都已验证，只差让泄漏到的地址等于被 walk 线程的
+   `stack + 0x3870`。候选策略：同进程内不杀进程地打印自己栈（`bad_el0_sync`
+   形状理想但触发难）；或用 1-bit 探测在 8–11 个候选里搜索（每次失败要 panic）。
+2. **持久 fake waiter / 页回收原语** —— 现在 fake waiter 只能落在**栈**上
+   （生命周期极短）。需要把 `mm` 的 order-3 slab 释放掉抢回来，前提是先拿到
+   `mm` 地址（KernelSnitch 侧信道已可泄漏 `mm`）。
 3. **`rb_erase_cached` 写原语** —— 有了持久 fake waiter 之后才谈得上。
 4. **提权** —— `pid=0` 绕过 HKIP，`real_cred/cred = init_cred`。
 5. **端到端 uid=0**。
+
+> 第 36 轮已证明写链是**自引用写** `*(P)=P`，所以"写任意值"这条路不通，
+> 提权需要另找"把 P 写成 P 自己即等于提权"的目标，或解决上面的栈错配。
 
 参考实现的体量是 3900~4000 行，且大量依赖真机时序标定；这部分没有捷径。
 
