@@ -145,6 +145,37 @@ groom 需要 `objs_per_slab`（决定对象下标）与 `slabs`/`partial`（判�
 自动改读 sysfs。`exploit/build/ghostlock-dev`（`-DGL_SYSFS_ONLY=1`）强制走
 这条路径，用来在 QEMU 里验证"完全没有 slabinfo"时 groom 仍然成立。
 
+## 五·补四、源码里发现的一条候选泄漏：`fdleak` 的栈回溯 ioctl
+
+`/dev/hwlog_exception` 的 `logger_ioctl()` 在 `LOGGER_LOG_EXCEPTION` 这个日志上会
+依次转给 `zrhung_ioctl`、`fdleak_ioctl`、`erecovery_ioctl`、`memcheck_ioctl`
+（`drivers/staging/android/hwlogger/hw_logger.c:713-745`）。
+`CONFIG_HW_FDLEAK=y`（`recon/kernel_config.txt` 确认），而 `fdleak` 的三个命令里：
+
+```c
+/* include/chipset_common/hwfdleak/fdleak.h:74-84 */
+struct stack_item { unsigned long long stack[FDLEAK_MAX_STACK_TRACE_DEPTH]; };
+struct fdleak_stackinfo { ... struct stack_item list[MAX_PROBE_COUNT][MAX_STACK_TRACE_COUNT]; };
+
+#define FDLEAK_ENABLE_WATCH  _IO(0xAC, 1)
+#define FDLEAK_DISABLE_WATCH _IO(0xAC, 2)
+#define FDLEAK_GET_STACK     _IO(0xAC, 3)
+```
+
+- `fdleak_check_parameter()` 只校验 `magic == 0x5366FEFA`、`pid > 0`、`wp_mask`；
+- `fdleak_process_onoff()` **没有任何 capability / 权限判定**，直接
+  `fdleak_insert_pid(op->pid, wpid)`；
+- `FDLEAK_GET_STACK` 把**内核栈回溯的地址数组**拷贝到用户态。
+
+⇒ 如果 shell 能对该节点发 ioctl（节点是 `crw-rw--w- root:log`，shell 在 `log` 组），
+这条路径会给出**内核 text 地址**，也就是 KASLR slide 的来源。
+
+**但只拿到 text 地址还不够**：本构建是 LTO+CFI，函数在镜像内的链接时偏移与
+我们的 gcc 构建完全不同，所以 `地址 = 基址 + 偏移 + slide` 里的偏移未知，
+单凭地址解不出 slide。要用它，必须先拿到**设备内核的链接时偏移**，
+只有两条路：弄到设备的 `Image`/`System.map`，或用 clang 9 + LTO + CFI
+按 `merge_kirin980_defconfig` 复现构建。
+
 ## 五·补三、真机只读侦察结果（2026-12-11，`192.168.1.4:5555`）
 
 `adb devices` 已连上，`uid=2000(shell)`、`SELinux Enforcing`、`CapEff=0`、

@@ -283,22 +283,32 @@ BUG_ON(w->lock != lock);
 
 ---
 
-## 3. 真机符号地址
+## 3. ★ 真机符号地址（要求 (b)）——侦察后确认：所有常规来源被封
 
-整条链需要 `_text`、`random_table`、`empty_zero_page`、`init_cred`
-（若走 cred 路线还要 `mm->owner`）的运行时地址。
+设备只读侦察（[DEVICE.md §五·补三](DEVICE.md)）：`/proc/kallsyms`、
+`/proc/sys/kernel/kptr_restrict`、`dmesg`、`/proc/iomem`、`/proc/timer_list`、
+`/proc/sched_debug`、`/proc/vmallocinfo`、`/proc/self/stack`、`/proc/slabinfo`、
+`/sys/kernel/slab/mm_struct/*` **全部 Permission denied**；`/proc/modules` 地址列全 0。
+能拿到的只有 KernelSnitch 的 `mm_struct` 堆地址与 `boot_id`；arm64 的线性映射与
+内核镜像各自随机化，堆地址推不出镜像 slide。
 
-- 靶场：`kptr_restrict=0`，`/proc/kallsyms` 直接可读。
-- 真机：未知。`kernel/kallsyms.c` 的 `s_show()` 用 `%pK`，
-  `kptr_restrict==1` 需要 `CAP_SYSLOG` + `euid==ruid` + `egid==rgid`；
-  本树还启用了 `CONFIG_HUAWEI_HIDESYMS`（命中隐藏规则整行跳过）。
-- 备选：KASLR slide 只影响整体平移，`.bss`/`.data` 与 `_text` 的链接时差值固定
-  （`arch/arm64/kernel/vmlinux.lds.S`），但**真机的链接时偏移我们手上没有**
-  （没有真机 `System.map`/`Image`）。
+### 候选：`fdleak` 的栈回溯 ioctl（源码级，已确认无权限检查）
 
-⇒ 这一条**在设备接上之前无法推进**。
+`FDLEAK_ENABLE_WATCH` / `FDLEAK_GET_STACK`（`_IO(0xAC,1/3)`）经
+`/dev/hwlog_exception` 可达，`fdleak_check_parameter()` 只校验 magic 与 pid，
+`fdleak_process_onoff()` 没有 capability 判定，`GET_STACK` 直接返回内核栈回溯的
+地址数组。这条路径若在真机上可用，就给出内核 **text** 地址。
 
----
+### 但 text 地址本身解不出 slide
+
+本构建 LTO+CFI，函数在镜像内的链接时偏移与我们的 gcc 构建不同，
+`地址 = 基址 + 偏移 + slide` 中偏移未知。要用它必须先有**设备内核的链接时偏移**：
+
+1. 弄到设备的 `Image` / `System.map`（目前没有）；
+2. 或用 clang 9 + LTO + CFI 按 `merge_kirin980_defconfig` 复现构建
+   （可行但重：需要 Android prebuilt clang 与一次完整 LTO 构建）。
+
+在拿到其中一样之前，(b) 无法闭合。
 
 ## 4. 设备连接（硬阻塞）
 
