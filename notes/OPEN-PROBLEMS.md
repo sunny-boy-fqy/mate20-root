@@ -321,6 +321,25 @@ BUG_ON(w->lock != lock);
 
 在拿到其中一样之前，(b) 无法闭合。
 
+## 3·补、一条不需要任何静态符号的候选路线（未验证）
+
+现有写原语的目标地址可以是**已经知道的堆地址**，不需要静态符号：
+
+1. 泄漏给出 `mm`；回收后我们拥有页 `S = mm & ~0x7fff` 的全部内容。
+2. 写 `*(&mm->exe_file) = S + off`（目标 `mm+0x328` 是已知堆地址），
+   把一个完全由我们构造的 fake `struct file` 装进 `S`。
+3. `/proc/self/exe` 的 `readlink` 走 `d_path(&file->f_path)`，沿 dentry 链把名字
+   拷进用户缓冲；把 `d_name.name` 指到任意内核地址，就**把该地址起的内存当字符串
+   读回用户态**——一次写 + 一次 `readlink`，最多几百字节 ⇒ **任意内核读**。
+4. 有了任意读就绕开 `kallsyms`：在**线性映射**里按内容扫描，
+   `struct ctl_table` 里有 `"boot_id"` 字符串，据此定位 `random_table[5].data`
+   的线性别名。线性别名与镜像虚拟映射指向同一物理页，写别名等同写符号。
+5. 之后 `boot_id` oracle、`mm->owner`、`cred` 都能继续；`init_cred` 也可以靠
+   扫描（uid=0、全 capability 的 `struct cred`）找出来。
+
+风险与前提：需要已回收的页（groom 已通）、`d_path` 的 fake 结构要能走通、
+扫描很慢（每次几百字节）。这是目前唯一想得到的、不需要任何设备符号表的路。
+
 ## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
