@@ -228,6 +228,21 @@ struct fdleak_stackinfo { ... struct stack_item list[MAX_PROBE_COUNT][MAX_STACK_
 - **在真机上执行 exploit 必须先取得用户明确许可。**
 - 需要等待时起后台 job 用 `job_output(wait:true)`，不要自己 `sleep`。
 
+## 五·补五、fdleak 测试被设备掉线打断（2026-12-11 21:40）
+
+用户已批准最小 fdleak ioctl 测试，探测程序编好
+（`work/dev/fdleak_test.c`：对自身 pid 使能 PIPE watch → `pipe()` → GET_STACK
+→ 打印栈里的内核地址 → disable），但 `adb` 在推送前掉线：
+
+```
+adb: failed to get feature set: no devices/emulators found
+adb connect 192.168.1.4:5555 -> Connection refused
+```
+
+设备重新上线后要做的第一步就是跑它，判据是能否打印出 `.text` 范围的地址
+（`0xffffff8xxxxxxx` 起）。注意即使打印出来，也还需要设备内核的链接时偏移
+（见 [OPEN-PROBLEMS.md §3](OPEN-PROBLEMS.md)）。
+
 ## 六、设备接上之后的第一批检查（只读）
 
 ```bash
