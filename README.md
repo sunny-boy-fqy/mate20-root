@@ -43,7 +43,16 @@
    （`外援/QUESTION-FORMAT.md` 规则 9）。
 6. **文档不再只增不删。** `notes/` 只保留 9 份主文档；历史稿从 git 取：
    `git log --diff-filter=D --name-only -- notes/`。
-7. **每次改完文档跑一遍自检**：`bash scripts/check-docs.sh`。
+7. **真机操作纪律（用户明确要求，2026-12-11）**
+   - 真机上**只允许只读命令**：`id`、`getprop`、`cat`、`ls`、`head`、`zcat`、
+     `dumpsys` 这类。不写 `sysfs`/`proc`、不 `mknod`、不 `kill`、不 `reboot`、
+     不 `install`/`push`/`pull`。
+   - **在真机上执行 exploit 必须先取得用户明确许可**。没有许可不得运行任何
+     会改变设备状态的二进制。
+   - 需要等待时**不要自己 `sleep`**：起后台 job，用 `job_output(wait:true)` 等；
+     本轮起的所有 job 要在结束前收齐或 kill。
+
+8. **每次改完文档跑一遍自检**：`bash scripts/check-docs.sh`。
    它会检查完整源码树是否在位、文档链接是否可解析、是否又出现
    `huawei-src` 或 `find -maxdepth` 这类浅层搜索的用法；不通过就不许提交。
 

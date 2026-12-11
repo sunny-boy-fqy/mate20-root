@@ -79,9 +79,22 @@
    `total −36`，全程没有调用 `shrink`、也没有任何 root-only 写操作。
    关键前提是**目标 slab 里不能有活的 `/proc/<pid>/mem` fd**——它会被之后
    fork 的 wave 子进程继承，`mm_count` 恒 >0，对象永不释放。
-2. **真机符号地址。** 整条链需要 `_text`、`random_table`、`empty_zero_page`、
-   `init_cred` 等运行时地址。靶场是 `kptr_restrict=0` 直接读
-   `/proc/kallsyms`；真机是否可读未知（`notes/DEVICE.md`）。
+2. **★ 真机符号地址（要求 (b)）——2026-12-11 侦察后判定：目前无解。**
+   设备已连上（`192.168.1.4:5555`，uid 2000、SELinux Enforcing、零 capability），
+   但所有非特权地址来源全被封：`/proc/kallsyms`、`/proc/sys/kernel/kptr_restrict`、
+   `dmesg`、`/proc/iomem`、`/proc/timer_list`、`/proc/sched_debug`、
+   `/proc/vmallocinfo`、`/proc/self/stack`、`/proc/slabinfo`、
+   `/sys/kernel/slab/mm_struct/*` 全部 Permission denied。
+   `/proc/modules` 地址列全 0。
+   能拿到的只有 `mm_struct` 的堆地址（KernelSnitch）与 `boot_id`。
+   arm64 上线形映射与内核镜像各自随机化，堆地址推不出镜像 slide。
+   ⇒ 现有设计的第一次写（`&random_table[5].data`）**没有落点**。
+   详见 [DEVICE.md §五·补三](DEVICE.md)。
+
+3. **groom 侧的三个真机适配（已明确，未实现）**：不读任何 cache 计数器，
+   `objs_per_slab` 按 36 硬编码（`mm_struct -> :A-0000896` 印证 `s->size=896`）；
+   边界检测改用泄漏到的 `mm` 地址反推 `S = mm & ~0x7fff`；
+   `/dev/hwlog_exception` 必须用 `O_WRONLY` 打开（shell 有组写、无组读）。
 
 ---
 

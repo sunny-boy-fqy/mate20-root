@@ -145,6 +145,58 @@ groom 需要 `objs_per_slab`（决定对象下标）与 `slabs`/`partial`（判�
 自动改读 sysfs。`exploit/build/ghostlock-dev`（`-DGL_SYSFS_ONLY=1`）强制走
 这条路径，用来在 QEMU 里验证"完全没有 slabinfo"时 groom 仍然成立。
 
+## 五·补三、真机只读侦察结果（2026-12-11，`192.168.1.4:5555`）
+
+`adb devices` 已连上，`uid=2000(shell)`、`SELinux Enforcing`、`CapEff=0`、
+`CapBnd=0xc0`、`Seccomp=0`；内核 `4.14.116 #1 SMP PREEMPT Wed Jan 24 01:16:33 CST 2024 aarch64`，
+与设备基线一致。
+
+### 能读到的
+
+| 项 | 结果 |
+|---|---|
+| `/proc/config.gz` | 可读（`CONFIG_CFI` 命中 5 次） |
+| `/proc/sys/kernel/random/boot_id` | 可读 |
+| `/proc/zoneinfo` | 可读（无地址） |
+| `/sys/kernel/slab` 目录 | 可列，`mm_struct -> :A-0000896` |
+| `/proc/modules` | 可读但地址列全 0 |
+| `/dev/ashmem` | `crw-rw-rw-` |
+| `/dev/hwlog_exception` | `crw-rw--w- root:log`；shell 在 `log` 组 ⇒ **可写不可读** |
+
+### 读不到的（全部 Permission denied 或 EPERM）
+
+```
+/proc/kallsyms            /proc/sys/kernel/kptr_restrict   /proc/iomem
+/proc/timer_list          /proc/sched_debug                /proc/vmallocinfo
+/proc/self/stack          dmesg (klogctl EPERM)
+/sys/kernel/slab/mm_struct/*   ← object_size、objs_per_slab、order、slabs、
+                                  objects_partial、cpu_slabs、partial、total_objects 全部拒绝
+/proc/slabinfo（0600）
+```
+
+### 三条后果（都改变实现）
+
+1. **要求 (b) 目前无解**：这台设备上没有任何非特权的内核文本/数据地址来源。
+   `kallsyms`、`kptr_restrict`、`dmesg`、`iomem`、`vmallocinfo`、`self/stack`、
+   `slabinfo`、`sysfs slab` 全被封。KernelSnitch 只给 `mm_struct` 的堆地址，
+   而 arm64 的线性映射与内核镜像各自随机化，堆地址推不出镜像 KASLR slide。
+   ⇒ 现有"三次指针写（`random_table` → `mm->owner` → `cred`）"的设计
+   **在真机上没有第一个落点**。
+2. **groom 不能读任何 cache 计数器**：`objs_per_slab` 只能按源码推算成
+   **36**（`/sys/kernel/slab/mm_struct -> :A-0000896` 直接印证 `s->size = 896`，
+   order-3 → 32768/896 = 36；`cpu_partial = 13`、`min_partial = 5`）。
+   原来靠 `slabinfo`/`sysfs` 做的"边界检测"要换成用**泄漏到的 `mm` 地址**
+   反推：`S = mm & ~0x7fff`、槽位 `(mm - S) / 896`。
+3. **载体的 fd 打开方式要改**：`/dev/hwlog_exception` 对 shell 是"可写不可读"，
+   `open(..., O_RDWR)` 会被拒；必须 `O_WRONLY`。
+
+## 五·补二、真机操作纪律
+
+- **只读**：`id`、`getprop`、`cat`、`ls`、`head`、`zcat`、`dumpsys`。
+- 不写 `sysfs`/`proc`、不 `mknod`、不 `kill`、不 `reboot`、不 `install`/`push`/`pull`。
+- **在真机上执行 exploit 必须先取得用户明确许可。**
+- 需要等待时起后台 job 用 `job_output(wait:true)`，不要自己 `sleep`。
+
 ## 六、设备接上之后的第一批检查（只读）
 
 ```bash
