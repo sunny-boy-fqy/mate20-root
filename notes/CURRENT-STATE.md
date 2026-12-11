@@ -36,7 +36,8 @@
 | 指针写语义（只能写指针/NULL，唯一 `BUG_ON`） | ✅ 源码级定案 | EVIDENCE §四 |
 | CFI-free 读 oracle（`random_table[5].data` → boot_id） | ✅ | EVIDENCE §3.7 |
 | 目标 slab 可被丢弃（独立探针，无 `shrink`） | ✅ `42→41` | `work/logs/groom2-r5.log` |
-| 端到端 uid 2000 → uid 0 | ✅ 单次 1/2~1/3 | [END-TO-END.md](END-TO-END.md)、`work/logs/gl-r2.log` |
+| 端到端 uid 2000 → uid 0（旧链，用 `shrink`） | ✅ 单次 1/2~1/3 | [END-TO-END.md](END-TO-END.md)、`work/logs/gl-r2.log` |
+| **无 `shrink` 全链：groom → 指针写 → 内核读** | ✅ `gl-ns-r22.log` | EVIDENCE §九·三补 |
 | 完整流水线里无特权丢弃目标 slab | ✅ **`slabs 45→44`，全程无 `shrink`、无 root-only 写** | `work/logs/gl-ns-r20.log` |
 | 真机链路 | ❌ 设备未连接 | — |
 
