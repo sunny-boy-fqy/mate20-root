@@ -677,6 +677,33 @@ static inline bool hkip_get_task_bit(const u8 *bits, struct task_struct *task,
    `user_ns`/`user`/`group_info`/`security` 指针我们拿不到。
 
 
+---
+
+## 九·十二补、改用"置 HKIP 位"绕开 SIGKILL（`gl-cred-r32` 起）
+
+`pid=0` 那条路与写原语冲突（见 §九·十一补），换一条：
+
+```c
+/* include/linux/hisi/hkip.h */
+static inline bool hkip_get_bit(const u8 *bits, size_t pos, size_t max)
+{
+	if (unlikely(pos >= max)) return false;
+	return ((unsigned int)READ_ONCE(bits[pos / 8]) >> (pos % 8)) & 1;
+}
+```
+
+`hkip_check_uid_root()` 的第一句就是 `hkip_get_current_bit(hkip_uid_root_bits, true)`，
+而 `hkip_uid_root_bits` 是页对齐的 `.bss` 数组（本机 `System.map` 里
+`hkip_uid_root_bits` = `b`，`CONFIG_KALLSYMS_ALL=y` 能按名字取到地址）。
+
+写原语只能存**指针值**，所以把写入地址放在目标位下方 5 个字节：
+任何内核指针的第 5 个字节都是 `0xff`（位 40–47 全 1），我们的位必然落在这 8 位里。
+附带写落在 `empty_zero_page` 上（读 oracle 本来就在那儿写，无害）。
+
+与 `pid=0` 相比，这一笔的 `pc` 是合法指针，`__rb_change_child()` 的父指针不为
+NULL，不会把假锁的 `rb_root` 弄脏，因此链上随后的 `rt_mutex_enqueue()` 正常。
+
+
 ## 十、内核确实解引用了我们填的指针（三次对照）
 
 同一程序、同一偏移、同一时序，**只改 `waiter->lock` 的 8 个字节**：
