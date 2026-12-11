@@ -188,6 +188,26 @@ r12 加了 `pre[0]` 冻结后，打印出 `target slab frozen by pre[0]`，但
 （`boundary` → 34×`pre` → leaker 这 36 个必须都落在同一块 slab 里，且没有多余的
 `post`/其它对象混进来）。
 
+### 第 6 次：定位到"close fd 并不释放对象"（`gl-ns-r18`）
+
+在同一时刻做四类释放，只看 `cpu_slabs`：
+
+| 释放的对象 | 有没有 `/proc/<pid>/mem` fd | `cpu_slabs` |
+|---|---|---|
+| `pre[0]` | 有（杀后 close） | 15 → 15（**无变化**） |
+| `pre[1]`、`pre[2]` | 有（杀后 close） | 15 → 15 |
+| **wave 子进程** | **没有** | **15 → 16（+1）** |
+| `post[0]` | 有（杀后 close） | 16 → 16 |
+
+⇒ 冻结机制本身是好的（wave 那一次立刻 +1），**问题在于带 fd 的那条释放路径
+根本没有释放对象**。合理成因：fd 被后来的 fork 继承——994 个 wave 子进程
+各自继承了一份 `pre[i]` 的 mem fd，于是 `mm_count` 一直不为 0，close 父进程
+那一份也不够。这和本项目第 28 轮"子进程继承 /proc/<pid>/mem 导致回收不掉"是
+同一个坑，只是这次踩在冻结这一步。
+
+**修法**：`GL_NO_SHRINK` 下目标 slab 的子进程用 `start_sleeper_nofd()`
+（只 fork、不 open `/proc/<pid>/mem`），杀即释放。旧的 shrink 路径仍用带 fd 的版本。
+
 ### 一个尚未解决的细节：冻结可能不落在 groom 的 CPU 上
 
 `free_mm()` 由**最后一次 `mmdrop`** 执行，也就是由“最后一个借用过该 mm 的 CPU”
