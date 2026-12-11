@@ -635,6 +635,48 @@ static inline bool hkip_get_task_bit(const u8 *bits, struct task_struct *task,
 我们自己假锁的 `rb_root` 上，无害。
 
 
+---
+
+## 九·十一补、`pid=0` 这一笔与 `rb_erase` 的附带写冲突（`gl-cred-r31`）
+
+想用第四笔写绕 HKIP：
+
+```
+[gl] write1 (read mm->owner) rc=0
+[gl] mm->owner = 0xffffffe1779d0fc0
+[gl] carrier landed on tid 8495; triggering walk
+[pid:206] Unable to handle kernel NULL pointer dereference at virtual address 00000053
+```
+
+原因是原语本身的结构：
+
+- 写 0 只能让 `pc = waiter->__rb_parent_color = 0`，主写 `*(T) = 0` 成立；
+- 但同一次擦除里 `parent = __rb_parent(0) = NULL`，于是 `__rb_change_child()`
+  走 `root->rb_node = tmp` 这一支——把**假锁的 `waiters.rb_root` 覆盖成 T**；
+- 擦除之后 `[7]` 还会 `rt_mutex_enqueue(lock, waiter)`，它从
+  `rb_root.rb_node = T` 开始把 `T` 当 rb 节点向下走，读到 `T+0x10` 之类的
+  垃圾指针，于是崩在 `0x53`。
+
+⇒ **在"擦除后还会重新入队"这条链上，写 0 这个值是不可用的**；
+不是偏移问题，是写原语只能把 `pc` 同时当作"被写入的值"和"附带写的父指针"。
+
+### 现状
+
+提权本身已成立（`gl-cred-r25/r26/r30`：子进程 `Uid: 0 0 …`、
+`CapEff: 0x7fffffffff`，并以 uid 0 打印了 `MARK_UID0`）。但 HKIP 在
+`hkip_check_uid_root()` 里对 uid root 的进程 `force_sig(SIGKILL)`，
+所以那个进程在下一次检查 cred 的系统调用（例如 `open`）里被杀掉，
+写不出 proof 文件。`pid=0` 这条官方绕过与写原语不兼容。
+
+可走的两条替代（都还没做）：
+1. 把 `hkip_uid_root_bits` 按 pid 置位（需要该静态符号地址；QEMU 有 kallsyms，
+   真机没有）；
+2. 只提 capability、不动 uid，再用合法 `commit_creds` 路径升 uid
+   （`hkip_update_uid_root()` 会在 `commit_creds` 之后把 bit 置真），
+   但需要一个内容可控的 cred（uid 2000 + 全 capability），而 cred 的
+   `user_ns`/`user`/`group_info`/`security` 指针我们拿不到。
+
+
 ## 十、内核确实解引用了我们填的指针（三次对照）
 
 同一程序、同一偏移、同一时序，**只改 `waiter->lock` 的 8 个字节**：
