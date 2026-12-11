@@ -208,6 +208,19 @@ r12 加了 `pre[0]` 冻结后，打印出 `target slab frozen by pre[0]`，但
 **修法**：`GL_NO_SHRINK` 下目标 slab 的子进程用 `start_sleeper_nofd()`
 （只 fork、不 open `/proc/<pid>/mem`），杀即释放。旧的 shrink 路径仍用带 fd 的版本。
 
+### 第 7 次：目标页还差最后 1 个对象（`gl-ns-r19`）
+
+改用 no-fd 的 `pre`/`post` 之后，"放空"这一步终于**动到了目标页**：
+`objects_partial` 从 488 掉到 456（正好 −32 = 34 个 `pre` 减去已释放的 3 个，
+再加 `boundary`）。但 `slabs` 仍是 45 —— 页里还剩 **1 个对象：leaker 的 mm**。
+
+原因同一条：`start_ksnitch_child()` 给 leaker 打开了 `/proc/<pid>/mem`，
+而**之后 fork 的 994 个 wave 子进程都继承了这个 fd**，`mm_count` 永远不为 0，
+leaker 的 `mm_struct` 也就永远不释放。杀 leaker、关父进程那一份 fd 都不够。
+
+**修法**：`GL_NO_SHRINK` 下 leaker 也不开 mem fd（`process->mem_fd = -1`）。
+drain 路径本来就用"杀进程"释放，不需要那个 fd。
+
 ### 一个尚未解决的细节：冻结可能不落在 groom 的 CPU 上
 
 `free_mm()` 由**最后一次 `mmdrop`** 执行，也就是由“最后一个借用过该 mm 的 CPU”
