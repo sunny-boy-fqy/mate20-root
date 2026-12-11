@@ -172,6 +172,22 @@ r12 加了 `pre[0]` 冻结后，打印出 `target slab frozen by pre[0]`，但
 （这正是原代码在"seed/pre free"那一步做的 `kill` + 逐个 `close` 的原因；
 我插的冻结只做了 `kill`，漏了 `close`。）
 
+### 第 5 次：关了 mem fd，仍然没有冻结（`gl-ns-r15`）
+
+冻结行打印了，`close(pre[0].mem_fd)` 也做了，但 `cpu_slabs` 依然是 15、
+`partial` 依然是 0——**没有发生"满 → 部分"转换**。
+
+在独立探针里，这一步是必然发生的（`g2-prefill-r1`：冻结后 `cpu_slabs` 15→16）。
+两者唯一的区别是探针的目标 slab 是**确定满的**（boundary + 35 个对象全存活），
+而流水线里的目标 slab 可能并不是满的：只要它已经有空闲对象，
+`__slab_free()` 的 `!prior` 为假、`!was_frozen` 为真但 `(!new.inuse || !prior)`
+整体为假 ⇒ `n` 保持 `NULL`，既不冻结也不进任何链表。
+
+**下一轮的判据**：先做一次"冻结探针"——在目标 slab 里释放一个对象，
+看 `cpu_slabs` 是否 +1。若没有 +1，就说明 slab 不满，要先修填充顺序
+（`boundary` → 34×`pre` → leaker 这 36 个必须都落在同一块 slab 里，且没有多余的
+`post`/其它对象混进来）。
+
 ### 一个尚未解决的细节：冻结可能不落在 groom 的 CPU 上
 
 `free_mm()` 由**最后一次 `mmdrop`** 执行，也就是由“最后一个借用过该 mm 的 CPU”
