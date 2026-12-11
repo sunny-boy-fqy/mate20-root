@@ -270,6 +270,20 @@ adb connect 192.168.1.4:5555 -> Connection refused
 （`0xffffff8xxxxxxx` 起）。注意即使打印出来，也还需要设备内核的链接时偏移
 （见 [OPEN-PROBLEMS.md §3](OPEN-PROBLEMS.md)）。
 
+## 五·补八、又扫了一轮地址来源，仍然全部为零
+
+| 试过的 | 结果 |
+|---|---|
+| `/proc/self/stat` 字段 30/31（`kstkeip`/`kstkesp`） | `0`（arm64 不实现） |
+| `/proc/self/syscall` | 末两列是用户态 `sp`/`pc` |
+| `/proc/cmdline` | Permission denied（确认不了 `nokaslr`） |
+| `/proc/version` | 可读：**Android clang 9.0.3（r353983c）**，与设备基线一致 |
+| 其它 `/dev/*LOG` 节点 | `crw-rw---- root/system`，shell 打不开 |
+| `cat /dev/hwlog_exception` | 返回空：logger 按 `current_euid()` 过滤条目，内核消息 uid 0 看不到 |
+| `/proc/modules` | 地址列全 0 |
+
+⇒ 到目前**没有任何** uid 2000 可读的内核地址来源。(b) 仍是硬阻塞。
+
 ## 五·补七、载体在真机上**可用**（实测 `0xad01` 返回 0）
 
 ```
