@@ -292,7 +292,18 @@ BUG_ON(w->lock != lock);
 能拿到的只有 KernelSnitch 的 `mm_struct` 堆地址与 `boot_id`；arm64 的线性映射与
 内核镜像各自随机化，堆地址推不出镜像 slide。
 
-### 候选：`fdleak` 的栈回溯 ioctl（源码级，已确认无权限检查）
+### 已排除：`fdleak` 的栈回溯 ioctl（实测 EACCES）
+
+设备上实测：`/dev/hwlog_exception` 可以 open（三种模式都行），但
+`LOGGER_GET_LOG_BUF_SIZE`、`FDLEAK_ENABLE`(wp=2..6)、`FDLEAK_GET_STACK`
+全部返回 `EACCES`——SELinux 在驱动之前就拒了。同机 `/dev/ashmem` 的 ioctl 能到
+驱动（`ENOTTY`），说明不是全局禁止，而是这个节点的标签。
+
+⇒ 这条路作废。**同时它暴露了一个更严重的问题**：现有载体的
+`ERECOVERY_WRITE_EVENT`(`0xad01`) 在同一个节点上，若策略也按 `ioctlcmd`
+拒掉，真机上就没有"把 1288 字节拷进内核栈"的手段了。见下面第 5 条。
+
+### 原候选（源码级，已被上面的实测否掉）：`fdleak` 的栈回溯 ioctl
 
 `FDLEAK_ENABLE_WATCH` / `FDLEAK_GET_STACK`（`_IO(0xAC,1/3)`）经
 `/dev/hwlog_exception` 可达，`fdleak_check_parameter()` 只校验 magic 与 pid，

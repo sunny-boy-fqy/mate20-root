@@ -228,6 +228,33 @@ struct fdleak_stackinfo { ... struct stack_item list[MAX_PROBE_COUNT][MAX_STACK_
 - **在真机上执行 exploit 必须先取得用户明确许可。**
 - 需要等待时起后台 job 用 `job_output(wait:true)`，不要自己 `sleep`。
 
+## 五·补六、实测：`/dev/hwlog_exception` 的所有 ioctl 对 shell 都是 EACCES
+
+设备恢复后按批准做了最小测试（`work/dev/fdleak_test.c`、`work/dev/ioctl_probe.c`，
+跑完已删除）：
+
+```
+[p] open O_WRONLY -> 3 errno=0
+[p] open O_RDONLY -> 3 errno=0
+[p] open O_RDWR   -> 3 errno=0          ← 节点本身可打开（三种模式都行）
+[p] LOGGER_GET_LOG_BUF_SIZE -> -1 errno=13
+[p] FDLEAK_ENABLE wp=2..6   -> -1 errno=13
+[p] FDLEAK_GET_STACK        -> -1 errno=13
+```
+
+errno 13 是 `EACCES`，来自 SELinux 的 `avc_has_perm`（驱动自己失败会返回 EPERM），
+所以是**策略在驱动之前就拒了**。同一台设备上 `/dev/ashmem` 的 ioctl 能到驱动
+（回 `ENOTTY`，因为命令号不对），说明 ioctl 并没有被全局禁止，是本节点的标签问题。
+
+### 两条后果
+
+1. **fdleak 栈回溯这条路死了**（它依赖 `_IO(0xAC,1/3)`）。
+2. **更要紧：现有载体的那条 ioctl 也在同一个节点上**——
+   `ioctl(fd, ERECOVERY_WRITE_EVENT = _IO(0xAD,1), buf)` 才是把 1288 字节
+   拷到内核栈、覆盖悬空 `rt_waiter` 的那一步。如果 SELinux 连这条命令也按
+   `ioctlcmd` 拒掉，那么**整个 GhostLock 触发路径在真机上就不成立**。
+   策略里是否对 `0xad01` 单独放行，只能在设备上实测。
+
 ## 五·补五、fdleak 测试被设备掉线打断（2026-12-11 21:40）
 
 用户已批准最小 fdleak ioctl 测试，探测程序编好
