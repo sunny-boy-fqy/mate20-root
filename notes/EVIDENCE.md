@@ -469,6 +469,28 @@ slab 还有 20~30 个空槽，第一次释放既不冻结也不进链，后面�
 把这块 slab 填满（或直接判定本次不可用），而不是假设 leaker 一定在最后一槽。
 
 
+---
+
+## 九·五补、`post` 是低槽位失败的原因，释放它之后低槽位也能丢（`gl-cred-r17.log`）
+
+`slot=9`（低槽位）的一次运行：
+
+```
+[leak] S=0xffffffdcb7148000 slot=9/36 stride=896 full=0
+[reclaim] DIAG after drain (target on node list): total=1656 slabs=46 partial=14
+[reclaim] DIAG after target emptied (tight):      total=1620 slabs=45 partial=13
+```
+
+`total −36`、`slabs 46→45`、`partial 14→13`：**低槽位也丢了。**
+
+原因：`post` 是在 leaker 之后立刻 fork 的，本来应该落在下一块 slab；但目标 slab
+当时还有空槽，`post` 就把那些空槽填了并一直活着，于是目标页永远不可能变空。
+之前"槽位 ≥30 才成功"的规律就是这么来的——高槽位时目标 slab 只剩几个空槽，
+`post` 落不进去。把 `post` 移进"放空"那个紧凑窗口一起释放之后，这个依赖消失。
+
+⇒ groom 不再靠运气挑槽位，每次尝试都值得跑完。
+
+
 ## 十、内核确实解引用了我们填的指针（三次对照）
 
 同一程序、同一偏移、同一时序，**只改 `waiter->lock` 的 8 个字节**：
