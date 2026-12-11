@@ -100,6 +100,91 @@ after emptying the target        slabs=41 total=1476   ← 丢弃
 三次运行里“填满 40 块之后 `cpu_slabs` 都是 2”，所以预填次数可当常数用；
 若不想读 `cpu_slabs` 自校准，直接固定 13 即可。
 
+### 第 1 次搬进 exploit：窗口仍然太宽（`gl-ns-r8.log`）
+
+预填与 drain 的计数都对上了，但目标页仍未被丢：
+
+```
+prefill: 13 push(es) on cpu 2 before the freeze
+DIAG after leak close:        total=1656 slabs=46 partial=0  objects_partial=0    cpu_slabs=16
+drain push(es)=2 after the freeze (kept tight)
+DIAG after target emptied:    total=1656 slabs=46 partial=14 objects_partial=490  cpu_slabs=4
+```
+
+`objects_partial` 从 0 涨到 490（约 14 页 × 35），说明 drain 确实发生了；
+但 `total` 一个都没减——目标页不在被 drain 的那条链上。
+
+原因：**冻结发生在 `drop_active_mm()` 里面**（它才是最后一次 `mmdrop` 的执行者），
+而当时 `drop_active_mm()` 是在 leaker 死后调用的，后面还跟着 `usleep`、
+一次 `report_mm_cache()` 和 40 轮串行 churn，最后才 push。这中间隔了好几秒，
+足够被任意一次“需要新 slab 的分配”把链头摘走。
+
+### 第 2 次：把 churn 移到 leaker 死之前（`gl-ns-r9.log`）——仍然不丢，但拿到了判据
+
+```
+borrows churned before the kill
+prefill: 13 push(es) on cpu 2 before the freeze
+DIAG after leak close:  total=1620 slabs=45 partial=0 objects_partial=0 cpu_slabs=15
+drain push(es)=2 after the freeze
+DIAG after target emptied: total=1620 slabs=45 partial=14 objects_partial=490 cpu_slabs=3
+```
+
+独立探针里的对照是：预填 13 之后**冻结会让 `cpu_slabs` +1**（15 → 16），
+这里 kill 完却仍是 **15**——**冻结根本没落在 cpu2 的链上**。
+
+原因：`sched_setaffinity(leak.pid)` 只改线程组组长，而 leaker 是带
+`KS_THREADS(1024)` 个堆线程的进程。那些线程在各 vCPU 间迁移，任何 CPU 在
+该 mm 仍是 current 时切到内核线程，就会 `mmgrab` 一份 `active_mm`——
+多一份 `mm_count`。最后一次 `mmdrop` 落在哪个 CPU，`free_mm()` 就在哪个 CPU
+执行，冻结也就落在那个 CPU 的链上。
+
+**修法**：kill 之前遍历 `/proc/<leak.pid>/task/*`，把**每一个 tid** 的亲和性
+都设到 groom CPU（`pin_threads()`），让整个进程（包括最后退出）都留在 cpu2。
+
+### 第 3 次：不再依赖 mm 的释放来冻结（`gl-ns-r11`）
+
+r9/r10 的 `cpu_slabs` 在 kill 之后始终是 15（预填 13 + 原有 2），
+说明**冻结从没落在 cpu2 的链上**——把 1025 个线程全部 pin 到 cpu2 也没用。
+根因是冻结由 `free_mm()` 执行，而它由**最后一次 `mmdrop`** 触发，
+那个 CPU 不可控。
+
+所以换掉这个依赖：**用目标 slab 里我们自己的一个对象来冻结它**。
+目标 slab 是满的（`boundary` + 34 个 `pre` + leaker），在 cpu2 上杀掉
+`pre[0]`，这次释放就是该 slab 的"满 → 部分"转换，`put_cpu_partial()` 必然
+在 cpu2 上执行。之后 leaker 的 `free_mm()` 只是往一个**已冻结**的页上加一个
+空闲对象：`mm/slub.c:3123` 的 `!was_frozen` 为假 ⇒ `n` 保持 `NULL` ⇒
+`3172` 返回，完全不动链表。
+
+新顺序：`预填 13 → 杀 pre[0] 冻结（第 14 次 push）→ 杀 leaker → churn 掉
+active_mm → 1 次 push 触发 drain → 放空`。
+
+### 第 4 次：冻结终于"发生"了，但没进链（`gl-ns-r12`/`r13`）
+
+r12 加了 `pre[0]` 冻结后，打印出 `target slab frozen by pre[0]`，但
+`cpu_slabs` 在冻结前后**没有 +1**（r13：`after freeze cpu_slabs=15`，
+`objects_partial=0`），drain 之后 `objects_partial` 仍是 490 且放空不减。
+
+原因：`pre[0]` 的 `mm_struct` 并没有被释放。父进程还开着
+`/proc/<pre[0]>/mem`，而 `proc_mem_open()` 做过 `mmgrab()`——杀任务只把
+`mm_users` 归零，对象还被那份 `mm_count` 持有。**必须先关掉那个 fd 才是真正的释放**，
+而且要在 groom CPU 上关，冻结才会落在这条链上。
+
+（这正是原代码在"seed/pre free"那一步做的 `kill` + 逐个 `close` 的原因；
+我插的冻结只做了 `kill`，漏了 `close`。）
+
+### 一个尚未解决的细节：冻结可能不落在 groom 的 CPU 上
+
+`free_mm()` 由**最后一次 `mmdrop`** 执行，也就是由“最后一个借用过该 mm 的 CPU”
+在 `finish_task_switch()` 里执行，所以冻结落在哪条 per-CPU 链上，取决于谁最后
+放掉借用。之前的 `drop_active_mm()` 同时给 8 个 CPU 各起一个 yielder 线程，
+最后一次 drop 落在哪个 CPU 是随机的——这也是为什么“drain 在 cpu2”经常看不到目标页。
+
+当前改法：`drop_active_mm()` 改成**逐个 CPU** 串行 churn，顺序 0,1,3,4,5,6,7,2
+（groom CPU 放最后），使最后一次 drop 落在 cpu2。若仍不成立，退路是
+**每个 CPU 都放一个 drain agent**：预填每个 CPU 的链（每个 push 的解冻任务
+` sched_setaffinity` 到该 CPU 后再杀，保证 push 落在该 CPU），冻结发生后
+每个 CPU 各补 1~2 次 push；哪个 CPU 拿到了冻结，它的链就在那一刻 drain。
+
 ### 还差什么
 
 把这条顺序搬进 exploit：把原来的“冻结 → 14 次 push → drain”改成
