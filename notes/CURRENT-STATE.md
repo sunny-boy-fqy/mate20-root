@@ -37,7 +37,8 @@
 | CFI-free 读 oracle（`random_table[5].data` → boot_id） | ✅ | EVIDENCE §3.7 |
 | 目标 slab 可被丢弃（独立探针，无 `shrink`） | ✅ `42→41` | `work/logs/groom2-r5.log` |
 | 端到端 uid 2000 → uid 0（旧链，用 `shrink`） | ✅ 单次 1/2~1/3 | [END-TO-END.md](END-TO-END.md)、`work/logs/gl-r2.log` |
-| **无 `shrink` 全链：groom → 指针写 → 内核读** | ✅ `gl-ns-r22.log` | EVIDENCE §九·三补 |
+| 无 `shrink` 全链：groom → 指针写 → 内核读 | ✅ `gl-ns-r22.log` | EVIDENCE §九·三补 |
+| **无 `shrink` 完整提权：三次写 → 活子进程 uid 0 + 全 capability** | ✅ `gl-cred-r25.log`（`Uid: 0 0 …`、`CapEff: 0x7fffffffff`） | EVIDENCE §九·八补 |
 | 完整流水线里无特权丢弃目标 slab | ✅ 无 `shrink`、无 root-only 写；`post` 修正后不再依赖槽位 | `work/logs/gl-ns-r20.log`、`gl-cred-r17.log` |
 | 真机链路 | ❌ 设备未连接 | — |
 
