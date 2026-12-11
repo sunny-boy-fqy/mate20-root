@@ -347,6 +347,42 @@ bash work/diag/georun4.sh geo4-r1     # exploit/build/geo_probe3
 
 ---
 
+---
+
+## 九·补、冻结页会在 drain 之前被摘走（第 2026-12-11 轮直接证实）
+
+`work/logs/g2-base-r1.log` 与 `work/logs/g2-steal-r1.log` 是同一次构建、
+同一套配方，唯一差别是：后者在"目标页冻结"之后、drain 之前 fork 72 个进程
+（强制 72 次 `mm_struct` 分配）。
+
+| 观测 | `g2-base-r1`（不插分配） | `g2-steal-r1`（插 72 次分配） |
+|---|---|---|
+| 冻结后 `cpu_slabs` | 2 → **3** | 2 → **3** |
+| 插分配后 `cpu_slabs` | — | 3 → **2**（−1），`slabs 42→43`，`total +36` |
+| seed 波第 15 次 | `partial 0→490`，链排空 | `partial 0→490`，链排空 |
+| 放空目标页后 | **`slabs 42→41`、`total 1512→1476`** | **`slabs 43→43`、`total` 不变** |
+| teardown 后 | `slabs=18` | `slabs=19`（多出的就是那块） |
+
+`cpu_slabs` 在 72 次分配后从 3 掉到 2，而这一路没有任何"冻结插入"，
+所以 −1 只能是被 `___slab_alloc()` 的 `new_slab:` 分支从链头弹出
+（`mm/slub.c:2828-2831`，`c->partial = page->next`）。被弹出的页仍
+`frozen == 1`，等 CPU freelist 用尽、`get_freelist()` 读到
+`page->freelist == NULL` 时才有 `new.inuse = objects; new.frozen = 0`
+（`mm/slub.c:2721-2722`），变成"真满、不在任何链上"；此后任一释放又满足
+`prior == NULL && was_frozen == 0`，重新冻结并回到链头。
+
+⇒ **冻结页在"下一次需要新 slab 的分配"时即被摘走，drain 再也看不到它。**
+这就是"独立探针成功、完整流水线 6 轮全败"的分界。
+
+另两条来自 e-answer 的、与该结论配套的源码事实：
+
+- 链是**头插**（`mm/slub.c:2499` `page->next = oldpage`），drain 判定用
+  **插入前**的链头计数、且是**严格大于**（`mm/slub.c:2476-2478`）；
+- 页处于 `frozen` 时，它的释放**完全不碰链表**：`mm/slub.c:3123` 的
+  `((!new.inuse || !prior) && !was_frozen)` 为假 ⇒ `n` 保持 `NULL` ⇒
+  `3172` 直接返回，`2316` / `2430` / `3175` 一处都不执行。
+
+
 ## 十、内核确实解引用了我们填的指针（三次对照）
 
 同一程序、同一偏移、同一时序，**只改 `waiter->lock` 的 8 个字节**：

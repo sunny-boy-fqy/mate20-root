@@ -37,7 +37,7 @@
 | CFI-free 读 oracle（`random_table[5].data` → boot_id） | ✅ | EVIDENCE §3.7 |
 | 目标 slab 可被丢弃（独立探针，无 `shrink`） | ✅ `42→41` | `work/logs/groom2-r5.log` |
 | 端到端 uid 2000 → uid 0 | ✅ 单次 1/2~1/3 | [END-TO-END.md](END-TO-END.md)、`work/logs/gl-r2.log` |
-| 完整流水线里无特权丢弃目标 slab | ❌ 连续 6 轮零变化 | `work/diag/near-r1.txt`、`mmref-r4/r5.txt` |
+| 完整流水线里无特权丢弃目标 slab | ⚠️ 根因已证实、修法已验证，待搬进 exploit | `work/logs/g2-base-r1.log`、`g2-steal-r1.log`、`g2-prefill-r1.log` |
 | 真机链路 | ❌ 设备未连接 | — |
 
 ---
@@ -65,19 +65,17 @@
 
 **真机没接上。** 除这一条之外，只剩两个技术缺口：
 
-1. **无特权 groom（真机要求 (a)）。** 端到端那次的丢弃杠杆是
-   `/sys/kernel/slab/mm_struct/shrink`（`0200`，仅 root）。
-   机制本身已在独立探针里跑通，配方是：
-   冻结（目标页第一次释放）→ 对齐的 24 块各释放一个对象触发第 15 次插入的
-   drain → 目标页进 node partial → 立刻放空 → `discard_slab()`。
-   但在完整流水线里目标页从不被丢。
-   **当前假设**（尚未验证）：冻结页压在 per-CPU partial 链**链头**
-   （`slub_set_percpu_partial(c,p)` = `c->partial = p->next`），
-   所以"冻结之后、drain 之前"只要还发生一次同 cache 分配，
-   `___slab_alloc()` 的 `new_slab:` 就会把它摘走当 `c->page`，
-   `get_freelist()` 取走最后一个空闲对象时把 `frozen` 清 0，
-   它变成"真满、不在任何链上"，drain 再也看不到 —— 这解释了
-   "独立探针成功、流水线 6 轮全败"的分界。
+1. **无特权 groom（真机要求 (a)）——机制已查清，只差搬进 exploit。**
+   流水线里目标页从不被丢弃的**根本原因已经找到并证实**：
+   SLUB 把刚冻结的页放在 per-CPU partial 链的**链头**，而
+   `___slab_alloc()` 需要新 slab 时会弹出链头。所以“冻结之后、drain 之前”
+   只要发生一次同 cache 分配，目标页就被摘走，drain 再也看不到它。
+   `g2-base-r1`（不插分配，**`slabs 42→41` 丢弃**）与 `g2-steal-r1`
+   （插 72 次分配，`cpu_slabs 3→2`、**不丢**）是同一构建同一配方的对照。
+   修法已验证：**预填 13 次 push → 冻结目标（第 14 次）→ 再 push 一次即 drain
+   → 立刻放空**（`g2-prefill-r1`：`partial 0→490`，`slabs 42→41`）。
+   冻结到 drain 之间只剩一次 `kill+waitpid`。
+   剩下要做的是把这条顺序和“冻结后本进程不再 fork”搬进 exploit。
 2. **真机符号地址。** 整条链需要 `_text`、`random_table`、`empty_zero_page`、
    `init_cred` 等运行时地址。靶场是 `kptr_restrict=0` 直接读
    `/proc/kallsyms`；真机是否可读未知（`notes/DEVICE.md`）。

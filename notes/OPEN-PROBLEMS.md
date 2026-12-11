@@ -20,44 +20,91 @@
 - 四次机制性修正均零效果：leaker 退出前 re-pin、对齐 seed 波、
   drain 后立刻放空、波次释放挪到 spray 之前。
 
-### 当前假设（未验证）
+### 已证实：冻结页在 drain 之前被“下一次需要新 slab 的分配”摘走
 
-冻结页压在 per-CPU partial 链**链头**：
+链是**头插**，drain 判定用的是**插入之前**的链头计数（`mm/slub.c:2476`、`:2499`）：
 
 ```c
-/* include/linux/slub_def.h:61-67 */
-#define slub_percpu_partial(c)          ((c)->partial)
-#define slub_set_percpu_partial(c, p)   ({ slub_percpu_partial(c) = (p)->next; })
+oldpage = this_cpu_read(s->cpu_slab->partial);
+if (oldpage) {
+        pobjects = oldpage->pobjects;
+        if (drain && pobjects > s->cpu_partial) {   /* 严格大于，且新页还没算进去 */
+                unfreeze_partials(s, this_cpu_ptr(s->cpu_slab));
+                oldpage = NULL; pobjects = 0;
+        }
+}
+pobjects += page->objects - page->inuse;
+page->pobjects = pobjects;
+page->next = oldpage;                                /* 头插 */
 ```
 
-所以"冻结之后、drain 之前"只要还发生**一次同 cache 分配**：
+而 `___slab_alloc()` 需要新 slab 时会**弹出链头**（`mm/slub.c:2828-2831`）：
 
 ```c
-/* mm/slub.c:2828-2832 */
 if (slub_percpu_partial(c)) {
-        page = c->page = slub_percpu_partial(c);   /* 从链头摘走 */
-        slub_set_percpu_partial(c, page);
+        page = c->page = slub_percpu_partial(c);
+        slub_set_percpu_partial(c, page);            /* c->partial = page->next */
         goto redo;
 }
-/* get_freelist(): new.inuse = page->objects; new.frozen = freelist != NULL; */
 ```
 
-它就被摘走当 `c->page`，`get_freelist()` 取走最后一个空闲对象的同时把
-`frozen` 清 0 —— 变成"真满、不在任何链上"，drain 再也看不到。
-之后它再变 partial 时 `prior == NULL`，又被重新冻结，如此循环。
+被弹出的页仍旧 `frozen == 1`；等 CPU 的 freelist 用尽、`get_freelist()` 读到
+`page->freelist == NULL` 时才 `new.inuse = objects; new.frozen = 0`，变成
+“真满、不在任何链上”。此后任一释放又满足 `prior == NULL && was_frozen == 0`，
+重新冻结并回到链头。
 
-这正解释"独立探针（冻结后不做分配）成功、完整流水线（fork/wave/子进程
-一直在分配）永远失败"的分界。
+⇒ **冻结页在“下一次需要新 slab 的分配”时会被摘走，drain 再也看不到它。**
+这解释“独立探针成功、完整流水线 6 轮全败”的分界。
 
-### 怎么验（P0，3 分钟）
+另一条同样重要的结论（问 11）：**页处于 `frozen` 时，它的释放完全不碰链表**——
+`mm/slub.c:3123` 的 `((!new.inuse || !prior) && !was_frozen)` 为假，`n` 保持
+`NULL`，`3172` 直接返回。所以冻结页只有两条出路：被 drain（`2430`）解冻，
+或被摘成 `c->page` 后经 `deactivate_slab()`（`2316`）处理。
 
-`exploit/tools/groom_probe2.c` 加开关 `G2_STEAL_ALLOC`：冻结之后、drain 之前
-插 1 次 mm 分配（`fork()` 到分配完即停）。判据：目标块是否还丢。
+### 证据（P0，已完成）
 
-- 若"不再丢" → 假设成立 → P1：把 exploit 的"冻结→drain"改成零分配。
-- 若"照旧丢" → 假设错 → 转 P2（[OPEN-PROBLEMS §2](#2-bss-路线第一笔写的前置条件未解决)）。
+`work/logs/g2-base-r1.log` vs `work/logs/g2-steal-r1.log`：同一构建、同一配方，
+后者在冻结之后 drain 之前 fork 72 个进程（强制 72 次 `mm_struct` 分配）。
 
----
+| 观测 | 不插分配 | 插 72 次分配 |
+|---|---|---|
+| 冻结后 `cpu_slabs` | 2 → 3 | 2 → 3 |
+| 插分配后 | — | 3 → **2（−1）**，`slabs 42→43` |
+| 放空目标页后 | **`slabs 42→41`** | **`slabs 43→43`，不丢** |
+
+`cpu_slabs` 那 −1 没有任何插入配合，只能是被 `new_slab:` 从链头弹出。
+
+### 修法（P1，已完成并验证）：把窗口压到一次 push
+
+drain 阈值是“插入前链头 `pobjects > 13`”，新页在 drain 之后才算进去。所以：
+
+1. **先把链预填到 13 次 push**（目标页此时是满页、不在任何链上，不受影响）；
+2. 杀掉 leaker —— 这是第 14 次 push：目标页被插到链头，`pobjects = 14`；
+3. **紧接一次 push**（释放另一块满 slab 的一个对象）—— 此时 `oldpage->pobjects
+   = 14 > 13`，`unfreeze_partials()` 当场遍历整条链，目标页被解冻并
+   `add_partial()` 到节点链；
+4. 立刻放空目标页 —— 最后一次释放走 `3175`，`nr_partial` 已 ≥ 15，丢弃。
+
+这样“冻结 → drain”之间只剩**一次 `kill + waitpid`**，把被摘走的窗口压到最小。
+原来的做法要等 14 次 push，窗口大得多。
+
+**实测（`work/logs/g2-prefill-r1.log`，预填 13 次）：**
+
+```
+after prefill                    slabs=42 total=1512  cpu_slabs=15
+target frozen (one below drain)  slabs=42 total=1512  cpu_slabs=16
+after the single push (drain)    slabs=42 total=1512  partial=490  cpu_slabs=3
+after emptying the target        slabs=41 total=1476   ← 丢弃
+```
+
+三次运行里“填满 40 块之后 `cpu_slabs` 都是 2”，所以预填次数可当常数用；
+若不想读 `cpu_slabs` 自校准，直接固定 13 即可。
+
+### 还差什么
+
+把这条顺序搬进 exploit：把原来的“冻结 → 14 次 push → drain”改成
+“预填 13 → 冻结 → 1 次 push → drain → 立刻放空”，同时保证冻结之后
+drain 之前本进程**不再 fork**（`drop_active_mm` 之类的线程要在冻结前做完）。
 
 ## 2. `.bss` 路线：第一笔写的前置条件未解决
 
