@@ -43,12 +43,18 @@
    （`外援/QUESTION-FORMAT.md` 规则 9）。
 6. **文档不再只增不删。** `notes/` 只保留 9 份主文档；历史稿从 git 取：
    `git log --diff-filter=D --name-only -- notes/`。
+7. **每次改完文档跑一遍自检**：`bash scripts/check-docs.sh`。
+   它会检查完整源码树是否在位、文档链接是否可解析、是否又出现
+   `huawei-src` 或 `find -maxdepth` 这类浅层搜索的用法；不通过就不许提交。
 
 ---
 
 ## 三、复现
 
 ```bash
+# 0. 文档/源码树自检（改文档后必跑）
+bash scripts/check-docs.sh
+
 # 1. 结构体偏移回归（必须 110/110）
 python3 scripts/verify-offsets.py
 
