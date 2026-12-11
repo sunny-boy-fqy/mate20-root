@@ -383,6 +383,41 @@ bash work/diag/georun4.sh geo4-r1     # exploit/build/geo_probe3
   `3172` 直接返回，`2316` / `2430` / `3175` 一处都不执行。
 
 
+---
+
+## 九·再补、完整流水线里无特权丢弃目标 slab（`work/logs/gl-ns-r20.log`）
+
+```
+[reclaim] prefill: 13 push(es) on cpu 2 before the freeze
+[reclaim] target slab frozen by pre[0] on cpu 2
+[reclaim] drain push(es)=1 with the target on the chain
+[reclaim] DIAG after drain (target on node list): total=1620 slabs=45 partial=14 objects_partial=486
+[reclaim] DIAG after target emptied (tight):       total=1584 slabs=44 partial=13 objects_partial=455
+```
+
+`slabs 45→44`、`total 1620→1584`（正好 −36）、`partial 14→13`：目标 slab 被
+`discard_slab()`，**整个 groom 没有调用 `shrink`，也没有任何 root-only 写操作**。
+
+这条链能成立靠四个条件，缺一不可：
+
+1. **冻结必须是我们自己的对象在 groom CPU 上释放**。`free_mm()` 由最后一次
+   `mmdrop` 执行，CPU 不可控（r8/r9/r10：把 leaker 的 1025 个线程全 pin 到 cpu2
+   也没用）；改用目标 slab 里 `pre[0]` 的释放来冻结，`put_cpu_partial()` 就必然
+   在 cpu2 上执行。
+2. **目标 slab 里不能再有活的 `/proc/<pid>/mem` fd**。那个 fd 会被之后 fork 的
+   994 个 wave 子进程继承，`mm_count` 恒大于 0，对象永远不释放（r16/r17/r19）。
+   所以 `pre`/`post`/leaker 在 `GL_NO_SHRINK` 下都改成不开 fd。
+3. **drain 判定用插入前的链头计数且严格大于**，所以预填 13 次之后，目标页的
+   冻结是第 14 次、再 push 一次就 drain（r18 里 wave 的那一次 push 就是
+   `cpu_slabs 15→2`、`partial 0→14`）。
+4. **链是头插**，而 `___slab_alloc()` 需要新 slab 时弹链头，所以冻结之后到
+   drain 之间不能有任何同 cache 分配（`g2-steal-r1` 的 −1 就是弹链头）。
+
+本次运行之后的 `GhostLock` 写阶段失败（`WAIT_REQUEUE_PI` 超时、
+`rt_mutex_adjust_prio_chain` 里空转），说明 32 KiB 块没有被 xattr spray 抢到；
+这属于既有的 1/2~1/3 概率问题，不是 groom 的问题。
+
+
 ## 十、内核确实解引用了我们填的指针（三次对照）
 
 同一程序、同一偏移、同一时序，**只改 `waiter->lock` 的 8 个字节**：

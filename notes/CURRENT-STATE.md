@@ -37,7 +37,7 @@
 | CFI-free 读 oracle（`random_table[5].data` → boot_id） | ✅ | EVIDENCE §3.7 |
 | 目标 slab 可被丢弃（独立探针，无 `shrink`） | ✅ `42→41` | `work/logs/groom2-r5.log` |
 | 端到端 uid 2000 → uid 0 | ✅ 单次 1/2~1/3 | [END-TO-END.md](END-TO-END.md)、`work/logs/gl-r2.log` |
-| 完整流水线里无特权丢弃目标 slab | ⚠️ 根因已证实、修法已验证，待搬进 exploit | `work/logs/g2-base-r1.log`、`g2-steal-r1.log`、`g2-prefill-r1.log` |
+| 完整流水线里无特权丢弃目标 slab | ✅ **`slabs 45→44`，全程无 `shrink`、无 root-only 写** | `work/logs/gl-ns-r20.log` |
 | 真机链路 | ❌ 设备未连接 | — |
 
 ---
@@ -65,7 +65,7 @@
 
 **真机没接上。** 除这一条之外，只剩两个技术缺口：
 
-1. **无特权 groom（真机要求 (a)）——机制已查清，只差搬进 exploit。**
+1. **无特权 groom（真机要求 (a)）——已在完整流水线里跑通。**
    流水线里目标页从不被丢弃的**根本原因已经找到并证实**：
    SLUB 把刚冻结的页放在 per-CPU partial 链的**链头**，而
    `___slab_alloc()` 需要新 slab 时会弹出链头。所以“冻结之后、drain 之前”
@@ -75,7 +75,10 @@
    修法已验证：**预填 13 次 push → 冻结目标（第 14 次）→ 再 push 一次即 drain
    → 立刻放空**（`g2-prefill-r1`：`partial 0→490`，`slabs 42→41`）。
    冻结到 drain 之间只剩一次 `kill+waitpid`。
-   剩下要做的是把这条顺序和“冻结后本进程不再 fork”搬进 exploit。
+   完整流水线已跑通：`work/logs/gl-ns-r20.log` 里 `slabs 45→44`、
+   `total −36`，全程没有调用 `shrink`、也没有任何 root-only 写操作。
+   关键前提是**目标 slab 里不能有活的 `/proc/<pid>/mem` fd**——它会被之后
+   fork 的 wave 子进程继承，`mm_count` 恒 >0，对象永不释放。
 2. **真机符号地址。** 整条链需要 `_text`、`random_table`、`empty_zero_page`、
    `init_cred` 等运行时地址。靶场是 `kptr_restrict=0` 直接读
    `/proc/kallsyms`；真机是否可读未知（`notes/DEVICE.md`）。
