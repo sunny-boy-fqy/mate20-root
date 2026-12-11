@@ -340,6 +340,28 @@ BUG_ON(w->lock != lock);
 风险与前提：需要已回收的页（groom 已通）、`d_path` 的 fake 结构要能走通、
 扫描很慢（每次几百字节）。这是目前唯一想得到的、不需要任何设备符号表的路。
 
+## 3·补二、cred 链暴露的设计错误：泄漏到的 mm 属于**已死的 leaker**
+
+`gl-cred-r4/r5` 两次都走到了 `write1 rc=0`，但随后 `mm->owner` 读不出来
+（`write1 failed or owner unreadable`）。原因不是写失败，而是**对象选错了**：
+
+- KernelSnitch 泄漏的是 **leaker 子进程**的 `mm_struct`；
+- groom 必须杀掉 leaker 才能让那个对象被释放、那块 slab 被丢弃；
+- 所以等我们拿到可写的页 `S` 时，`mm->owner` 指向的 task 早已退出、
+  `task_struct` 已被释放 —— 把它的 `cred` 指到 `init_cred` 没有任何作用。
+
+**正确形态（两段泄漏）：**
+
+1. 泄漏子进程 A 的 `mm` → 杀 A → groom 把 A 那块 slab 丢弃并回收成我们控制的页 `S`
+   （`S` 里有三组 fake lock/waiter）；
+2. **再** fork 一个保持存活的子进程 B，用 KernelSnitch **第二次**泄漏 B 的 `mm`；
+3. 用 `S` 里的假锁写 `random_table[5].data = B_mm + 0x318`，读 `boot_id` 得到 B 的
+   `task_struct`（B 活着，这个指针有效）；
+4. 写 `B_task->real_cred`、`B_task->cred` = `init_cred`；
+5. 由 B 以 uid 0 写出 proof 文件。
+
+成本：KernelSnitch 要跑两次（每次约 2~3 分钟扫描），写原语三次。
+
 ## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
