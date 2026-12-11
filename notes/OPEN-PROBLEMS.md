@@ -362,6 +362,20 @@ BUG_ON(w->lock != lock);
 
 成本：KernelSnitch 要跑两次（每次约 2~3 分钟扫描），写原语三次。
 
+## 3·补三、spray 抢不到刚丢弃的块的机制原因（待验证）
+
+`gl-cred-r20/r21/r22` 三连：groom 都成功丢弃了目标 slab，但随后的
+`gl_write` 在 `sched_setattr` 里空转（fake lock 不是我们的页）——spray 没抢到。
+
+机制上的原因：原来的 xattr 载荷是 8160 字节，加 `struct simple_xattr` 头正好
+落在 **kmalloc-8192（order-1）**；而 buddy 分 order-1 时先看 order-1 空闲链表，
+**不会去切** 我们刚释放的那块 order-3。加"活子进程泄漏"之后，泄漏那三分钟的
+churn 会在 order-1 链表上留下不少空闲页，于是 spray 更不会去碰 order-3 块。
+
+改法：把载荷改成 ~32 KiB（32700 字节），`kmalloc_large()` 会直接
+`alloc_pages(order=3)`，只能由一块连续的 32 KiB 满足——刚释放的那块正在该阶链表
+头部。已在 `gl-cred-r24` 上试。
+
 ## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
