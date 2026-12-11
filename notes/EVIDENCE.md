@@ -562,6 +562,27 @@ slab 还有 20~30 个空槽，第一次释放既不冻结也不进链，后面�
 这一步同时验证了要求 (a) 与 (c)。
 
 
+---
+
+## 九·九补、提权本身可复现，但"唤醒已提权的子进程"要用共享标志（`gl-cred-r26`）
+
+```
+[gl] write2/3 rc=0/0
+[gl] RESULT: uid=2000 euid=2000
+[gl] proof file not found (errno=2)
+[gl] child status: Uid:    0    0    4294967281    0
+[gl] child status: CapEff: 0000007fffffffff
+```
+
+提权成功（子进程 real/effective uid 都是 0、全 capability），但父进程用
+`kill(child, SIGUSR1)` 叫它写 proof 文件失败：子进程的 **real uid 已变成 0**，
+而发信号的父进程还是 2000，`kill()` 直接 EPERM，处理器根本没跑。
+
+改成**共享内存标志**：子进程在 `state == 1` 之后不再 `pause()`，而是每 2 ms 轮询
+`shared->state`；父进程把 `state` 写成 2，子进程就用 uid 0 写 proof 文件。
+这样不依赖任何跨越 uid 边界的信号。
+
+
 ## 十、内核确实解引用了我们填的指针（三次对照）
 
 同一程序、同一偏移、同一时序，**只改 `waiter->lock` 的 8 个字节**：
