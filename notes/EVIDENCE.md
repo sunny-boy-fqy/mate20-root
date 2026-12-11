@@ -583,6 +583,58 @@ slab 还有 20~30 个空槽，第一次释放既不冻结也不进链，后面�
 这样不依赖任何跨越 uid 边界的信号。
 
 
+---
+
+## 九·十补、HKIP 会在 uid 变 0 后 SIGKILL，必须先把 `task->pid` 清 0（`gl-cred-r30`）
+
+`gl-cred-r30` 里提权成功、子进程确实以 uid 0 执行（打印了 `MARK_UID0 uid=0 euid=0 pid=207`），
+但紧接着内核打印：
+
+```
+[pid:207,cpu7,exploit,0]UID root escalation!
+```
+
+而后文件始终没被创建。源码对得上：
+
+```c
+/* drivers/hisi/hhee/hkip/critdata.c:57-77 */
+int hkip_check_uid_root(void)
+{
+	if (hkip_get_current_bit(hkip_uid_root_bits, true))
+		return 0;
+	creds = (struct cred *)current_cred();
+	if (unlikely(hkip_compute_uid_root(creds) ||
+			uid_eq(creds->fsuid, GLOBAL_ROOT_UID))) {
+		pr_alert("UID root escalation!\n");
+		force_sig(SIGKILL, current);
+		return -EPERM;
+	}
+	return 0;
+}
+```
+
+绕过的入口在 `include/linux/hisi/hkip.h`：
+
+```c
+static inline bool hkip_get_task_bit(const u8 *bits, struct task_struct *task,
+				     bool def_value)
+{
+	pid_t pid = task_pid_nr(task);
+	if (pid != 0)
+		return hkip_get_bit(bits, pid, PID_MAX_DEFAULT);
+	return def_value;          /* <-- pid == 0 直接返回 def_value(true) */
+}
+```
+
+`hkip_check_uid_root()` 传的正是 `def_value = true`，所以 **`task->pid == 0`
+时该检查直接放行**。⇒ 提权后必须再写一笔 `*(task + 0x6f0) = 0`，
+且要在 `cred` 改掉之前/之后、子进程发出下一个系统调用之前完成。
+
+这一笔用现有原语可以做：`value = 0` 时主写 `*(T) = 0` 生效，
+而 `parent = __rb_parent(0) = NULL`，`__rb_change_child()` 落到
+我们自己假锁的 `rb_root` 上，无害。
+
+
 ## 十、内核确实解引用了我们填的指针（三次对照）
 
 同一程序、同一偏移、同一时序，**只改 `waiter->lock` 的 8 个字节**：
