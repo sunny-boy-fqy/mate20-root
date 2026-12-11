@@ -1,0 +1,151 @@
+# 真机目标（HMA-AL00）
+
+> 状态：**受阻**。`adb devices` 自始至终为空，真机上的一切都没跑过。
+> 源码根：`build/Code_Opensource/kernel/`。靶场侧的结论见
+> [END-TO-END.md](END-TO-END.md)、[EVIDENCE.md](EVIDENCE.md)。
+
+---
+
+## 一、三条要求
+
+| # | 要求 | 状态 |
+|---|---|---|
+| (a) | groom 必须**无特权**（uid 2000、零 capability、SELinux 受限） | ❌ 端到端那次的丢弃杠杆是 root-only 的 `shrink` |
+| (b) | 需要真机的符号/数据地址 | ❌ 没有真机 `Image`/`System.map`；`/proc/kallsyms` 可读性未知 |
+| (c) | 全链**不经过任何间接调用**（真机 `CONFIG_CFI_CLANG=y`） | ✅ 已按此设计并在靶场验证 |
+
+---
+
+## 二、真机内核 ≠ 靶场内核
+
+### 设备基线（来自只读侦察，已归档）
+
+| 项 | 值 |
+|---|---|
+| 型号 | HMA-AL00 (Mate 20), Kirin 980 |
+| 系统 | 10.1.0.163(C00E160R1P8) / Android 10 / HarmonyOS 4.0.0 外壳 / EMUI 14 |
+| 内核 | Linux 4.14.116，build 2024-01-24，clang 9.0.3，**LTO + CFI** |
+| SELinux | Enforcing，shell uid=2000，`CapEff=0`，`CapBnd=0xc0` |
+| 引导 | BL locked，vbmeta digest 固定，verity enforcing |
+| 关键裁剪 | `CONFIG_NAMESPACES=n`、`USER_NS=n`、`AF_ALG=n`、`SCTP=n`、无 io_uring、`USERFAULTFD=n` |
+
+排查过 2024–2026 的公开 LPE 清单后，**只有 GhostLock 同时满足"4.14 有代码"和
+"本机可达"**（引入 2011、修复 2026-04，而本机 build 是 2024-01）。
+其余候选都因引入版本太新、或依赖已被裁掉的配置（user ns / AF_ALG / SCTP）而排除。
+
+### 配置差异
+
+源码同一份，**配置不同**。`recon/kernel_config.txt` 来自真机世界可读的
+`/proc/config.gz`，其中有：
+
+```
+CONFIG_CFI=y
+CONFIG_CFI_CLANG=y
+CONFIG_CFI_CLANG_SHADOW=y
+CONFIG_CFI_CHECK_CACHE_NUM=512
+CONFIG_KALLSYMS_ALL=y
+```
+
+而 `build/kout-arm64/.config`（我们启动的那份）完全没有 `CONFIG_CFI`。
+
+后果：
+1. QEMU 版靠"`ashmem_misc.fops` → 页内 fake 表 → 表项填 `.text` 中间的
+   `str x1,[x2]; ret`"换任意写，这条路在真机上会被 CFI 拒绝。**必须换设计。**
+2. 真机是 **LTO + CFI** 构建，代码布局与我们的 `CONFIG_LTO_NONE` 构建完全不同
+   —— `build/System.map` 的偏移一个都不能直接用，连函数内偏移都不保证对应。
+
+---
+
+## 三、CFI 无关的链路（设计已定）
+
+`rb_erase` 指针写本身可以重复用（每次换一对 fake lock + 一次 futex 时序），
+不需要 fops。任意读用一个完全 CFI-free 的技巧：
+
+```
+写 #1: *(&random_table[5].data) = mm + MM_OWNER_OFF   (0x318)
+       -> 读 /proc/sys/kernel/random/boot_id 得到 *(mm+0x318) = 我们的 task_struct
+写 #2: *(task + 0x8a0) = init_cred                    (real_cred)
+写 #3: *(task + 0x8a8) = init_cred                    (cred)
+```
+
+- `random_table[]` 是 `proc_do_uuid()` 的 `.data`，改它只是改一个**数据指针**，
+  不经过间接调用 ⇒ CFI 不参与。`.data` 字段地址 = `random_table + 5*0x40 + 0x08`
+  = `random_table + 0x148`（`maxlen=16`，`mode=0444`）。
+- `init_cred` 是真 `struct cred`（uid 0、全 capability），只写指针、不写内容。
+- `mm` 来自 KernelSnitch；`mm->owner` 就是本进程的 `task_struct`。
+
+每一步都能用世界可读的 `/proc/sys/kernel/random/boot_id` 或 `getuid()` 验证。
+
+> 踩过的坑：`.data` 里的指针槽在文件里是 0，真值由 `R_AARCH64_RELATIVE`
+> 在启动时填（addend 是**绝对虚拟地址**，按有符号 64 位读会显示成负数，
+> 比较时要 `& 0xffffffffffffffff`）。所以直接扫 `.data` 找指针值一无所获。
+
+---
+
+## 四、无特权 groom：机制已知，流水线未成
+
+### 机制（独立探针已跑通，`work/logs/groom2-r5.log`）
+
+```
+冻结（目标页第一次释放）→ 24 块对齐满 slab 各释放一个对象
+  → 第 15 次插入触发 put_cpu_partial() 的 drain
+  → 目标页此时仍非空，被 unfreeze_partials() 的 add_partial() 挂到 node 链表
+  → 立刻放空目标页
+  → __slab_free() 走 !new.inuse && n->nr_partial >= s->min_partial → discard_slab()
+```
+
+关键参数（源码推算，均为 `mm/slub.c`）：`MIN_PARTIAL=5`、`MAX_PARTIAL=10`、
+`min_partial(896) = clamp(ilog2(896)/2) = 5`、`cpu_partial(896) = 13`、
+drain 阈值是"第 15 次插入"（因为比较的是 `oldpage->pobjects > s->cpu_partial`）。
+
+### 流水线里为什么不成
+
+见 [OPEN-PROBLEMS.md §1](OPEN-PROBLEMS.md)。当前假设：冻结页在链头，
+被"冻结后、drain 前"的那一次同 cache 分配摘走并解冻
+（`slub_def.h:61-67` 的 `c->partial = p->next` + `slub.c:2828-2832` 的
+`new_slab:` 分支 + `get_freelist()` 的 `frozen = freelist != NULL`）。
+
+---
+
+## 五、`.bss` 当 scratch 的候选（已按源码逐个排查）
+
+| 符号 | 大小 | 源码里的写入点 | 能否一直全零 |
+|---|---|---|---|
+| `g_secboot_buffer` | 1 MiB | `drivers/hisi/load_image/load_image.c:277-279,392,468` | ⚠️ 安全启动流程会往里读，**真机上不能假设为零** |
+| `sync_dump_buf` | 64 KiB | `drivers/dma-buf/sync_debug.c:212-217` | 只在 debugfs 转储时写，较好 |
+| `g_mem_pool_tx_ring_dscr` | 128 KiB | `drivers/connectivity/hi11xx/hi1105/platform/oal/oal_mem.c:189,852,859` | 启动时 `memset_s` 清零后当 TX ring 用，坏 |
+| `g_rscan_clean_scan_result` | ~10 KiB | 华为 rscan 结果缓冲 | 未查完 |
+
+⚠️ 上一版笔记把 `g_secboot_buffer` 列为首选，理由是"QEMU 里没有对应 bootloader
+流程"。**真机上不成立**：该驱动会主动往这个缓冲区读入数据。选 scratch 前必须
+逐个核写入点，不能按"虚拟机上没用到"推断。
+
+另外，`.bss` 当 `lock` 还有一个更硬的前置条件：见
+[OPEN-PROBLEMS.md §2](OPEN-PROBLEMS.md) —— `rt_mutex_top_waiter()` 在
+`rtmutex.c:678` 无条件执行，零页当 `lock` 会直接崩。
+
+---
+
+## 六、设备接上之后的第一批检查（只读）
+
+```bash
+adb shell 'id; getprop ro.build.version.release'
+adb shell 'cat /proc/sys/kernel/kptr_restrict; cat /proc/sys/kernel/dmesg_restrict'
+adb shell 'head -3 /proc/kallsyms'           # 地址是否非零
+adb shell 'ls -l /dev/kmsg /dev/ashmem /dev/hwlog_exception'
+adb shell 'cat /sys/kernel/slab/mm_struct/{objsize,object_size,objs_per_slab,order}'
+adb shell 'cat /proc/sys/kernel/random/boot_id'   # 读通道是否世界可读
+adb shell 'zcat /proc/config.gz | grep -E "CFI|HW_FUTEX_PI|HW_QOS|VIP" | sort'
+```
+
+判据：`/proc/kallsyms` 地址非零 ⇒ (b) 可用自然路径解决；否则要先解决 slide
+（KernelSnitch 只给堆地址，拿不到文本段基址）。
+
+---
+
+## 七、下一步
+
+1. 设备接上，跑第六节的检查；
+2. 按 (b) 的结论决定符号来源；
+3. 用 P0/P1（见 [CURRENT-STATE.md §五](CURRENT-STATE.md)）把 (a) 落地；
+4. 全链在靶场以 uid 2000 跑通之后，再上真机。

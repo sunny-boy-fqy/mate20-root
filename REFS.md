@@ -11,20 +11,33 @@ git clone <URL> <dir> && git -C <dir> checkout <commit>
 | 目录 | 上游 | 锁定 commit | 用途 |
 |---|---|---|---|
 | `refs/ghostlock-hlk-al00/` | https://github.com/xiaobright/ghostlock-hlk-al00.git | `9a55974` | **最接近的参考**：华为 HLK-AL00（Kirin 980 同族）上的 GhostLock 移植，`exploit/ghost1.c` 3954 行 |
-| `refs/ghostlock-414-arm64/` | https://github.com/R0rt1z2/GhostLock.git | `ea4f75f` | 4.14 arm64 通用移植（quartz 目标），`src/rootchain.c` + `src/kernelsnitch/` |
-| `refs/cybermeowfia/` | https://github.com/NebuSec/CyberMeowfia.git | `94ae8ab` | `IonStack/CVE-2026-43499/` 下有 Android 15 的独立实现，含完整 kernelsnitch |
+| `refs/ghostlock-414-arm64/` | https://github.com/R0rt1z2/GhostLock.git | `ea4f75f` | 4.14 arm64 通用移植（quartz 目标），`src/rootchain.c`（两段式 stamp）+ `src/kernelsnitch/` |
+| `refs/cybermeowfia/` | https://github.com/NebuSec/CyberMeowFia.git | `94ae8ab` | `IonStack/CVE-2026-43499/` 下有 Android 15 的独立实现，含完整 kernelsnitch |
 | `refs/op7p/` | https://github.com/Octobersama/OnePlus7P_4.14_Jailbreak.git | `5828d11` | 一加 7 Pro / 4.14 越狱，另一条 4.14 链的写法对照 |
 | `refs/chronomaly/` | https://github.com/farazsth98/chronomaly.git | `a966b86` | futex PI 原始漏洞分析（CVE-2014-3153 思路），`exploit.c` 单文件 |
 
-## 从源码包抽出的文件
+---
 
-`huawei-src/` 保留的是**从 `HMA-AL00-TL00_HormonyOS4.0.0_opensource.tar.gz` 里
-按需抽取**的关键文件（slub.c / signal.c / cred.h / sched.h 等 17 个），
-用来核对结构与逻辑。完整源码包 566MB，不入库。
+## 内核源码在哪里
 
-重新抽取：
+**完整源码在 `build/Code_Opensource/kernel/`（74472 个文件，1.2 GB），不在 `refs/`。**
+
+它同样被 `.gitignore` 排除（`/build/`），但**已在磁盘上**，是所有源码查证的唯一位置：
 
 ```bash
-tar xzf HMA-AL00-TL00_HormonyOS4.0.0_opensource.tar.gz \
-    Code_Opensource/kernel/mm/slub.c  # 按需替换路径
+grep -rn --include=*.c --include=*.h 'rt_mutex_adjust_prio_chain' \
+     build/Code_Opensource/kernel/
 ```
+
+要重新解包的话（598MB 的包在仓库根目录，也被 ignore）：
+
+```bash
+tar xzf HMA-AL00-TL00_HormonyOS4.0.0_opensource.tar.gz -C /path/to/dest
+# 解出来是 Code_Opensource/kernel/...；先只解这一个子树即可
+tar xzf HMA-AL00-TL00_HormonyOS4.0.0_opensource.tar.gz \
+    Code_Opensource/kernel/lib Code_Opensource/kernel/kernel/locking
+```
+
+> 历史上仓库里还有 `huawei-src/Code_Opensource/kernel/`，那是 17 个文件的手摘
+> 子集，曾被误当成全部源码。2026-12-11 已删除，规则见
+> [README.md](README.md) §二。不要再在 `notes/` 之外的旧路径里找源码。

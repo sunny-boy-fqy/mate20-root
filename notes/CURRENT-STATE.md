@@ -1,29 +1,25 @@
 # 当前状态（唯一权威）
 
-> 本文件取代此前所有状态叙述。事实与证据见 **[EVIDENCE.md](EVIDENCE.md)**，
-> 未解问题见 **[OPEN-PROBLEMS.md](OPEN-PROBLEMS.md)**，
-> 参考实现的移植差异见 **[PORTING.md](PORTING.md)**。
+> 事实与证据见 [EVIDENCE.md](EVIDENCE.md)；未解问题见 [OPEN-PROBLEMS.md](OPEN-PROBLEMS.md)；
+> 参考实现的移植差异见 [PORTING.md](PORTING.md)；源码位置与查证规则见
+> [../README.md](../README.md) 第一、二节。
 
 ---
 
 ## 一、这是什么
 
-对 **CVE-2026-43499（GhostLock）** 的移植与复现：一个 Linux 内核提权漏洞，
-成因是 `rt_mutex_start_proxy_lock()` 失败路径里的 `remove_waiter()` 清错了
-`pi_blocked_on` 的归属。
-
-**适用范围（明确边界）**
+对 **CVE-2026-43499（GhostLock）** 的移植与复现。成因：`rt_mutex_start_proxy_lock()`
+失败路径里的 `remove_waiter()` 清的是 `current->pi_blocked_on`，而真正排队的
+任务保留了一个指向已摘除 waiter 的悬空指针（`kernel/locking/rtmutex.c:1847`）。
 
 | 项 | 值 |
 |---|---|
 | 设备 | HUAWEI HMA-AL00（Mate 20），Kirin 980，HarmonyOS 4.0.0，Linux 4.14.116 |
 | 设备归属 | 自有设备 |
-| 执行环境 | **仅本机 QEMU 虚拟机**（TCG，`-machine virt -cpu cortex-a76 -smp 8 -m 2048`） |
-| 不涉及 | 真机刷写、分区修改、固件/二进制分发、bootloader 解锁 |
-| 内核来源 | 华为已公开的 GPL 源码包，本机重新编译 |
-| 用途 | 分析漏洞成因、给出检测与加固建议；研究自己的设备 |
-| 产出重心 | 防御性结论（[SECURITY-IMPACT.md](SECURITY-IMPACT.md)）；沙箱复现只用于验证这些结论 |
-| 明确不做 | 不针对第三方系统；不发布面向任意设备的成品工具；不涉及持久化/恶意载荷 |
+| 已验证环境 | 本机 QEMU（TCG，`-cpu cortex-a76 -smp 8 -m 2048`） |
+| **未验证环境** | **真机 —— `adb devices` 始终为空，真机上的一切都还没跑过** |
+| 内核源码 | `build/Code_Opensource/kernel/`（唯一权威，见 README §一） |
+| 产出重心 | 防御性结论（[SECURITY-IMPACT.md](SECURITY-IMPACT.md)）；复现用于验证这些结论 |
 
 ---
 
@@ -34,79 +30,78 @@
 | 原厂内核在 QEMU 跑到用户态 | ✅ | `work/baseline/qemu-boot-ok.log` |
 | 110 项结构体偏移回归 | ✅ | `scripts/verify-offsets.py` |
 | 漏洞位置（`rtmutex.c:1847`） | ✅ | EVIDENCE §二 |
-| `-EDEADLK` 回滚 + 悬空指针 | ✅ 3/3 | `proof-edeadlk.log` |
-| 1288 字节内核栈覆盖 | ✅ | `proof-stamp-landed.log` |
-| KASLR slide（uid 2000） | ✅ | `/proc/kallsyms` 可读 |
-| KernelSnitch 泄漏 `mm_struct` | ✅ 21/21、19/19、17/17 | EVIDENCE §3.4 |
-| 提权出口（`core_pattern`） | ✅ uid2000→uid0 实测 | `cp-probe-r2.log` |
-| 写原语语义（指针写 + 唯一 `BUG_ON`） | ✅ DWARF 定案 | EVIDENCE §四 |
-| **回收泄漏 mm 所在的 order-3 slab** | ❌ **当前唯一卡点** | OPEN-PROBLEMS §1 |
-| fake page（`HW_FUTEX_PI` 布局） | ⬜ 未开始 | OPEN-PROBLEMS §2 |
-| 指针写 → 全局指针 → 任意读写 | ⬜ 未开始 | OPEN-PROBLEMS §3 |
-| 端到端 uid 2000 → uid 0 | ❌ 未完成 | — |
+| `-EDEADLK` 回滚 + 悬空 `pi_blocked_on` | ✅ | `work/logs/proof-edeadlk.log` |
+| 1288 字节内核栈覆盖，`rt_waiter` 在 payload `0x380` | ✅ guest 内实测 | EVIDENCE §九 |
+| KernelSnitch 泄漏 `mm_struct`（uid 2000） | ✅ | EVIDENCE §3.4 |
+| 指针写语义（只能写指针/NULL，唯一 `BUG_ON`） | ✅ 源码级定案 | EVIDENCE §四 |
+| CFI-free 读 oracle（`random_table[5].data` → boot_id） | ✅ | EVIDENCE §3.7 |
+| 目标 slab 可被丢弃（独立探针，无 `shrink`） | ✅ `42→41` | `work/logs/groom2-r5.log` |
+| 端到端 uid 2000 → uid 0 | ✅ 单次 1/2~1/3 | [END-TO-END.md](END-TO-END.md)、`work/logs/gl-r2.log` |
+| 完整流水线里无特权丢弃目标 slab | ❌ 连续 6 轮零变化 | `work/diag/near-r1.txt`、`mmref-r4/r5.txt` |
+| 真机链路 | ❌ 设备未连接 | — |
 
 ---
 
-## 三、技术路线
+## 三、链路
 
 ```
-① KernelSnitch            → 得到 mm_struct 的内核地址（uid 2000，无需特权）
-② 回收 mm 所在 order-3 slab → 用可控内容重占这 32 KiB
-                            ⇒ "地址已知 ∩ 内容可控"的内核对象
-③ rb_erase 指针写          → *(TARGET) = VALUE（VALUE 须为合法可写内核指针）
-④ 打一个全局指针           → 见 OPEN-PROBLEMS §3 的两个候选
+① KernelSnitch            → mm_struct 的内核地址（uid 2000）
+② 让 mm 所在 order-3 slab 被丢弃，再用可控内容重占这 32 KiB
+                           ⇒ "地址已知 ∩ 内容可控"的内核对象
+③ rb_erase 指针写         → *(TARGET) = VALUE（VALUE 须是可读内核指针）
+④ 打数据指针（CFI 无关）  → boot_id oracle / cred
 ⑤ 取得 uid 0
 ```
 
-第 ② 步是整个项目唯一未打通的部分。它之所以必要：`rt_mutex` 的
-`waiters.leftmost` 必须指向一个内容受我们控制的 waiter，
-这个页必须**同时**满足"地址已知"与"内容可控"，而 uid 2000 下没有其它对象两者兼备
-（见 EVIDENCE §六 的排除表）。
+第 ② 步之所以必要：`rt_mutex_adjust_prio_chain()` 会在
+`rt_mutex_dequeue()` **之前无条件**调用 `rt_mutex_top_waiter(lock)`
+（`kernel/locking/rtmutex.c:678` vs `:681`），而 `tree_entry` 在
+`struct rt_mutex_waiter` 偏移 0。所以 `lock->waiters.rb_leftmost` 必须
+非空，且其 `+0x38` 等于 `lock` —— 这一对关系必须落在**我们控制内容**的页里。
 
 ---
 
-## 四、当前卡点（一句话）
+## 四、当前卡点
 
-**泄漏到的 `mm_struct` 没有被释放**：GDB 实测 `mm_users=0` 但 `mm_count=8`
-（一个 vCPU 一份 `active_mm` 惰性 TLB 借用）。已把 8 压到 1，但最后 1 个引用未消失，
-因此对象始终留在 slab 里，后续 `discard_slab()` 无从谈起。
+**真机没接上。** 除这一条之外，只剩两个技术缺口：
 
-详见 [OPEN-PROBLEMS.md](OPEN-PROBLEMS.md)。
+1. **无特权 groom（真机要求 (a)）。** 端到端那次的丢弃杠杆是
+   `/sys/kernel/slab/mm_struct/shrink`（`0200`，仅 root）。
+   机制本身已在独立探针里跑通，配方是：
+   冻结（目标页第一次释放）→ 对齐的 24 块各释放一个对象触发第 15 次插入的
+   drain → 目标页进 node partial → 立刻放空 → `discard_slab()`。
+   但在完整流水线里目标页从不被丢。
+   **当前假设**（尚未验证）：冻结页压在 per-CPU partial 链**链头**
+   （`slub_set_percpu_partial(c,p)` = `c->partial = p->next`），
+   所以"冻结之后、drain 之前"只要还发生一次同 cache 分配，
+   `___slab_alloc()` 的 `new_slab:` 就会把它摘走当 `c->page`，
+   `get_freelist()` 取走最后一个空闲对象时把 `frozen` 清 0，
+   它变成"真满、不在任何链上"，drain 再也看不到 —— 这解释了
+   "独立探针成功、流水线 6 轮全败"的分界。
+2. **真机符号地址。** 整条链需要 `_text`、`random_table`、`empty_zero_page`、
+   `init_cred` 等运行时地址。靶场是 `kptr_restrict=0` 直接读
+   `/proc/kallsyms`；真机是否可读未知（`notes/DEVICE.md`）。
 
 ---
 
-## 五、复现命令
+## 五、下一步（按顺序）
 
-```bash
-cd /home/fangqiyu/projects/mate20-root
-
-# 偏移回归（必须 110/110）
-python3 scripts/verify-offsets.py
-
-# 启动到用户态（约 60~90s）
-TIMEOUT=250 bash scripts/boot-offline.sh
-
-# 带 payload 运行（自动重打 initramfs，日志落在 work/logs/）
-TIMEOUT=800 bash scripts/run-exploit.sh exploit/build/<bin> <logname> 800
-
-# 回收实验（需要内核虚拟地址区间参数）
-TIMEOUT=800 bash scripts/run-exploit.sh exploit/build/mm_reclaim_probe r-name 800 \
-    0xffffffc000000000,0xfffffffe00000000
-
-# 需要 GDB 观测时加 QEMU_DEBUG=1（gdbstub 在 tcp::1247）
-QEMU_DEBUG=1 TIMEOUT=800 bash scripts/run-exploit.sh ...
-```
-
-**改内核后必须重跑三件套**（这些数字是编译器产物）：
-`verify-offsets.py` → `measure-carriers.py --write` → `gen-target.py`。
+| 步 | 内容 | 代价 | 判据 |
+|---|---|---|---|
+| P0 | `groom_probe2` 加开关：冻结后、drain 前插 1 次 mm 分配 | 3 分钟 | 目标块是否不再被丢 |
+| P1 | 若 P0 成立：把 exploit 的"冻结→drain"之间改成零分配 | ~1h + 2 次 13 分钟 | `total_objects` 正好 −36，`S±0x40000` 找到 marker |
+| P2 | 若 P0/P1 失败：改用静态 `.bss` 当 `lock`（不需要 groom）。注意 `top_waiter` 前置条件，第一笔写必须先建出 `(lock, leftmost→waiter)` 对 | ~半天 | 零 groom 下 boot_id 变全零 |
+| P3 | 真机验收 | 需设备接上 `adb` | 真机 `Uid: 0` |
 
 ---
 
 ## 六、阅读顺序
 
-1. **[EVIDENCE.md](EVIDENCE.md)** —— 所有实测结论与证据路径
-2. **[OPEN-PROBLEMS.md](OPEN-PROBLEMS.md)** —— 未解问题与待验证假设
-3. **[SECURITY-IMPACT.md](SECURITY-IMPACT.md)** —— 影响、检测特征、加固建议（防御性产出）
-4. **[PORTING.md](PORTING.md)** —— 参考实现哪些能抄、哪些不能
-5. **[CVE-2025-38352-TRANSPLANT.md](CVE-2025-38352-TRANSPLANT.md)** —— 早期移植笔记
-6. `notes/ROUND*.md` —— 历史过程记录（结论已被 EVIDENCE 取代，仅备查）
+1. [../README.md](../README.md) —— 路径总表 + 查证规则（先读，避免重复踩坑）
+2. [EVIDENCE.md](EVIDENCE.md) —— 所有实测结论与证据路径
+3. [OPEN-PROBLEMS.md](OPEN-PROBLEMS.md) —— 未解问题与验证方案
+4. [END-TO-END.md](END-TO-END.md) —— 已跑通的链路与它的三条前提
+5. [DEVICE.md](DEVICE.md) —— 真机差在哪
+6. [SECURITY-IMPACT.md](SECURITY-IMPACT.md) —— 防御性产出
+7. [REFERENCE-TABLE.md](REFERENCE-TABLE.md) —— 常量表
+8. [PORTING.md](PORTING.md) —— 参考实现哪些能抄
