@@ -270,6 +270,22 @@ adb connect 192.168.1.4:5555 -> Connection refused
 （`0xffffff8xxxxxxx` 起）。注意即使打印出来，也还需要设备内核的链接时偏移
 （见 [OPEN-PROBLEMS.md §3](OPEN-PROBLEMS.md)）。
 
+## 五·补七、载体在真机上**可用**（实测 `0xad01` 返回 0）
+
+```
+[e] open /dev/hwlog_exception -> 3
+[e] ioctl(0xad01, 1288B) -> 0 errno=0 (Success)
+[e] CARRIER-OK
+```
+
+`struct erecovery_write_event` 正好 1288 字节（`u32 magic` + 4 字节填充 +
+`struct erecovery_eventobj` 的 1280 字节：3×long + 128 + 16 + 3×long + 64 + 1024），
+`erecovery_write_event_user()` 用 `copy_from_user` 把它整块拷到
+`erecovery_ioctl()` 的栈帧上——就是我们量到的那个载体。
+
+⇒ SELinux 是按 `ioctlcmd` 逐条放行的：`0xAC01-03`（fdleak）、`0xAE01`
+（logger）都 EACCES，但 **`0xAD01` 放行**。所以 **GhostLock 的触发路径在真机上活着**。
+
 ## 六、设备接上之后的第一批检查（只读）
 
 ```bash

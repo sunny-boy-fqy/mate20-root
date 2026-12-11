@@ -92,7 +92,11 @@
    ⇒ 现有设计的第一次写（`&random_table[5].data`）**没有落点**。
    详见 [DEVICE.md §五·补三](DEVICE.md)。
 
-3. **groom 侧的三个真机适配（已明确，未实现）**：不读任何 cache 计数器，
+3. **载体已在真机实测可用**：`ioctl(0xad01)` 对 uid 2000 返回 0
+   （`struct erecovery_write_event` 正好 1288 字节；SELinux 按 `ioctlcmd`
+   逐条放行，fdleak/logger 的命令被拒但这条例外）。GhostLock 触发路径成立。
+
+4. **groom 侧的三个真机适配（已明确，未实现）**：不读任何 cache 计数器，
    `objs_per_slab` 按 36 硬编码（`mm_struct -> :A-0000896` 印证 `s->size=896`）；
    边界检测改用泄漏到的 `mm` 地址反推 `S = mm & ~0x7fff`；
    `/dev/hwlog_exception` 必须用 `O_WRONLY` 打开（shell 有组写、无组读）。
