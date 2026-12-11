@@ -300,6 +300,17 @@ adb connect 192.168.1.4:5555 -> Connection refused
 ⇒ SELinux 是按 `ioctlcmd` 逐条放行的：`0xAC01-03`（fdleak）、`0xAE01`
 （logger）都 EACCES，但 **`0xAD01` 放行**。所以 **GhostLock 的触发路径在真机上活着**。
 
+## 五·补九、`/dev/hwlog_exception` 其实**可读**，问题是没有内核消息可读
+
+源码：`logger_open()` 里 `reader->r_all = in_egroup_p(inode->i_gid) || capable(CAP_SYSLOG)`，
+而节点是 `crw-rw--w- root:log`、shell 在 `log`(1007) 组 ⇒ **`r_all` 为真**，
+读路径不受 `get_next_entry_by_uid()` 的 euid 过滤。之前 `cat` 为空只是因为它
+把 `r_off` 初始化成 `log->head`（只收打开之后写入的条目），而设备空闲时没有新条目。
+
+实测：`timeout 8 cat /dev/hwlog_exception` 被 EINTR 打断（读在等新条目），
+8 秒内一条也没有。全设备只有这一个 hwlog 节点（没有 `hwlog_main` 之类）。
+⇒ 这条通道要能用，必须先有代码在打开之后往这个日志里写条目。
+
 ## 六、设备接上之后的第一批检查（只读）
 
 ```bash
