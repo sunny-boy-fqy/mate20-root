@@ -126,6 +126,25 @@ drain 阈值是"第 15 次插入"（因为比较的是 `oldpage->pobjects > s->c
 
 ---
 
+## 五·补、真机上取 slab 数字：`/proc/slabinfo` 是 0600，sysfs 是 0644
+
+groom 需要 `objs_per_slab`（决定对象下标）与 `slabs`/`partial`（判据）。
+`/proc/slabinfo` 权限是 `S_IWUSR|S_IRUSR`，非 root 打不开。但 `mm/slub.c` 里
+每个计数器都是 `SLAB_ATTR_RO()`，落在 `/sys/kernel/slab/<cache>/` 下，默认 0644：
+
+| 需要的东西 | sysfs 属性 | `mm/slub.c` |
+|---|---|---|
+| 每 slab 对象数 | `objs_per_slab` | 5379 |
+| 总对象数 | `total_objects` | 5572 |
+| slab 数 | `slabs` | 5566 |
+| 节点 partial slab 数 | `partial` | 5465 |
+| partial 中的对象数 | `objects_partial` | 5483 |
+| per-CPU 链页数 | `cpu_slabs` | 5471 |
+
+`ghostlock.c` 的 `cache_info()` 已经加了这条回退：`/proc/slabinfo` 打不开时
+自动改读 sysfs。`exploit/build/ghostlock-dev`（`-DGL_SYSFS_ONLY=1`）强制走
+这条路径，用来在 QEMU 里验证"完全没有 slabinfo"时 groom 仍然成立。
+
 ## 六、设备接上之后的第一批检查（只读）
 
 ```bash
