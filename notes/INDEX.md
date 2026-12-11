@@ -1,4 +1,4 @@
-# 文档索引（只有 9 份）
+# 文档索引（只有 10 份）
 
 | 文件 | 一句话 | 什么时候读 |
 |---|---|---|
@@ -11,6 +11,7 @@
 | [OPEN-PROBLEMS.md](OPEN-PROBLEMS.md) | 未解问题与验证方案 | 找方向时 |
 | [PORTING.md](PORTING.md) | 参考实现哪些能抄、哪些不能 | 抄参考实现前 |
 | [SECURITY-IMPACT.md](SECURITY-IMPACT.md) | 影响、检测特征、加固建议（防御性产出） | 对外汇报时 |
+| [DELIVERY.md](DELIVERY.md) | 交付说明：已交付什么、偏移来源、缺什么、证据在哪 | 验收/对外交付时 |
 
 ---
 

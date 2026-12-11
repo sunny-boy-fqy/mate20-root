@@ -18,7 +18,7 @@
 | 运行日志 | `work/logs/`、`work/diag/` | 大件，不入库 |
 | 参考实现 | `refs/` | 上游 clone，不入库 |
 | 交叉工具链 | `toolchain/` | 不入库 |
-| 文档 | `notes/`（共 9 份，见 `notes/INDEX.md`） | |
+| 文档 | `notes/`（共 10 份，见 `notes/INDEX.md`） | |
 
 `build/`、`refs/`、`toolchain/` 都在 `.gitignore` 里 —— **它们不在 git 里，但在磁盘上**。
 这正是过去误判"源码不在本地"的根源。
@@ -41,7 +41,7 @@
    `build/Code_Opensource/kernel/`。
 5. **向外部提问前，先在本地树里查一遍**，并在提问文件里写明查过的路径与命令
    （`外援/QUESTION-FORMAT.md` 规则 9）。
-6. **文档不再只增不删。** `notes/` 只保留 9 份主文档；历史稿从 git 取：
+6. **文档不再只增不删。** `notes/` 只保留 10 份主文档；历史稿从 git 取：
    `git log --diff-filter=D --name-only -- notes/`。
 7. **真机操作纪律（用户明确要求，2026-12-11）**
    - 真机上**只允许只读命令**：`id`、`getprop`、`cat`、`ls`、`head`、`zcat`、
