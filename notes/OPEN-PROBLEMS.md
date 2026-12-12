@@ -456,6 +456,27 @@ order3 spray: armed=1 xattr=256
 改用 `mm->start_code`（`mm+0xF0`，`/proc/<pid>/stat` 第 26 字段）：exec 过的镜像
 这个字段一定非零。
 
+## 3·补八、根因：活子进程 B 与 target leaker A 落在同一块 slab（`dev-devprobe-r3`）
+
+真机日志：
+
+```
+[probe] mm_b=0xffffffdcc60e5780   S=0xffffffdcc60e0000
+```
+
+`mm_b & ~0x7fff == S` —— 活子进程 B 的 mm 就在目标 slab 里面（偏移 0x5780 = 槽 25）。
+B 是"凭据目标"，必须一直活着；它在这块 slab 里，这块 slab 就永远不可能变空，于是：
+
+1. 丢弃不发生 → spray 抢不到 → 假锁/假 waiter 不是我们的 → 走链崩内核（这次的重启）；
+2. QEMU 的固定几何版同样如此：`gl-dsym-r7`（mm_b 与 S 同块，槽 5）、`gl-dsym-r9`（槽 19）。
+
+**为什么计数版没有这个问题**：boundary 扫描会一直 fork 到"slab 数增长"为止，
+把填充起点推到一块新 slab；固定几何版没有扫描，B 之后的 34 个 `pre` 正好把 B 那块
+填满，A 就落在同一块。
+
+**修法**：泄漏完 B 之后，先 fork 一整块 `objects_per_slab` 个"垫片"进程把 B 那块
+slab 填满，后面的 `pre`/A 就会落到新 slab。
+
 ## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
