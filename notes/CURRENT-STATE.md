@@ -45,7 +45,7 @@
 | 真机：侧信道拿 `mm` | ✅ 多次成功（不稳定，约 2/3） | `work/logs/dev-*.log` |
 | 真机：无特权 groom | ✅ burn/pad/prefill/冻结/放空全部执行 | `dev-devprobe-r5.log` |
 | 真机：order-3 分配 | ✅ 32448 字节 AF_UNIX 报文，4096 条 | 同上 |
-| 真机：配置下回收+零符号写 | ✅ QEMU 上用同一份源码与参数 3/4 命中 | `gl-unixprobeq-r24/r26/r27.log` |
+| 真机：配置下回收+零符号写 | ✅ QEMU 上用同一份源码与参数 **3/5 命中** | `gl-unixprobeq-r24/r25/r26/r27/r28.log` |
 | **真机：回收+零符号写** | ❌ **4 次尝试全部 panic 重启** | `dev-devprobe-r1..r5.log` |
 | **真机：uid 0 + proof** | ❌ 未达成（还缺 slide 与可观测的回收） | — |
 
