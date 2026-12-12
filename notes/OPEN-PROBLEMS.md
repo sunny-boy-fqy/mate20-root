@@ -477,6 +477,16 @@ B 是"凭据目标"，必须一直活着；它在这块 slab 里，这块 slab �
 **修法**：泄漏完 B 之后，先 fork 一整块 `objects_per_slab` 个"垫片"进程把 B 那块
 slab 填满，后面的 `pre`/A 就会落到新 slab。
 
+## 3·补九、流程教训：分别验证 ≠ 验证组合（`dev-devprobe-r4` 又重启了一次）
+
+- "固定几何 + xattr"验证过：`gl-probeq-r10`（`WRITE-LANDED`）
+- "计数版 + AF_UNIX"验证过：`gl-unixspray-r2`（`PROOF`）
+- **"固定几何 + AF_UNIX"——也就是真机真正跑的那个组合——从没验证过**
+
+结果真机上 `mm_b` 与 `S` 已经不同块（垫片修复生效），但走链仍崩：说明这个组合下
+回收没命中。已新增 `ghostlock-unixprobeq`（固定几何 + 强制 AF_UNIX + 零符号写 + 读回），
+**在它于 QEMU 上出现 `WRITE-LANDED` 之前，不再对真机做任何写操作**。
+
 ## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
