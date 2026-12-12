@@ -575,6 +575,26 @@ DIAG after final drain: total_objects=2880 slabs=80 partial=41
 1. 目标页在 drain 时不在链上（`___slab_alloc()` 把它摘成了 `c->page`，此后 free 走快路径）；
 2. 放空没有覆盖目标页的全部 36 个对象（有外来对象）。
 
+## 3·补十四、**丢弃已经成立**，剩下的是 spray 没抢回来（`gl-unixprobeq-r11`）
+
+把 r11 的计数按顺序排出来，目标 slab 在"放空"那一步被丢弃了：
+
+```
+after churn:                 total_objects=2916 slabs=81 partial=28
+after drain:                 total_objects=2916 slabs=81
+after leak close:            total_objects=2916 slabs=81
+pad released too (35 children)
+after target emptied (tight):total_objects=2880 slabs=80 partial=27   ← -36、slabs-1
+tight spray: af_unix=448
+```
+
+即：`pad`（35 个）+ `pre`/`post` 把目标页放空，最后一次 free 命中
+`!new.inuse && nr_partial >= 5` ⇒ `discard_slab()` 成立。r2 与 r11 在这一步完全一致。
+
+区别只在于之后的 spray：r2 命中、r11 没命中。最可能的原因是这块被 buddy
+**向上合并**了（与伙伴合成 order-4/5），448 个 order-3 请求不足以把它拆回来。
+对策：加大 socket 缓冲（1 MiB → 8 MiB）与 burst 上限（512 → 4096）。
+
 ## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
