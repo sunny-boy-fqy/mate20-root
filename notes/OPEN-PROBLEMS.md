@@ -613,6 +613,25 @@ push 变多以后，目标页在链上停留的时间变长，中间任何一次
 `gl-unixprobeq-r7..r14` 的失败都可以用这一条解释。已恢复为
 `GL_FIXED_PREFILL 13` + `GL_FIXED_DRAIN_PUSHES 1`。
 
+## 3·补十六、groom 已确定，瓶颈是 AF_UNIX 报文的命中率（`gl-probeq-r11` vs `gl-unixprobeq-r17`）
+
+同一套固定几何 groom（burn 288 → pad → prefill 13 → 冻结 → 1 次 push → 放空），
+目标 slab 在两次运行里都被丢弃（`slabs 113→112`）。但回收结果相反：
+
+| 构建 | spray | 结果 |
+|---|---|---|
+| `ghostlock-probeq` | `xattr=256` | **`WRITE-LANDED`**（`vsize == S<<12`） |
+| `ghostlock-unixprobeq` | `af_unix=448` | panic（S 不是我们的） |
+
+偏移可以排除：`net/core/skbuff.c` 的 `__alloc_skb` 里 `skb->head = data; skb->data = data;`，
+没有 headroom，`skb_copy_datagram_from_iter(skb, 0, ...)` 从 `skb->data+0` 拷，
+所以 32448 字节报文的数据就在 32 KiB 块的第 0 字节，`GL_HDR=0` 正确。
+
+`/proc/buddyinfo` 证明报文确实变成 order-3 页：spray 前 153 个空闲 order-3，之后 27 个。
+
+⇒ 差别只在**发送速度**：`xattr=256` 是 256 次直接 syscall，`af_unix=448` 是 448 次
+`send()`，中途更容易被别的分配把刚释放的块拿走。改为 `sendmmsg()` 批量发送。
+
 ## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
