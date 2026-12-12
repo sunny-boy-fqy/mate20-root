@@ -311,6 +311,33 @@ adb connect 192.168.1.4:5555 -> Connection refused
 8 秒内一条也没有。全设备只有这一个 hwlog 节点（没有 `hwlog_main` 之类）。
 ⇒ 这条通道要能用，必须先有代码在打开之后往这个日志里写条目。
 
+## 五·补十、`外援/f.md` 答复后对 (b) 的复查（2026-12-12）
+
+`f-answer.md` 确认的事实：
+
+- 本树 `lib/vsprintf.c` **没有 `case 'x'`**，`%px` 落到默认分支；
+- **无修饰 `%p` 也输出指针原值**，不做 `ptr_to_id` 散列；
+- `%pK` 每格式化一次读一次 `kptr_restrict`，`%p` 一次都不读；
+- `fs/proc/` 里唯一的 `%p` 家族调用是 `proc_sysctl.c:1082` 的 `pr_err("%pV")`；
+- `hwlogger` 的 `r_all = in_egroup_p(inode->i_gid) || capable(CAP_SYSLOG)`，
+  shell 在 `log` 组所以为真；用户写入的条目 `euid = current_euid()`，
+  内核 `write_log_to_exception()` 固定 `euid = 0`；
+- `erecovery` 事件的 `sizeof` 恰为 1288，读回长度恒等于它，且环形缓冲
+  `vmalloc` 之后被 `memset` 清零，不存在未初始化区域可读。
+
+按这份答复把"可读输出面"扫了一遍，仍然没有落点：
+
+| 扫的对象 | 结果 |
+|---|---|
+| `fs/proc/` 全部 `%p` 家族 | 唯一处 `%pV`，且是 `pr_err`（进内核日志） |
+| 全树 `seq_printf` 里 124 处 `%p` | 可读的都不是内核地址：`/proc/pid/timers` 打的是用户传入的 `sival_ptr`；`seq_hex_dump(DUMP_PREFIX_ADDRESS)` 只在 qat debugfs 与内核日志 |
+| `sprintf/sysfs_emit/scnprintf` 里 28 处 | 唯一打内核指针的是 `cosm_sysfs.c`（Intel MIC，本机无此硬件）；其余 `%pOF` 打的是设备树节点名 |
+| `write_log_to_exception()` | **全树无调用者**，只 `EXPORT_SYMBOL` 给外部 `.ko`，没有触发者 |
+
+⇒ (b) 仍然没有落点。而且要注意：**即使拿到设备内核的链接时偏移，也还缺运行时
+slide**——`/proc/cmdline` 被拒，无法确认启动时是否带 `nokaslr`；若无从取得
+一个运行时地址，偏移表本身不能把任何符号定位到绝对地址。
+
 ## 六、设备接上之后的第一批检查（只读）
 
 ```bash
