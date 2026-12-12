@@ -595,6 +595,24 @@ tight spray: af_unix=448
 **向上合并**了（与伙伴合成 order-4/5），448 个 order-3 请求不足以把它拆回来。
 对策：加大 socket 缓冲（1 MiB → 8 MiB）与 burst 上限（512 → 4096）。
 
+## 3·补十五、**教训：我自己把已验证的配方改坏了**
+
+`notes/CURRENT-STATE.md` 第 74–79 行早就写明了正确配方，并且当时用对照实验验证过：
+
+> SLUB 把刚冻结的页放在 per-CPU partial 链的**链头**，而 `___slab_alloc()` 需要新
+> slab 时会弹出链头。所以"冻结之后、drain 之前"只要发生一次同 cache 分配，目标页
+> 就被摘走，drain 再也看不到它。
+> 修法：**预填 13 次 push → 冻结目标（第 14 次）→ 再 push 一次即 drain → 立刻放空**
+> （`g2-prefill-r1`：`partial 0→490`、`slabs 42→41`）。
+
+这几轮我为了"更稳"，先关掉了 prefill（`GL_FIXED_PREFILL 0`），又把 push 次数加到
+16、40 —— 恰好破坏了"目标页此刻正在链头、紧接着被那一次 push 带走"的时序：
+push 变多以后，目标页在链上停留的时间变长，中间任何一次同 cache 分配都能把它摘成
+`c->page`，之后它的 free 全走快路径、`inuse` 不再更新，于是永不丢弃。
+
+`gl-unixprobeq-r7..r14` 的失败都可以用这一条解释。已恢复为
+`GL_FIXED_PREFILL 13` + `GL_FIXED_DRAIN_PUSHES 1`。
+
 ## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
