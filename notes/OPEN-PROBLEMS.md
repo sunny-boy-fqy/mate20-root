@@ -504,6 +504,25 @@ slab 填满，后面的 `pre`/A 就会落到新 slab。
 1. 找一个不依赖"链计数"的、确定性的把目标页放进节点 partial 链的办法；
 2. 或者放弃固定几何版，只用计数版（QEMU 6/6 稳定），真机换别的思路。
 
+## 3·补十一、`外援/g-answer.md` 给出的 SLUB 语义（决定 groom 的写法）
+
+| 问题 | 答案要点 | 依据 |
+|---|---|---|
+| `pobjects` 是什么 | 挂链时采样的**空闲对象累计数**（`page->objects - page->inuse` 之和），不是页数 | `mm/slub.c:2476、2495、2498` |
+| 何时 drain | 从空链开始、每次插入 1 个空闲对象、`drain=1` 时，是第 **T+2** 次插入（T = `cpu_partial`）。896 字节对象 `size >= 256` ⇒ **T=13** ⇒ 第 **15** 次插入 | `2475–2485、3791–3800` |
+| `put_cpu_partial` 调用点 | 只有两处：`2067`（`get_partial_node`，传 0）、`3163`（`__slab_free`，传 1） | 答 6 |
+| 对冻结页再 free | `(!new.inuse \|\| !prior) && !was_frozen` 恒假 ⇒ `n` 保持 NULL ⇒ `3170–3172` 直接返回，**不改链、不重算 `pobjects`** | 答 7/8 |
+| 冻结页怎么离开 CPU 链 | **两条**：`unfreeze_partials()`（`2399、2403` 摘链头）；以及 `___slab_alloc()` 在 `2828–2832` **把链头摘成 `c->page`** | 答 9 |
+| `unfreeze_partials` 的 `n` | `s->node[page_to_nid(page)]` | `2399–2405`、`mm/slab.h:506–509` |
+| 空页会不会挂上节点链 | 会：`new.inuse == 0` 但 `nr_partial < min_partial` 时走 `add_partial()`，节点链可以放**完全空闲**的页 | 答 11 |
+| 已挂节点链的空页何时被丢 | 只有 `free_partial()`（`4049–4052`/`4061`）与 `__kmem_cache_shrink()`（`4362–4373`/`4389`）会扫描回收；另有 `deactivate_slab`/`unfreeze_partials`/`__slab_free` 三处按 `!new.inuse && nr_partial >= min_partial` 丢 | 答 12 |
+| `deactivate_slab` 对刚满的页 | **不调用** `put_cpu_partial`；满页走 `M_FULL`（`2329–2330`），只有开了 `SLAB_STORE_USER` 才真的挂 `n->full` | 答 13 |
+
+**对 groom 的两个直接结论**：
+1. 冻结之后要推动 **≥15** 次插入才会 drain 一次（我此前按 14 算，差了 1）；
+2. 放空之后必须再来一次 drain——否则"冻结期间变空"的页既不进节点链、也不会被丢，
+   而且它还可能被 `___slab_alloc()` 重新摘成 `c->page`。
+
 ## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
