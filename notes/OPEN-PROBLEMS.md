@@ -426,7 +426,27 @@ order3 spray: armed=1 xattr=256
 `pre[pre_count - slot + k]`，冻结用 `pre[pre_count - slot]`。
 已在 `GL_FIXED_GEOM` 下改掉（`gl-dsym-r7` 起）。
 
-## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
+## 3·补六、`waiter->task` 不能用"页内零页假 task"顶替（`gl-probeq-r1`，QEMU 演练）
+
+在 QEMU 上把 `waiter->task` 指到回收页内的全零区域（`S+0x1000`），目标用堆地址
+`mm_b + 0x120`（`mm_struct.start_stack`），再从 `/proc/<pid>/stat` 第 28 字段读回：
+
+```
+[probe] write rc=0
+[probe] start_stack(before)=0
+[probe] start_stack(after)=0  no-change
+```
+
+- **不会崩内核**（`sched_setattr` 正常返回），说明零页假 task 在锁/树字段上是安全的；
+- 但**那次写没有发生**：`start_stack` 没有变化。工作版本里 `waiter->task` 用的是
+  `empty_zero_page`，`rc=0` 且写确实落地（`gl-cred-r35` 起每次都读到 `mm->owner`）。
+  差别在链的 `[7]` requeue 段用 `waiter->task` 参与优先级比较，指向一个"假 task"
+  会让 requeue 条件不成立，于是根本走不到 `rb_erase`。
+
+⇒ 真机 `dev-probe-r2` 那次崩溃更可能是"spray 没抢到页、假 task 指针落到别人的内存"，
+而不是零页本身不安全。要确认真机回收，必须先用别的手段验证页归属。
+
+## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
 符号可读性、SELinux 限制、CFI 下的实际行为）都还没验证过。
