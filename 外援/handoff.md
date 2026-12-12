@@ -67,16 +67,7 @@ QEMU 上同一套代码（同一份源码 + 同一份 config）能跑通，但�
 也不改 `unfreeze_partials()` 的 `discard_slab()`。`CONFIG_HW_SLUB_SANITIZE`
 （`3116–3119`）只是快路径写完空闲指针后的回读校验。
 
-因此下面这条**保留为待确认**，但优先级低于 A：
-
-这两个是华为补丁（配置里还有 `# CONFIG_HW_SLUB_DF_BUGON is not set`）。
-需要确认它们是否改变了：
-
-- `__slab_free()` 里 `!new.inuse && n->nr_partial >= s->min_partial` 的判定；
-- `unfreeze_partials()` 里对空页的 `discard_slab()`；
-- `page->pobjects` 的维护。
-
-如果华为补丁改变了丢弃条件，我们的 groom 在真机上就永远不可能成立，需要换手法。
+（原 B 已撤下。）
 
 ### C 若不提供 A：一个不依赖 slab 计数的、确定性的 mm_struct slab 丢弃手法
 
