@@ -376,3 +376,45 @@ adb shell 'zcat /proc/config.gz | grep -E "CFI|HW_FUTEX_PI|HW_QOS|VIP" | sort'
 2. 按 (b) 的结论决定符号来源；
 3. 用 P0/P1（见 [CURRENT-STATE.md §五](CURRENT-STATE.md)）把 (a) 落地；
 4. 全链在靶场以 uid 2000 跑通之后，再上真机。
+
+---
+
+## 五·补十二、真机第一次跑通到 groom（2026-12-12）
+
+### 固件与内核
+
+- 设备 `ro.build.description` = `HMA-AL00-user 104.0.0 HUAWEIHMA-AL00 121-CHN-LGRP1 release-keys`
+- 用户提供的 `update_full_base.zip` 里 `VERSION.mbn` = `HMA-LGRP1-CHN 104.0.0.121`，**同一构建**
+- 从 `UPDATE.APP` → `boot.img` → gzip → `Image-hma` 解出的内核对 `/proc/version`
+  与设备**逐字节相同**；`scripts/kallsyms-extract.py` 解出 **205184 个符号**
+  （`work/ota/NOTES.md`）
+
+### 侧信道：真机可用（判据必须改成相对下降）
+
+QEMU 调的"绝对阈值"判据在手机上失效：`t_dead=521ns` 推出的 `fast_ceiling=781ns`
+低于手机单次 arena 访问的底噪（~1µs），19 个慢地址一个都过不了。
+改成"**相对下降 ≥4 倍**或绝对低于 ceiling"后连续成功：
+
+```
+[ks] best=14/14 mm=0xfffffff02e3b0000
+[ks] MM_LEAKED=0xffffffeff6bede80
+[ks] MM_LEAKED=0xffffffefd8e28380 / 0xffffffefd8e2c600
+[ks] MM_LEAKED=0xffffffeff058e580 / 0xffffffefd8c40700
+```
+
+另外 `clock_gettime` 偶发返回 0（`pile never became usable (best 22005 vs empty 0)`），
+现在空桶基线取多次采样直到非零。
+
+### spray：`mount(2)` 被 SELinux 拒，改走 /data
+
+```
+[reclaim] tmpfs mount failed (errno=13); using /data/local/tmp/glx as-is
+[reclaim] spray armed=1
+```
+
+### 紧凑窗口原先根本没执行
+
+`dev-groom-r5..r8` 里 `spray armed=1` 之后就没有 `tight spray` 行：放空+spray 那个块
+被 `if (dw && dw_base >= 0)` 包着，而 `dw_base` 来自 slab 计数（真机没有）。
+现在 `GL_FIXED_GEOM` 下无条件执行（`dev-groom-r9` 起）。
+
