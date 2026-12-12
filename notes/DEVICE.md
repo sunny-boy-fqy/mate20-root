@@ -474,3 +474,20 @@ socket 上确认。
 
 **结论**：真机上"回收 + 写原语"的验证仍缺一块，且每次失败都会让设备重启。
 继续需要设备在线，并把 HLK 的 fake task 完整移植过来。
+
+### xattr 这条路在真机上彻底封死（`dev-memfd-r2`）
+
+```
+[reclaim] memfd_create -> 579 errno=0
+[reclaim] fsetxattr(user.k0, 32700 bytes) -> errno=13
+[reclaim] tight spray: xattr=0
+[reclaim] tight spray: af_unix=512 (order-3 datagrams)
+```
+
+- `mount(tmpfs)`：EACCES（之前 errno=13）
+- `/data` 上的 `setxattr`：失败（`xattr=0`）
+- `memfd_create` 成功，但 `fsetxattr` 仍是 **EACCES** —— 说明 SELinux 封的是
+  `fsetxattr` 这个权限本身，不是文件系统。
+
+⇒ 真机上唯一的 order-3 分配手段就是 **AF_UNIX 32448 字节报文**（`af_unix=512`）。
+因为拿不到 xattr，也就没有"读回页面内容"的手段，回收是否命中只能靠写阶段间接判断。
