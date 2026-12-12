@@ -58,7 +58,16 @@ QEMU 上同一套代码（同一份源码 + 同一份 config）能跑通，但�
 材料足够做这件事：`Image-hma`（可反汇编）、`Image-hma.kallsyms`（205184 个符号）、
 `config.txt`（哪些 `CONFIG_*` 打开）、`proc-dump.txt`（哪些路径存在）。
 
-### B `CONFIG_HW_SLUB_DF=y` / `CONFIG_HW_SLUB_SANITIZE=y` 对 `mm/slub.c` 语义的影响
+### B（已自行查清，不必再答）`CONFIG_HW_SLUB_DF=y` / `CONFIG_HW_SLUB_SANITIZE=y`
+
+自查结论：`mm/slub.c:392` 的 `hw_check_and_set_canary()`、`1638`/`3246` 的调用点、
+`3946` 的 `hw_random_free = get_random_long()`、`6457` 的 `SLAB_DOUBLEFREE_CHECK`
+表明这只是**双重释放检查**（free 时写 canary、再 free 时校验），只在缓存带该 flag
+时生效；它不改 `__slab_free()` 的 `!new.inuse && n->nr_partial >= s->min_partial`，
+也不改 `unfreeze_partials()` 的 `discard_slab()`。`CONFIG_HW_SLUB_SANITIZE`
+（`3116–3119`）只是快路径写完空闲指针后的回读校验。
+
+因此下面这条**保留为待确认**，但优先级低于 A：
 
 这两个是华为补丁（配置里还有 `# CONFIG_HW_SLUB_DF_BUGON is not set`）。
 需要确认它们是否改变了：
