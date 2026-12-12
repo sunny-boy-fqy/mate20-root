@@ -338,7 +338,22 @@ adb connect 192.168.1.4:5555 -> Connection refused
 slide**——`/proc/cmdline` 被拒，无法确认启动时是否带 `nokaslr`；若无从取得
 一个运行时地址，偏移表本身不能把任何符号定位到绝对地址。
 
-## 六、设备接上之后的第一批检查（只读）
+## 五·补十一、pstore 也不行：文件 0444，但目录 0750
+
+设备内核 `CONFIG_PSTORE=y`、`CONFIG_PSTORE_RAM=y`、`CONFIG_PSTORE_CONSOLE=y`——
+如果有 ramoops 节点，`/sys/fs/pstore/console-ramoops` 就是一份**含地址的启动日志**
+（`%p` 输出原值）。但源码里根 inode 是：
+
+```c
+/* fs/pstore/inode.c:455-457 */
+	inode = pstore_get_inode(sb);
+	...
+		inode->i_mode = S_IFDIR | 0750;
+```
+
+目录 `0750 root:root` ⇒ uid 2000 连遍历都不行，单个文件虽是 `0444` 也读不到。
+
+## 六、设备接上之后的第一批检查（只读）## 六、设备接上之后的第一批检查（只读）
 
 ```bash
 adb shell 'id; getprop ro.build.version.release'
