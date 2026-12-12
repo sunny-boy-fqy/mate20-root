@@ -446,6 +446,16 @@ order3 spray: armed=1 xattr=256
 ⇒ 真机 `dev-probe-r2` 那次崩溃更可能是"spray 没抢到页、假 task 指针落到别人的内存"，
 而不是零页本身不安全。要确认真机回收，必须先用别的手段验证页归属。
 
+## 3·补七、"用 `/proc/<pid>/stat` 读回写原语"要选对字段（`gl-probeq-r1/r2`）
+
+`mm->start_stack` 在 QEMU guest 里对被 fork 出来的探针子进程读出来是 **0**
+（`[probe] opened /proc/207/stat` 成功、pid 存活、字段解析无误——本机用同一套
+索引验证过第 28 字段是 0x7ffd... 的有效地址）。所以"写 `mm+0x120` 再读第 28 字段"
+在 QEMU 上给不出信号，不能据此判断写有没有落地。
+
+改用 `mm->start_code`（`mm+0xF0`，`/proc/<pid>/stat` 第 26 字段）：exec 过的镜像
+这个字段一定非零。
+
 ## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
