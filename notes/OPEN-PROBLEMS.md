@@ -406,7 +406,27 @@ churn 会在 order-1 链表上留下不少空闲页，于是 spray 更不会去�
 ⇒ 业界做法一致：**每个构建一份偏移表**。所以 (b) 的缺口收敛为"HMA-AL00 这个构建的
 符号表"，而不再需要任何运行时地址。
 
-## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
+## 3·补五、固定几何下 `pre[0]` 冻结不到目标页（`gl-dsym-r6`）
+
+去掉计数式 boundary 之后，`gl-dsym-r6` 的诊断：
+
+```
+before free: total=684 slabs=19 partial=14 objects_partial=392 cpu_slabs=3
+after freeze: total=828 slabs=23 partial=0  objects_partial=0   cpu_slabs=2
+after drain : total=828 slabs=23 partial=0
+order3 spray: armed=1 xattr=256
+```
+
+`partial=0` 说明**节点 partial 链是空的**，于是 `__slab_free` 结尾那条
+`!new.inuse && n->nr_partial >= min_partial` 永远不可能成立，丢弃不会发生；
+而 `pre[0]` 冻结到的也不是目标页。
+
+正确做法：用泄漏到的 slot 反推目标页的槽 0。填充顺序是
+`pre[0], …, pre[pre_count-1], leaker`，所以槽 `k` 对应
+`pre[pre_count - slot + k]`，冻结用 `pre[pre_count - slot]`。
+已在 `GL_FIXED_GEOM` 下改掉（`gl-dsym-r7` 起）。
+
+## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
 符号可读性、SELinux 限制、CFI 下的实际行为）都还没验证过。
