@@ -879,6 +879,20 @@ spray 没命中导致的。（配套修了一处回归：`prefill_dma_cache` 是
 剩下的只是**命中率**（本次 448 条报文命中；此前 9 次未中），以及真机上的 slide。
 
 
+### 九·十九补·续：第二次成功（`gl-unixprobeq-r26.log`）
+
+```
+[groom] burn: 720 mm(s) to consume the partial list
+[reclaim] target slab frozen by pre[19] (slot=15) on cpu 2
+[reclaim] target page emptied first: 33 object(s)
+[reclaim] tight spray: af_unix=4096 (order-3 datagrams)
+[probe] vsize(after)=0xffff2e9c90000000 expect=0xffff2e9c90000000  WRITE-LANDED
+```
+
+配套改动：burn 288→720（彻底消耗节点 partial 链）、socket 数 512（报文 448→4096）、
+`pad` 的释放移进紧凑窗口末尾（原来在窗口之前，导致页里的 pad 对象被提前算作 dead）。
+
+
 ## 十、内核确实解引用了我们填的指针（三次对照）
 
 同一程序、同一偏移、同一时序，**只改 `waiter->lock` 的 8 个字节**：
