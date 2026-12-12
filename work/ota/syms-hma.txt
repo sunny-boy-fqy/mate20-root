@@ -1,0 +1,6 @@
+ffffff800b873000 b empty_zero_page
+ffffff800ba72000 b hkip_gid_root_bits
+ffffff800ba71000 b hkip_uid_root_bits
+ffffff800b3d4060 d init_cred
+ffffff800b662220 d random_table
+ffffff8008080000 T _text
