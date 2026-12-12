@@ -101,3 +101,44 @@ grep -E " (random_table|empty_zero_page|init_cred|hkip_uid_root_bits|hkip_gid_ro
 
 否则还需要一个运行时值：优先级 oracle 在真机上跑一次就能给出
 `fair_sched_class + slide` 的低 32 位；连跑两次（两次启动）若数值相同即说明没有 KASLR。
+
+---
+
+## 六、可以从 Image 里自己解出符号表（已在本机构建上验证可行）
+
+sesame 的 `tools/extract_rs`（Rust，`ghostlock-extract`）声称能从 boot.img / Image /
+payload.bin / OTA 里还原 kallsyms。我在工作区内装好 Rust 并编出了它
+（`refs/gh/sesame-root/build/extract/release/ghostlock-extract`），但它对**本机 4.14
+Image 解析失败**：
+
+```
+error: kallsyms recovery failed: no kallsyms table found in the kernel image
+       (0 token tables, 0 name blocks, image_size=0x2e0d000)
+```
+
+它要求 `REQUIRED_SYMBOLS = ["_text","_end","load_module"]`、4.20+ 的 uleb128 名字编码等，
+对我们这棵 4.14 的布局不适用。
+
+不过**数据本身完全可解**。用本机 System.map 定位后手工验证：
+
+| 项 | 本机构建（`build/System.map`） | Image 内偏移 |
+|---|---|---|
+| `kallsyms_token_table` | `0xffffff8009aec900` | `0x1a6c900` |
+| `kallsyms_token_index` | `0xffffff8009aecd00` | `0x1a6cd00`（256 个 u16，单调递增 ✓） |
+| `kallsyms_markers` | `0xffffff8009aeb400` | u64 数组：0, 2863, 6526, 9551 … |
+| `kallsyms_num_syms` | `0xffffff80098dce00` | 164866 |
+| `kallsyms_names` | `0xffffff80098dcf00` | 名字流起点 |
+
+按 `token_index` 解第一段名字流得到：
+
+```
+t_head, T_protect_start, T_text, Tdo_undefinstr, T_stext
+```
+
+与 `System.map` 头部完全一致 ⇒ **4.14 的压缩 kallsyms 表可以被离线解析**：
+找 token table（256 个 NUL 结尾片段 + 256 个 u16 单调索引）→ 由 markers 定位 names
+起点 → 顺序解码 → 用 offsets 数组还原地址。
+
+所以我们并不需要华为的 `System.map`，**只要拿到这个设备的 Image（boot.img / OTA 里的
+kernel）**，就能自己把全部符号（`init_cred`、`random_table`、`hkip_*_root_bits`、
+`fair_sched_class` …）解出来。下一步是把这个解析器写成脚本并用本机构建做逐符号比对。
