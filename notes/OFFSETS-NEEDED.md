@@ -142,3 +142,33 @@ t_head, T_protect_start, T_text, Tdo_undefinstr, T_stext
 所以我们并不需要华为的 `System.map`，**只要拿到这个设备的 Image（boot.img / OTA 里的
 kernel）**，就能自己把全部符号（`init_cred`、`random_table`、`hkip_*_root_bits`、
 `fair_sched_class` …）解出来。下一步是把这个解析器写成脚本并用本机构建做逐符号比对。
+
+### 6.1 解析器已实现并逐符号验证（`scripts/kallsyms-extract.py`）
+
+在本机构建上跑通：
+
+```
+[*] token_table=0x1a6c900 index=0x1a6cd00
+    markers=0x1a6b400 entries=645 first=[0, 2863, 6526]
+[*] accepted: names=0x185cf00 num_syms=164866
+[*] decoded 164866 names, stream ends 0x20e4b8 bytes, first=['t_head','T_protect_start','T_text']
+[*] wrote Image.kallsyms (164866 symbols)
+```
+
+与 `build/System.map` 逐符号核对（排除 `A` 类型的绝对符号，kallsyms 不含它们）：
+
+| 符号 | System.map | 从 Image 解出 |
+|---|---|---|
+| `init_cred` | `ffffff800a4030c0` | **一致** |
+| `random_table` | `ffffff800a66e670` | **一致** |
+| `hkip_uid_root_bits` | `ffffff800aa0c000` | **一致** |
+| `hkip_gid_root_bits` | `ffffff800aa0b000` | **一致** |
+| `fair_sched_class` | `ffffff80095cdba8` | **一致** |
+| `empty_zero_page` | `ffffff800a804000` | **一致** |
+| `init_task` | `ffffff800a3f32c0` | **一致** |
+
+排序后仅剩 673 行差异，全部是本地符号的命名/类型差异（例如 kallsyms 收录了
+`bLength_show` 这类 System.map 里名字不同的 local 符号），**地址无一处不符**。
+
+⇒ 只要拿到 HMA-AL00 的 boot.img / OTA 里的 kernel Image，这条脚本就能直接产出
+全部偏移，不再需要任何官方符号表。
