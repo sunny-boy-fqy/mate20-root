@@ -523,6 +523,23 @@ slab 填满，后面的 `pre`/A 就会落到新 slab。
 2. 放空之后必须再来一次 drain——否则"冻结期间变空"的页既不进节点链、也不会被丢，
    而且它还可能被 `___slab_alloc()` 重新摘成 `c->page`。
 
+## 3·补十二、真正卡住的是"分配落点"，不是 drain（`gl-unixprobeq-r10`）
+
+r10 里 drain 明明发生了（`partial` 27→41），但 `slabs` 始终 71、
+`total_objects` 始终 2556 —— 目标 slab 没被丢弃。原因是：
+
+- mm cache 的节点 partial 链上有几十个页，且**其中的对象大多属于别的进程**；
+- `___slab_alloc()` 在 freelist 用尽时优先从这条链取页，所以我们的 `pre[0]`
+  经常落在一个**带外来对象**的旧页上；
+- 这样的页永远不可能 `inuse == 0`，于是 `!new.inuse && nr_partial >= min_partial`
+  永远不成立。
+
+计数版靠 boundary 扫描（盯 slab 计数）能确认"新 slab"，固定几何版没有这个信息，
+所以必须在填充**之前**把 partial 链烧掉：连续 fork 足够多的子进程，让分配器把
+链上的页吃干，之后的分配才会来自 buddy 给的新 slab。
+
+实现：`GL_BURN`（默认 288）在活子进程之前 fork 一批只占 mm 的子进程。
+
 ## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
