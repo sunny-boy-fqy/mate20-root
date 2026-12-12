@@ -436,3 +436,19 @@ QEMU 调的"绝对阈值"判据在手机上失效：`t_dead=521ns` 推出的 `fa
 2. **slide**：设备 `CONFIG_RANDOMIZE_BASE=y`，`/proc/cmdline` 与 device-tree 都被拒，
    无法确认是否 `nokaslr`。若随机化生效，需要先用"捕获真实 task 指针 + 优先级
    oracle"（`refs/ghostlock-hlk-al00/exploit/ghost1.c` 的 ks/reader 线程）求 slide。
+
+### order-3 spray 在真机上可用了（`dev-groom-r10`）
+
+```
+[reclaim] tight spray: xattr=0
+[reclaim] tight spray: af_unix=512 (order-3 datagrams)
+```
+
+`setxattr` 在真机被 SELinux 封死（`xattr=0`），于是当 xattr 计数为 0 时改用
+**AF_UNIX 32448 字节报文**（`-DSPRAY_BYTES=32448 -DGL_SPRAY_ORDER3=1 -DGL_HDR=0`）：
+skb 数据区 = 32448 + 320 = 32768，正好一块 order-3，512 个报文（约 16 MB）
+全部发送成功。这是真机上第一个真正可用的 order-3 分配手段。
+
+仍未验证：这些报文是否真的抢到了刚丢弃的那块 32 KiB。AF_UNIX 的报文可以用
+`recv(MSG_PEEK)` 读回，所以链路跑通后可以用 HLK 的"捕获 owner"手法在同一批
+socket 上确认。
