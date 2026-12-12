@@ -17,7 +17,7 @@
 | 设备 | HUAWEI HMA-AL00（Mate 20），Kirin 980，HarmonyOS 4.0.0，Linux 4.14.116 |
 | 设备归属 | 自有设备 |
 | 已验证环境 | 本机 QEMU（TCG，`-cpu cortex-a76 -smp 8 -m 2048`） |
-| **未验证环境** | **真机 —— `adb devices` 始终为空，真机上的一切都还没跑过** |
+| **未验证环境** | **真机 —— 已可连接并跑通了侧信道、groom、order-3 报文；写阶段仍会 panic（见 §四）** |
 | 内核源码 | `build/Code_Opensource/kernel/`（唯一权威，见 README §一） |
 | 产出重心 | 防御性结论（[SECURITY-IMPACT.md](SECURITY-IMPACT.md)）；复现用于验证这些结论 |
 
@@ -41,7 +41,13 @@
 | 无 `shrink` 完整提权：五笔写 → 活子进程 uid 0 + 全 capability | ✅ `gl-cred-r25.log`、`gl-cred-r35.log` | EVIDENCE §九·八补 |
 | **uid 0 的进程写出 proof 文件** | ✅ `[proof] wrote path#0 (uid=0)`、`PROOF: MARK_UID0 uid=0` | EVIDENCE §九·十四补、`gl-cred-r35.log` |
 | 完整流水线里无特权丢弃目标 slab | ✅ 无 `shrink`、无 root-only 写；`post` 修正后不再依赖槽位 | `work/logs/gl-ns-r20.log`、`gl-cred-r17.log` |
-| 真机链路 | ❌ 设备未连接 | — |
+| 真机：内核与符号 | ✅ 与设备同源（banner 逐字节相同），205184 个符号 | `work/ota/NOTES.md` |
+| 真机：侧信道拿 `mm` | ✅ 多次成功（不稳定，约 2/3） | `work/logs/dev-*.log` |
+| 真机：无特权 groom | ✅ burn/pad/prefill/冻结/放空全部执行 | `dev-devprobe-r5.log` |
+| 真机：order-3 分配 | ✅ 32448 字节 AF_UNIX 报文，4096 条 | 同上 |
+| 真机：配置下回收+零符号写 | ✅ QEMU 上用同一份源码与参数 3/4 命中 | `gl-unixprobeq-r24/r26/r27.log` |
+| **真机：回收+零符号写** | ❌ **4 次尝试全部 panic 重启** | `dev-devprobe-r1..r5.log` |
+| **真机：uid 0 + proof** | ❌ 未达成（还缺 slide 与可观测的回收） | — |
 
 ---
 
@@ -64,9 +70,30 @@
 
 ---
 
-## 四、当前卡点
+## 四、当前卡点（2026-12-13）
 
-**真机没接上。** 除这一条之外，只剩两个技术缺口：
+**真机上还差两步，且两步都缺"可观测量"。**
+
+真机侧已跑通：与设备同源的内核与 205184 个符号、侧信道拿 `mm`（多次）、
+无特权 groom（burn 720 / pad / prefill 13 / 冻结 / 1 次 push / 精确放空）、
+order-3 分配（32448 字节 AF_UNIX 报文，最多 4096 条）。
+
+卡住的是：
+
+1. **回收是否命中无法判断**。同一份源码与编译参数在 QEMU 上 3/4 命中
+   （`gl-unixprobeq-r24/r26/r27`），真机上 4 次全部在走链时 panic。
+   真机没有 `/proc/slabinfo`、`/sys/kernel/slab/*`、`/proc/buddyinfo`，
+   `/proc/zoneinfo` 只有全局 `nr_slab_unreclaimable`（噪声远大于一次 32 KiB 丢弃），
+   所以既不能确认 `discard_slab()` 是否发生，也不能确认回收页是否是我们写入的内容。
+2. **KASLR slide 未知**。`CONFIG_RANDOMIZE_BASE=y` 已确认编进内核；用链接时地址
+   直接写数据段会 panic（`dev-full-r1`）；`/proc/kallsyms`、`kptr_restrict`、
+   `/proc/cmdline`、`/proc/device-tree`、`/sys/fs/pstore` 全部不可读。
+
+**解除条件（任一）**：一个 uid 2000 可读的 slab/页分配状态接口；或一个 uid 2000
+可读的内核指针（后者同时解决 slide）。在有其一之前，真机上的写实验只会以
+1/3~1/2 的概率重启且无法定位。
+
+历史缺口（QEMU 上已解决，保留备查）：
 
 1. **无特权 groom（真机要求 (a)）——已在完整流水线里跑通。**
    流水线里目标页从不被丢弃的**根本原因已经找到并证实**：
