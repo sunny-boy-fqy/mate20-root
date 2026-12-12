@@ -632,6 +632,24 @@ push 变多以后，目标页在链上停留的时间变长，中间任何一次
 ⇒ 差别只在**发送速度**：`xattr=256` 是 256 次直接 syscall，`af_unix=448` 是 448 次
 `send()`，中途更容易被别的分配把刚释放的块拿走。改为 `sendmmsg()` 批量发送。
 
+## 3·补十七、丢弃已可重复（第 3 次），spray 命中率仍是唯一缺口
+
+`gl-unixprobeq-r23`（按 fork 顺序精确计算页内对象）：
+
+```
+[leak] S=0xffffffe56c7e0000 slot=4/36
+[reclaim] target slab frozen by pre[30] (slot=4)
+[reclaim] target page emptied first: 33 object(s)
+[reclaim] tight spray: af_unix=448
+[reclaim] DIAG after target emptied (tight): total_objects=1692 slabs=47   ← 48→47
+```
+
+丢弃在第 3 次运行里再次成立（r11、r16、r23 都是 `slabs -1`），说明
+"burn 288 → pad(按 slot) → prefill 13 → 冻结 → 1 次 push → 精确放空" 这条路径可用。
+
+仍未命中的是 AF_UNIX 报文回收。对比：同一 groom 下 `xattr=256` 必中
+（`gl-probeq-r11`：`WRITE-LANDED`），`af_unix=448` 九次里只中过一次。
+
 ## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
