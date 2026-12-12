@@ -6,7 +6,8 @@
 
 ## 一、已交付：QEMU 上的完整无特权提权（无 `shrink`、无 fake fops、无间接调用）
 
-**证据日志：`work/logs/gl-cred-r35.log`**
+**证据日志：`work/logs/gl-cred-r35.log`、`gl-cred-r36.log`、`gl-cred-r37.log`
+（调整释放顺序后连续三次一次成功）**
 
 ```
 [leak] S=… slot=… ; tight spray xattr=256
