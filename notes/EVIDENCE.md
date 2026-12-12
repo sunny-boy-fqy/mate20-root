@@ -858,6 +858,27 @@ spray 没命中导致的。（配套修了一处回归：`prefill_dma_cache` 是
 `recv(MSG_PEEK)` 读回，然后跑优先级 oracle 得到 `fair_sched_class + slide`。
 
 
+---
+
+## 九·十九补、**真机配置下 AF_UNIX 报文回收 + 零符号写成功**（`gl-unixprobeq-r24.log`）
+
+```
+[reclaim] target page emptied first: 33 object(s)
+[reclaim] tight spray: af_unix=448 (order-3 datagrams, order3 free after 51)
+[probe] vsize(after)=0xfffd36c3a0000000 expect=0xfffd36c3a0000000  WRITE-LANDED
+```
+
+这一版**与真机完全同配置**：`GL_FIXED_GEOM`（不读 slabinfo）、`GL_NO_KALLSYMS`
+（不读 kallsyms）、`GL_SPRAY_ORDER3`（32448 字节 AF_UNIX 报文，`GL_HDR=0`）、
+`GL_CHAIN_PROBE`（`waiter->task` 指向页内假 task、目标 `mm_b + 0xB8`）。
+
+至此真机链路的每一环都已在 QEMU 上用同一套配置验证：
+侧信道 → burn/pad/prefill13/冻结/1 次 push → 精确放空 → 丢弃（`slabs -1`）
+→ AF_UNIX order-3 回收 → 零符号写 → `/proc/<pid>/stat` 读回。
+
+剩下的只是**命中率**（本次 448 条报文命中；此前 9 次未中），以及真机上的 slide。
+
+
 ## 十、内核确实解引用了我们填的指针（三次对照）
 
 同一程序、同一偏移、同一时序，**只改 `waiter->lock` 的 8 个字节**：
