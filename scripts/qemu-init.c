@@ -169,6 +169,37 @@ int main(void)
 
     mount("proc", "/proc", "proc", 0, NULL);
     mount("sysfs", "/sys", "sysfs", 0, NULL);
+    /* Stand-in for the device's external symbol source: /proc/kallsyms is
+     * readable here (root, kptr_restrict=0) but NOT on the device, so the
+     * harness exports exactly the five symbols the device build needs, and the
+     * device build is compiled with -DGL_NO_KALLSYMS to prove it reads nothing
+     * else. */
+    {
+        static const char *want[] = {
+            "random_table", "empty_zero_page", "init_cred",
+            "hkip_uid_root_bits", "hkip_gid_root_bits", NULL
+        };
+        FILE *in = fopen("/proc/kallsyms", "r");
+        if (in) {
+            FILE *out = fopen("/syms.txt", "w");
+            char line[256];
+            if (out) {
+                while (fgets(line, sizeof(line), in)) {
+                    char sym[160], type;
+                    unsigned long long addr;
+                    int i;
+                    if (sscanf(line, "%llx %c %159s", &addr, &type, sym) != 3)
+                        continue;
+                    for (i = 0; want[i]; i++)
+                        if (!strcmp(sym, want[i]))
+                            fputs(line, out);
+                }
+                fclose(out);
+                chmod("/syms.txt", 0644);
+            }
+            fclose(in);
+        }
+    }
     mount("tmpfs", "/tmp", "tmpfs", 0, NULL);
 
     printf("\n\n");
