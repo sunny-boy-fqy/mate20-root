@@ -491,3 +491,27 @@ socket 上确认。
 
 ⇒ 真机上唯一的 order-3 分配手段就是 **AF_UNIX 32448 字节报文**（`af_unix=512`）。
 因为拿不到 xattr，也就没有"读回页面内容"的手段，回收是否命中只能靠写阶段间接判断。
+
+### 真机第四次重启：回收仍未命中（`dev-devprobe-r5`，2026-12-13 01:45）
+
+```
+[groom] pad: 13 child(ren), live child slot=22
+[leak] S=0xfffffff5b2878000 slot=2/36
+[reclaim] target slab frozen by pre[32] (slot=2) on cpu 2
+[reclaim] target page emptied first: 33 object(s)
+[reclaim] pad released after the target page (13)
+[reclaim] tight spray: af_unix=4096 (order-3 datagrams, order3 free after -1)
+[probe] mm_b=0xfffffff6e9eecd00 S=0xfffffff5b2878000
+[gl] W WAIT_REQUEUE_PI=-1 e=110
+（此后设备 offline —— 内核 panic 重启）
+```
+
+这一版与 QEMU 上三连中的 `gl-unixprobeq-r24/r26/r27` 是**同一份源码、同一组编译参数**，
+流程每一步都执行到了（burn 720、pad 13、冻结、放空 33 个、4096 条报文），
+但走链时仍然崩了 ⇒ 真机上"目标页被丢弃并被报文收回"这一步仍未命中。
+
+无法进一步判断的原因：真机没有 slab 计数可读（`/proc/slabinfo`、`/sys/kernel/slab/*`
+全被拒），`/proc/buddyinfo` 也不可读（诊断打印成了 `-1`），所以看不到
+`discard_slab()` 有没有发生、S 是不是我们的。
+
+⚠️ 至此真机已因该探针重启 4 次。在拿到可观测手段之前，不再对真机做写操作。
