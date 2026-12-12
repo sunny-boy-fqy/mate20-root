@@ -832,6 +832,32 @@ spray 没命中导致的。（配套修了一处回归：`prefill_dma_cache` 是
 `GL_SPRAY_ORDER3` 下直接跳过。）
 
 
+---
+
+## 九·十八补、**不需要任何内核符号的写原语成立**（`gl-probeq-r7.log`）
+
+把 `waiter->task` 指向回收页内的假 task（`S+0x1000`，全零），写目标用**堆地址**
+`mm_b + 0xB8`（`mm_struct.total_vm`，`mm_b` 来自侧信道泄漏），值用回收页地址 `S`，
+再从 `/proc/<pid>/stat` 第 23 字段（`vsize = total_vm << 12`）读回：
+
+```
+[probe] mm_b=0xfffffff8376cd080 S=0xfffffff82db70000
+[probe] write rc=0
+[probe] vsize(after)=0xffff82db70000000 expect=0xffff82db70000000  WRITE-LANDED
+```
+
+**整条路径没有用到任何内核符号、不依赖 KASLR**：目标地址（堆）来自侧信道，
+页内容由我们自己构造，`waiter->task` 指向页内假 task。
+
+之前三次"no-change"是读回字段选错：QEMU guest 里被 fork 的子进程
+`start_code=1 / end_code=1 / start_stack=0 / arg_start=0`（原始 stat 见
+`gl-probeq-r5.log`），只有 `total_vm`（第 23 字段）是稳定的大数值。
+
+这一步是求 slide 的钥匙：有了零符号写，就能让内核把真实 task 指针写进我们的页
+（`try_to_take_rt_mutex()` 的 `rt_mutex_set_owner(lock, task)`），再用
+`recv(MSG_PEEK)` 读回，然后跑优先级 oracle 得到 `fair_sched_class + slide`。
+
+
 ## 十、内核确实解引用了我们填的指针（三次对照）
 
 同一程序、同一偏移、同一时序，**只改 `waiter->lock` 的 8 个字节**：
