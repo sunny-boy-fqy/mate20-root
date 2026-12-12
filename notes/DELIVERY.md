@@ -86,15 +86,27 @@ groom CPU 上冻结 → 预填 13 次 push → 1 次 push 触发 `unfreeze_parti
 | order-3 spray 可用（AF_UNIX） | `dev-groom-r10`、`dev-full-r1` | `tight spray: af_unix=512 (order-3 datagrams)` |
 | 链接时地址直接使用 → 内核 panic | `dev-full-r1.log` + 设备 uptime 归零 | 写阶段停在 `W WAIT_REQUEUE_PI` 之后，设备重启 |
 
-## 五、未交付：真机剩余三项
+## 五、真机还差什么（2026-12-13）
 
-1. **侧信道稳定化**：手机负载导致 pile 比值在 3x~41x 之间波动，判据要求 15x，
-   失败即整轮作废。可加"低比值也继续、用更多约束"或多轮重试。
-2. **回收是否命中未验证**：order-3 报文已能发（512 个），但没有读回手段确认
-   它们抢到了刚丢弃的 32 KiB。AF_UNIX 报文可用 `recv(MSG_PEEK)` 读回，
-   这正是 HLK 的"捕获 owner"手法，可同时解决验证与 task 指针获取。
-3. **slide**：`dev-full-r1` 用链接时地址直接写导致 panic，与 KASLR 生效一致；
-   `/proc/cmdline`、device-tree、pstore、buddyinfo 全部被拒，无法确认 `nokaslr`。
+真机侧已跑通：同源内核与 205184 个符号、侧信道拿 `mm`（多次）、无特权 groom
+（burn 720 / pad / prefill 13 / 冻结 / 1 次 push / 按 fork 顺序精确放空）、
+order-3 分配（32448 字节 AF_UNIX 报文，最多 4096 条）。
+
+**同一份源码与编译参数在 QEMU 上 3/4 命中**（`gl-unixprobeq-r24/r26/r27`：
+`af_unix=4096` → `WRITE-LANDED`），真机上 4 次全部在走链时 panic 重启。
+
+两步都缺"可观测量"：
+
+1. **回收是否命中无法判断**：真机没有 `/proc/slabinfo`、`/sys/kernel/slab/*`、
+   `/proc/buddyinfo`；`/proc/zoneinfo` 只有全局 `nr_slab_unreclaimable`，
+   噪声远大于一次 32 KiB 丢弃。
+2. **slide 未知**：`CONFIG_RANDOMIZE_BASE=y`；链接时地址直接写会 panic；
+   `/proc/kallsyms`、`kptr_restrict`、`/proc/cmdline`、`/proc/device-tree`、
+   `/sys/fs/pstore` 全部不可读。
+
+解除条件（任一即可）：一个 uid 2000 可读的 slab/页分配状态接口；或一个 uid 2000
+可读的内核指针（后者同时给出 slide）。在此之前真机写实验只有 1/3~1/2 成功率，
+且失败必然是重启。
 
 ## 六、复现
 
