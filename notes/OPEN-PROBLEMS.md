@@ -540,6 +540,41 @@ r10 里 drain 明明发生了（`partial` 27→41），但 `slabs` 始终 71、
 
 实现：`GL_BURN`（默认 288）在活子进程之前 fork 一批只占 mm 的子进程。
 
+## 3·补十三、`CONFIG_HW_SLUB_DF` 只是双重释放检查，不改丢弃语义（自查源码）
+
+`mm/slub.c:392` 的 `hw_check_and_set_canary()`、`1638`/`3246` 的调用点，以及
+`3946` 的 `hw_random_free = get_random_long()`，配合 `6457` 的
+`SLAB_DOUBLEFREE_CHECK`：这个华为补丁给每个 cache 一把随机 canary，free 时写入、
+再 free 时校验。它**只在缓存带 `SLAB_DOUBLEFREE_CHECK` 时生效**，且不改
+`__slab_free()` 的 `!new.inuse && n->nr_partial >= s->min_partial`、也不改
+`unfreeze_partials()` 的 `discard_slab()`。⇒ 我们的 SLUB 模型在真机上成立，
+真机失败不是华为补丁导致的。
+
+同一文件里的 `CONFIG_HW_SLUB_SANITIZE`（`3116–3119`）只是快路径写完空闲指针后的
+回读校验，校验失败会提前返回。
+
+### 烧 partial 链之后仍未丢弃（`gl-unixprobeq-r11`）
+
+加了 `GL_BURN=288` 之后分配落点确实好了：
+`[groom] pad: 35 child(ren), live child slot=0` —— 活子进程落在**新 slab 的槽 0**，
+垫片 35 把它那块封满。但目标页依然没有被丢弃：
+
+```
+target slab frozen by pre[4] (slot=30)
+tight spray: af_unix=448
+DIAG after target emptied (tight): total_objects=2880 slabs=80 partial=27
+final drain pushes: 16
+DIAG after final drain: total_objects=2880 slabs=80 partial=41
+```
+
+按模型：冻结（slot 0 的 pre[4]）→ 16 次 push 触发 drain（第 14 次）→ 目标页
+（此时 inuse=35）进节点链 → 放空 35 个 → 最后一次 free 满足
+`!new.inuse && nr_partial >= 5` → `discard_slab()`。实际 `slabs` 不变。
+
+两种可能，都需要外部信息才能定：
+1. 目标页在 drain 时不在链上（`___slab_alloc()` 把它摘成了 `c->page`，此后 free 走快路径）；
+2. 放空没有覆盖目标页的全部 36 个对象（有外来对象）。
+
 ## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
