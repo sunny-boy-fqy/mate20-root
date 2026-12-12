@@ -376,7 +376,37 @@ churn 会在 order-1 链表上留下不少空闲页，于是 spray 更不会去�
 `alloc_pages(order=3)`，只能由一块连续的 32 KiB 满足——刚释放的那块正在该阶链表
 头部。已在 `gl-cred-r24` 上试。
 
-## 4. 设备连接（硬阻塞）
+## 3·补四、参考实现给出的 slide 获取方式（HLK-AL00，同为 Kirin 980 / 4.14.116）
+
+`refs/ghostlock-hlk-al00`（HONOR 9X HLK-AL00，HarmonyOS 2.0.0.270，kernel 4.14.116，KASLR）
+给出一条**完全不读内核内存**的 slide 路径（`exploit/ghost1.c:2120-2260`）：
+
+1. 让 PI 链走 `rt_mutex_adjust_prio(G)` → `rt_mutex_setprio(G, A)`；
+2. `rt_mutex_setprio` 里 `p->prio = min(p->normal_prio, pi_task->prio)`，
+   而 `pi_task` 的 `prio` 字段地址由我们控制（`A = G + 0x10` ⇒ `A + 0x130 = G + 0x140`
+   = `G->sched_class`）；
+3. 于是 `G->prio` 被写成 `min(normal_prio, *(int*)(G+0x140))`，
+   即 `fair_sched_class` 运行时地址的**低 32 位**；
+4. main 从 `/proc/self/task/<G>/stat` 第 18 字段把 `G->prio` 读回来
+   ⇒ `slide = (u32)prio - FAIR_SCHED_CLASS_LOW`（slide 2MB 对齐，可校验）。
+
+对 HLK-AL00 的常量：`fair_sched_class = 0xffffff8009c18ef0`、
+`init_cred = 0xffffff800ae39ce8`、`init_user_ns = 0xffffff800ae37ff0`、
+`policydb = 0xffffff800b214608`；task 偏移 `pid +0x830`、`real_cred +0x9F0`、
+`cred +0x9F8`、`sched_class +0x140`、`prio +0x130`。
+
+本机构建（gcc + 设备 config）对应值不同：`fair_sched_class = 0xffffff80095cdba8`、
+`init_cred = 0xffffff800a4030c0` —— 说明 HLK 的常量**不能直接用于 HMA-AL00**。
+
+另外两个项目也是同一套路：
+- `r0rt1z2/GhostLock` 内嵌 per-build profile 表（`src/gl_profiles_embedded.h`，
+  按 fingerprint/incremental/kernel_release 匹配，直接给绝对地址）；
+- `sesame-root` 从内核镜像**生成** profile。
+
+⇒ 业界做法一致：**每个构建一份偏移表**。所以 (b) 的缺口收敛为"HMA-AL00 这个构建的
+符号表"，而不再需要任何运行时地址。
+
+## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
 符号可读性、SELinux 限制、CFI 下的实际行为）都还没验证过。
