@@ -74,38 +74,41 @@ groom CPU 上冻结 → 预填 13 次 push → 1 次 push 触发 `unfreeze_parti
 
 ---
 
-## 四、未交付：(b) 在真机上没有可用的内核地址来源
+## 四、真机上已经打通的部分（2026-12-12）
 
-实测被拒（`Permission denied` / `EPERM`）：
+| 项 | 证据 |
+|---|---|
+| 固件与设备一致 | 设备 `ro.build.description` = `HMA-AL00-user 104.0.0 HUAWEIHMA-AL00 121-CHN-LGRP1`；`update_full_base.zip` 的 `VERSION.mbn` 同为 104.0.0.121；解出的内核对 `/proc/version` **逐字节相同**（`work/ota/NOTES.md`） |
+| 设备内核符号表 | `scripts/kallsyms-extract.py` 从 `Image-hma` 解出 **205184 个符号**（`work/ota/Image-hma.kallsyms`），六个必需符号见 `work/ota/syms-hma.txt` |
+| 载体 | `ioctl(/dev/hwlog_exception, 0xad01, 1288B)` 返回 0（SELinux 按 ioctlcmd 放行） |
+| KernelSnitch（拿 mm） | 判据改为"相对下降 ≥4 倍"后在真机上多次成功：`mm=0xfffffff02e3b0000`、`0xffffffeff6bede80`、`0xffffffefd8e28380`、`0xffffffeff058e580`（`work/logs/dev-groom-r2..r9.log`） |
+| groom 机制 | 冻结、放空、窗口内 spray 的代码路径在真机上全部执行到（`dev-groom-r9`） |
 
-```
-/proc/kallsyms              /proc/sys/kernel/kptr_restrict   /proc/cmdline
-/proc/iomem                 /proc/timer_list                /proc/sched_debug
-/proc/vmallocinfo           /proc/self/stack                dmesg
-/proc/slabinfo              /sys/kernel/slab/mm_struct/*     fdleak ioctl(0xAC01-03)
-```
+## 五、未交付：真机剩余两个硬点
 
-`/proc/modules` 地址列全 0；`/proc/self/stat` 的 `kstkeip/kstkesp` 为 0；
-`/dev/*LOG` 节点 root/system 专用；`cat /dev/hwlog_exception` 为空（只收打开之后的条目）。
+1. **order-3 spray 在真机不可用**。`mount(tmpfs)` 被拒（errno=13），退回
+   `/data/local/tmp/glx` 后 `setxattr` 仍全失败（`tight spray: xattr=0`，SELinux
+   禁止 shell 域写 xattr）。要拿到 32 KiB 的 order-3 分配只剩 AF_UNIX 大报文：
+   `SPRAY_BYTES` 需从 3776（+320 = 4096，order-0）提到 ~32448，并解决 socket
+   缓冲容量与页内 headroom 偏移。
+2. **slide 未知**。设备 `CONFIG_RANDOMIZE_BASE=y`，`/proc/cmdline`、`/dev/device-tree`、
+   pstore、buddyinfo 全部被拒，无法确认是否 `nokaslr`。若随机化生效，需要移植
+   HLK 的"捕获真实 task 指针 + 优先级 oracle"（`refs/ghostlock-hlk-al00/exploit/ghost1.c`）。
 
-⇒ 现有链的第一笔写（`&random_table[5].data`）在真机上**没有落点**。
-要闭合需要其中之一：设备内核的 `Image`/`System.map`（拿链接时偏移），
-或用 clang 9 + LTO + CFI 复现构建；二者都还没有。
+这两件都是"移植 + 调参 + 多轮真机验证"的量级，在本目标窗口内未收敛。
 
-已按问题单规范写好 `外援/f.md`（14 问，四个方向：`%p` 的真实输出、
-hwlogger 条目可见性、`fs/proc` 里把内核指针交给 `%p` 的调用点、erecovery 读回长度），
-等答复。
-
----
-
-## 五、复现
+## 六、复现
 
 ```bash
-# 文档/源码树自检
 bash scripts/check-docs.sh
 
-# QEMU 全链（每次约 20~25 分钟；写阶段依赖 spray 命中，约 2/3）
+# QEMU 全链（约 20~25 分钟；spray 命中率约 2/3，连续三次成功记录见 work/logs/gl-cred-r3[567].log）
 TIMEOUT=1200 bash scripts/run-exploit.sh exploit/build/ghostlock-cred gl-cred-rN 1200 \
      0xffffffc000000000,0xffffffc080000000
 grep -a "PROOF:" work/logs/gl-cred-rN.log
+
+# 设备：只做 groom、不做指针写
+adb push exploit/build/ghostlock-groomonly /data/local/tmp/gl-groomonly
+adb push work/ota/syms-hma.txt /data/local/tmp/syms.txt
+adb shell 'cd /data/local/tmp && ./gl-groomonly 0xffffffc000000000 0xffffffc080000000'
 ```
