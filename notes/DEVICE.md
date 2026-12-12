@@ -418,3 +418,21 @@ QEMU 调的"绝对阈值"判据在手机上失效：`t_dead=521ns` 推出的 `fa
 被 `if (dw && dw_base >= 0)` 包着，而 `dw_base` 来自 slab 计数（真机没有）。
 现在 `GL_FIXED_GEOM` 下无条件执行（`dev-groom-r9` 起）。
 
+
+### 下一步的两个真机硬点（2026-12-12 收尾）
+
+`dev-groom-r9`（紧凑窗口已无条件执行）给出：
+
+```
+[reclaim] tight spray: xattr=0
+[reclaim] xattr readback: 0 page(s) carrying a kernel pointer in fake lock->owner
+```
+
+1. **`setxattr` 在 /data 上也失败**（返回 0，说明第一次 setxattr 就报错）。
+   SELinux 对 shell 域禁止在 /data 上写 xattr。要拿到 32 KiB 的 order-3 分配，
+   只剩参考实现用的 **AF_UNIX 大报文**：把 `SPRAY_BYTES` 从 3776（+skb_shared_info
+   =4096）提到 ~32448，使 skb 数据区成为 order-3；同时要保证 socket 缓冲能容纳
+   足够多的报文（否则 `MSG_DONTWAIT` 会 EAGAIN）。
+2. **slide**：设备 `CONFIG_RANDOMIZE_BASE=y`，`/proc/cmdline` 与 device-tree 都被拒，
+   无法确认是否 `nokaslr`。若随机化生效，需要先用"捕获真实 task 指针 + 优先级
+   oracle"（`refs/ghostlock-hlk-al00/exploit/ghost1.c` 的 ks/reader 线程）求 slide。
