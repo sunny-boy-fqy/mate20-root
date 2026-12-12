@@ -1,0 +1,148 @@
+Linux version 4.14.116 (HarmonyOS@localhost) (Android (5484270 based on r353983c) clang version 9.0.3 (https://android.googlesource.com/toolchain/clang 745b335211bb9eadfa6aa6301f84715cee4b37c5) (https://android.googlesource.com/toolchain/llvm 60cf23e54e46c807513f7a36d0a7b777920b5881) (based on LLVM 9.0.3svn)) #1 SMP PREEMPT Wed Jan 24 01:16:33 CST 2024
+---
+HMA-AL00-user 104.0.0 HUAWEIHMA-AL00 121-CHN-LGRP1 release-keys
+kirin980
+---
+Processor	: AArch64 Processor rev 0 (aarch64)
+processor	: 0
+BogoMIPS	: 3.84
+Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp
+CPU implementer	: 0x41
+CPU architecture: 8
+CPU variant	: 0x1
+CPU part	: 0xd05
+CPU revision	: 0
+
+processor	: 1
+BogoMIPS	: 3.84
+Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp
+CPU implementer	: 0x41
+CPU architecture: 8
+CPU variant	: 0x1
+CPU part	: 0xd05
+CPU revision	: 0
+
+processor	: 2
+BogoMIPS	: 3.84
+Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp
+CPU implementer	: 0x41
+CPU architecture: 8
+CPU variant	: 0x1
+CPU part	: 0xd05
+CPU revision	: 0
+
+processor	: 3
+BogoMIPS	: 3.84
+Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp
+CPU implementer	: 0x41
+CPU architecture: 8
+CPU variant	: 0x1
+CPU part	: 0xd05
+CPU revision	: 0
+
+processor	: 4
+BogoMIPS	: 3.84
+Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp
+---
+MemTotal:        5747408 kB
+MemFree:          545072 kB
+MemAvailable:    2473600 kB
+Buffers:            7888 kB
+Cached:          2089304 kB
+SwapCached:       143316 kB
+Active:          1705508 kB
+Inactive:        1594508 kB
+Active(anon):     374984 kB
+Inactive(anon):   988624 kB
+Active(file):    1330524 kB
+Inactive(file):   605884 kB
+Unevictable:      150044 kB
+Mlocked:          150044 kB
+SwapTotal:       2867196 kB
+SwapFree:        2002680 kB
+Dirty:                 0 kB
+Writeback:             0 kB
+AnonPages:       1342308 kB
+Mapped:          1188828 kB
+---
+Node 0, zone      DMA
+  per-node stats
+      nr_inactive_anon 247184
+      nr_active_anon 93746
+      nr_inactive_file 151471
+      nr_active_file 332631
+      nr_unevictable 37511
+      nr_slab_reclaimable 19364
+      nr_slab_unreclaimable 44693
+      nr_isolated_anon 0
+      nr_isolated_file 0
+      workingset_refault_anon 159122
+      workingset_refault_file 698419
+      workingset_activate_anon 133698
+      workingset_activate_file 451128
+      workingset_restore_anon 48856
+      workingset_restore_file 268580
+      workingset_nodereclaim 0
+      nr_anon_pages 335525
+      nr_mapped    297207
+      nr_file_pages 560127
+      nr_dirty     0
+      nr_writeback 0
+      nr_writeback_temp 0
+      nr_shmem     2859
+      nr_shmem_hugepages 0
+      nr_shmem_pmdmapped 0
+      nr_anon_transparent_hugepages 0
+      nr_unstable  0
+      nr_vmscan_write 529943
+      nr_vmscan_immediate_reclaim 712
+      nr_dirtied   206999
+      nr_written   729212
+  pages free     136262
+        min      2269
+        low      10668
+        high     12104
+        spanned  4194304
+        present  1488368
+        managed  1436852
+---
+:0000008
+:0000016
+:0000024
+:0000032
+:0000040
+:0000048
+:0000056
+:0000064
+:0000072
+:0000080
+:0000088
+:0000096
+:0000104
+:0000112
+:0000120
+:0000128
+:0000160
+:0000192
+:0000200
+:0000216
+:0000224
+:0000240
+:0000256
+:0000312
+:0000320
+:0000344
+:0000384
+:0000408
+:0000448
+:0000512
+:0000576
+:0000592
+:0000640
+:0000832
+:0001024
+:0001088
+:0001152
+:0001216
+:0001280
+:0001408
