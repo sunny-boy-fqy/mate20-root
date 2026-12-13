@@ -1098,3 +1098,42 @@ HMA-AL00 源码不同源，其手法不能直接移植。
 3. 之后凭据链**必须换成设备偏移**（`real_cred 0x7A8 / cred 0x7B0 / pid 0x5F8 /
    mm->owner 0x328`，`0x150` 之前的字段未变），并保留 shell 域（不要直接指 `init_cred`）;
 4. 真机执行前仍需用户逐次批准。
+
+---
+
+## 九·二十五补、`hkip_check_uid_root()` 是**反提权检查**（设备镜像反汇编定死，2026-12-13）
+
+用 `Image-hma` 反汇编（kallsyms 地址在 CFI thunk 表上，需顺 thunk 找本体）：
+
+- `hkip_check_uid_root` 本体 `0xffffff80093ebd3c`，其 `0xdd4` 分支打印的字符串是
+  **`"1UID root escalation!"`**（文件偏移 0x2AE9D41 处实测），返回 9；
+  `0xdc4` 分支 `mov w0, wzr` **返回 0**。
+
+据此还原逻辑（返回 0 = 放行，9 = 拒绝）：
+
+```
+w8 = *(u32 *)(task + 0x5F8)
+if (w8 == 0)                      -> return 0        (放行)
+if (hkip_uid_root_bits[w8>>3] & (1<<(w8&7)))
+                                  -> return 0        (放行)
+cred = *(u64 *)(task + 0x7B0)     /* 设备偏移实测 0x7B0 */
+if (cred->uid  == 0)              -> "UID root escalation!" -> return 9  (拒绝)
+if (cred->euid == 0)              -> 拒绝
+if (cred->suid == 0)              -> 拒绝
+if (cap_permitted/cap_effective 非零) -> 拒绝
+if (cred->fsuid == 0)             -> 拒绝
+否则                              -> return 0        (放行)
+```
+
+**结论：直接改 cred 的 uid/euid/suid/fsuid（或给 caps）会被判定为提权并拒绝。**
+必须先让 `hkip_uid_root_bits` 中 uid 0 的位为 1（"登记放行"），再换 cred ——
+**现有 QEMU 链路（先写 `hkip_*_root_bits`、再 `cred = init_cred`）设计正确**，
+不要试图用"只改 euid"来省写次数。
+
+附带确证（同一段反汇编）：
+- `task->cred` = **0x7B0**（`ldr x8, [x19, #1968]`，且随后读 `cred+4/12/20/28/40/48`
+  与 `struct cred` 布局逐字段吻合）；
+- `struct cred` 的 `security` 在 **+0x78**（`selinux_cred_free` 的 `ldr x0,[x0,#120]`），
+  与重建内核一致 ⇒ **cred 布局在设备上没变**（只有 `task_struct` 整体 -0xF8）；
+- 设备上 `task+0x5F8` **不是 pid**（`sys_getpid` 走 `task+0x670` 取 `struct pid`），
+  它是 HKIP 用于位图索引的那个值。
