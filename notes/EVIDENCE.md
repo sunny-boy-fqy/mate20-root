@@ -1264,3 +1264,40 @@ fault addr = 0xcf00000010      /* = 该值 + 0x10 */
 | `GL_OFF_MM_OWNER` | `0x328` |
 
 设备侧读回仍走 B 的管道通道。
+
+---
+
+## 九·二十九补、AF_UNIX `MSG_PEEK` 的 skb/页存活语义（`piperead` 源码核对）+ drain 方案的两个约束
+
+结论：**PEEK 不消费、不加页引用；32 KiB 页只在 skb 最后引用被丢弃时释放。**
+只要进程常驻、socketpair 两端 fd 都不关、命中那条报文不被消费，页就一直有效
+⇒ 捕获之后可以继续用同一页做后续 5 笔写。
+
+依据（`build/Code_Opensource/kernel/`）：
+
+- `net/core/datagram.c:183-205 __skb_try_recv_from_queue()`：`MSG_PEEK` 时只做
+  `refcount_inc(&skb->users)`，**不 `__skb_unlink`**；
+- `net/unix/af_unix.c:2238` 无条件 `skb_free_datagram()` = `consume_skb()`
+  （`net/core/datagram.c:329`），而 `consume_skb()` 在 `skb_unref()` 为假时直接返回
+  （`net/core/skbuff.c:710-717`）⇒ users 2→1，skb/head 都不释放；
+- 页（32448B kmalloc_large order-3 块 = `skb->head`）只在
+  `skb_release_data()→skb_free_head()→kfree(head)`（`net/core/skbuff.c:558-586`）释放。
+
+**三条释放触发**：① 非 PEEK 的 `recv` 消费了那条报文；② `unix_dgram_disconnected()`
+的 `skb_queue_purge()`（`af_unix.c:469-472`）——**对端 socket 关闭/断开**时触发；
+③ `unix_sock_destructor()` purge（`af_unix.c:487-490`，close/进程退出）。
+
+### 对 drain 方案的两个硬约束
+
+1. **命中后发送端与接收端都不能关**——②是"对端关闭"就会清接收队列，不只是自己 close。
+2. **PEEK 是每 socket 的游标**（`af_unix.c:2225 sk_peek_offset_fwd`，
+   `include/net/sock.h:586-608`）：要逐报文走队列，必须**一次 PEEK 整个 32448 字节**
+   （拷满才前进到下一条）；非 PEEK 的 `recv` 会回退游标；`size < len` 时只拷 size
+   并置 `MSG_TRUNC`，报文其余不动。
+   ⇒ 正确走法：**反复用 32448 字节缓冲 PEEK 逐条前进，命中即停，全程不消费**。
+
+### 附：两段 groom 设备版的首个运行样本（`pipe-dev-r1.log`）
+
+`NULL pointer dereference at 0x38`（= `rt_mutex_waiter->lock`），发生在 **stage1 的 probe 写验证**，
+是设备配置单段 **5/7 里那 2/7 的 reclaim miss**（groom 本身正常：`slot=23/36`、
+order-3 free 156→27），不是两段设计的问题。该构建留作 A 的 drain 方案失败时的兜底。
