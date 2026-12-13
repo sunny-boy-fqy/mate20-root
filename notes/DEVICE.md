@@ -515,3 +515,85 @@ socket 上确认。
 `discard_slab()` 有没有发生、S 是不是我们的。
 
 ⚠️ 至此真机已因该探针重启 4 次。在拿到可观测手段之前，不再对真机做写操作。
+
+
+---
+
+# 附录：slide / 内核地址来源的调查（2026-12-13）
+
+问题：真机上怎么拿到内核 slide（KASLR 偏移）或一个可读的内核地址？
+结论先行：**每条已知路线在我们的设备上都被挡住**，详见下表与实测。
+
+### 一、我们 QEMU 版是怎么"成功"的
+
+`gl-cred-r35..r40` 六次 `PROOF: MARK_UID0 uid=0` 用的地址来自 `/syms.txt`：
+
+- `scripts/qemu-init.c:179–198`：guest 以 **root** 读 `/proc/kallsyms`，把
+  `random_table`、`empty_zero_page`、`init_cred` 等写进 `/syms.txt`（0644）；
+- exploit 启动时读该文件拿到**运行时地址**。
+
+也就是说 QEMU 版的"成功"依赖**带外符号源**，不是绕过 KASLR。真机上没有这个条件
+（`/proc/kallsyms` 被拒，见 `notes/DEVICE.md`）。
+
+### 二、其他项目的做法
+
+| 项目 | 地址来源 | 依赖 |
+|---|---|---|
+| `refs/op7p`（OPPO/OnePlus，CVE-2026-43499） | `slide_leak_kernel_base()` → `perf_leak_kaslr_slide()`：`perf_event_open(PERF_TYPE_SOFTWARE, PERF_COUNT_SW_CPU_CLOCK, exclude_kernel=0)`，采样内核 IP，匹配 `futex_wake` 的静态偏移（`KIMAGE_TEXT_BASE + 0xfe5b0`）反推 slide；失败再退回"走 GhostLock 链读 `_stext`" | **perf 允许内核采样** |
+| `refs/ghostlock-414-arm64`（Fire 7，4.14 arm64） | 同源的 `getkerneltextstart()`（`src/q3slide.c:46`）：用 `PERF_TYPE_TRACEPOINT` 打开 `sys_enter_getpid` 的 tracepoint（ID 从 `/sys/kernel/tracing/events/syscalls/.../id` 或 `/sys/kernel/debug/tracing/...` 读），读采样里的内核 IP | **tracefs + perf** |
+| `refs/cybermeowfia/IonStack` | `kaslr_done` / `kaslr_step` / `kaslr_*_ptr`：用假 fops 指针**逐个猜 slide** | 猜错可恢复（靠可达的崩溃/回滚路径） |
+| `refs/gh/LSPrivilege` | 按 `uname -r` 分发预编译的 `*.conf` 偏移档案；其工具 `tools/mtk-phys/mtk-phys.sh` 直接从 `/proc/kallsyms` 取 `_text`/`_stext` | **构建期能读 kallsyms**，运行期假定地址可见或 slide 已知 |
+| `refs/gh/sesame-root` | 从 boot.img 离线解 kallsyms（`tools/extract_rs`），运行期用链接时地址 | 假定 **KASLR 关闭**或 slide 已知 |
+| 我们 QEMU 版 | `/syms.txt`（init 以 root 从 `/proc/kallsyms` dump） | **带外符号源** |
+
+### 三、在我们这台设备上的实测（都是只读探测）
+
+```
+$ cat /proc/sys/kernel/perf_event_paranoid
+3
+$ ./perf_probe                     # work/dev/perf_probe.c，交叉编译 aarch64 静态
+perf_event_paranoid=3
+perf_event_open(kernel sampling) -> -1 errno=13 (Permission denied)
+perf_event_open(user only)       -> -1 errno=13
+$ ls /sys/kernel/tracing/events/syscalls/sys_enter_getpid/id
+No such file or directory
+$ ls /sys/kernel/debug/tracing/events/syscalls/sys_enter_getpid/id
+No such file or directory
+$ cat /proc/sys/kernel/kptr_restrict
+Permission denied
+```
+
+汇总（结合 `notes/DEVICE.md` 里之前逐项确认的权限）：
+
+| 路线 | 本设备 | 依据 |
+|---|---|---|
+| perf 内核采样（op7p / Fire7 主路线） | ❌ `perf_event_paranoid=3` 且 `perf_event_open` 返回 EACCES | 上面的实测 |
+| tracefs syscall tracepoint | ❌ 两个 tracing 路径都没有 `sys_enter_*` 事件目录 | 上面的实测 |
+| `/proc/kallsyms` | ❌ 被拒 | `notes/DEVICE.md` |
+| `kptr_restrict`（可读才能判断策略） | ❌ 无读权限 | 上面的实测 |
+| `dmesg` | ❌ `CONFIG_SECURITY_DMESG_RESTRICT=y` + 无读权限 | `work/dev/device-info/config.txt` |
+| `/proc/buddyinfo`、`/proc/slabinfo`、`/sys/kernel/slab/*` | ❌ 全被拒 | `notes/DEVICE.md` |
+| 预编译符号档案（LSPrivilege 路线） | ⚠️ 我们有同源符号表（205184 个），但**不知道 slide**，无法把链接时地址变成运行时地址 | `work/ota/NOTES.md` |
+| 猜 slide（IonStack 路线） | ⚠️ 每次猜错都是内核 panic 重启；且我们已确认 `CONFIG_RANDOMIZE_BASE=y`，候选空间 2 MB 对齐、范围大，真机上不可承受 | `work/dev/device-info/config.txt` |
+
+### 四、结论
+
+1. **其他项目能成，是因为它们的设备允许 perf（`perf_event_paranoid<=2`）或允许读 kallsyms**；
+   op7p 和 Fire 7 的 slide 全都来自 perf 采样到的内核 IP。
+2. **HMA-AL00 把这两条都封死了**：`perf_event_paranoid=3`、无 tracefs syscall 事件、
+   kallsyms/kptr_restrict/buddyinfo/slabinfo 全部不可读。
+3. 我们 QEMU 版的"成功"是带外符号源，不能代表真机能力。
+4. 因此在**当前设备的权限模型下**，不需要内核符号或 perf 的 slide 取得方式只剩
+   "在设备内部自己制造一个地址泄漏"——也就是我们尝试过的那条（GhostLock 链），
+   而它在本设备内核上不成立（`notes/EVIDENCE.md` 九·二十二补：adjust 链不取锁、
+   没有路径把 `task_struct` 写进可控页）。
+
+### 五、复现
+
+```bash
+### 只读探测（不会改动设备状态）
+toolchain/aarch64--glibc--stable-2020.02-2/bin/aarch64-linux-gcc -O2 -static \
+    -o work/dev/perf_probe_arm64 work/dev/perf_probe.c
+adb push work/dev/perf_probe_arm64 /data/local/tmp/perf_probe
+adb shell 'cd /data/local/tmp && chmod 755 perf_probe && ./perf_probe'
+```
