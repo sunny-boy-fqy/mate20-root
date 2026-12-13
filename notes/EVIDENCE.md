@@ -893,6 +893,32 @@ spray 没命中导致的。（配套修了一处回归：`prefill_dma_cache` 是
 `pad` 的释放移进紧凑窗口末尾（原来在窗口之前，导致页里的 pad 对象被提前算作 dead）。
 
 
+---
+
+## 九·二十补、**能读回内核写进我们页里的内容**（`gl-probeq-r18.log`）
+
+用 xattr 路径（QEMU 上几乎必中）+ `getxattr` 逐字节读回，再加"逐 8 字节与写入值比较"的差分探针：
+
+```
+[capture] xattr best index=17 changed=4
+[capture]   +0x400: 0 -> 0x10001
+[capture]   +0x408: 0 -> 0xffffffd8e2b3fbf0
+[capture]   +0x410: 0xffffffd8edbb84a0 -> 0xffffffd8e2b3fbf0
+[capture]   +0x1950: 0 -> 0x1000100000000
+```
+
+- `+0x400` = 假 lock 的 `wait_lock`（0x10001 = 已加锁状态）；
+- `+0x408` = `waiters.rb_root.rb_node`，被写成 **一个真实内核指针**；
+- `+0x410` = `waiters.rb_leftmost`，从我们的假 waiter 指针改成了同一个内核指针。
+
+含义：walk 把**一个真实的 `rt_mutex_waiter`（在载体线程的内核栈上）挂进了我们页里的 lock 树**。
+这是我们第一次"看到"内核对页面的写入，也是后续捕获真 task 指针的基础设施。
+
+同一轮里确认了 `struct rt_mutex_waiter` 的真实布局（`pahole`）：
+`tree_entry` 0x00、`pi_tree_entry` 0x18、`task` 0x30、`lock` 0x38、
+`major_prio` 0x40、`major_only` 0x44、`qos` 0x48、`vip_prio` 0x4c、`prio` **0x50**。
+
+
 ## 十、内核确实解引用了我们填的指针（三次对照）
 
 同一程序、同一偏移、同一时序，**只改 `waiter->lock` 的 8 个字节**：
