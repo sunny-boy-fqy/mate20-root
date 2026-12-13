@@ -89,8 +89,25 @@ QEMU virt 的 DRAM 起于 `0x40000000` ⇒ `memstart_addr = 0x40000000`，那么
 要么本机的线性映射基址并非 `PAGE_OFFSET`（`CONFIG_HKIP_PRMEM=y`、`CONFIG_HW_SYN_LINEAR_RETRY=y`
 这两个华为补丁可能与上游布局不同）。
 
-**判定：未验证、当前不可用**；在用 `/proc/kcore`（QEMU 里 root 可读）确认 `mm` 的真实映射
-之前，不能把这条路当作可用方案。
+**判定（2026-12-13 由独立子代理 `mapper` 实验查清）：字面公式不成立，本机不可用。**
+
+实测结论（QEMU guest 内 root，287 份日志 / 962 个泄漏指针统计）：
+
+- 泄漏到的 `mm` **确实都在 direct map 里**，但 **direct map 的虚拟基址 D 每次启动随机**：
+  arm64 4.14 的 KASLR 会把 `memstart_addr` 随机下移 1 GiB 的整数倍（`arch/arm64/mm/init.c`
+  的 `memstart_addr -= ARM64_MEMSTART_ALIGN * …`；`SECTION_SIZE_BITS=30` ⇒ 对齐 1 GiB），
+  实测 delta ∈ 0…253 GiB，620 次启动出现 234 个不同基址。
+- 物理侧不随机：guest 的 System RAM 固定 `[0x40000000, 0xc0000000)`，`KERNEL_PHYS_LOAD = 0x40080000`。
+- 于是正确形式是 `alias(x) = D + (0x40080000 − 0x40000000 + (x − _text))`，
+  其中 `D = PAGE_OFFSET + (0x40000000 − memstart_addr)`。两次实测：
+  - r1：D 使 `alias(_text) = 0xffffffe880080000`，字面公式给 `0xffffffc000080000`，差 162 GiB；
+  - r2：`0xffffffebc0080000` vs `0xffffffc000080000`，差 175 GiB。
+- 我方 `mm` 反推的"20+ GB 物理地址"矛盾即由此而来：`mm − PAGE_OFFSET` 里混入了 delta。
+
+**关键缺点**：guest 用户态读不到 `memstart_addr`（无 `/proc/kcore`，`CONFIG_PROC_KCORE` 未开；
+无 `/dev/mem`、`/dev/kmem`），QEMU 里靠 `/dev/kmsg` 的 `"memory :"` 行取 D，
+而**本设备 `/dev/kmsg` 被拒**（dmesg_restrict + SELinux），且 254 个 delta 候选里猜错就写到
+未映射地址 → 内核 panic。⇒ 这条路在本设备上没有可用的 D 来源，**不可行**。
 
 #### (3) KernelSnitch 直接泄漏 slide——**本仓库未实现**
 

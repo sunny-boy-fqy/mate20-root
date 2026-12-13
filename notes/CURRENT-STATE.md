@@ -104,6 +104,7 @@
 | `dmesg` | ❌ `CONFIG_SECURITY_DMESG_RESTRICT=y` + 无读权限 | `config.txt` |
 | `/proc/cmdline`、`/proc/device-tree`、`/sys/fs/pstore` | ❌ 全被拒 | `notes/DEVICE.md` |
 | OTA 的 boot.img 命令行（看有无 `nokaslr`） | ❌ 已查：命令行里**没有 `nokaslr`**，结合 `/chosen/kaslr-seed` ⇒ KASLR 确实生效 | `notes/DEVICE.md` 附录附记 |
+| direct map 基址（物理映射别名路线的前提） | ❌ 实测：direct map 虚拟基址**每次启动随机**（delta 0…253 GiB），而取它的入口（`/dev/kmsg` 的 `"memory :"`、`/proc/kcore`、`/dev/mem`）在本设备全部不可用 | `notes/REFERENCE-TABLE.md` §0.2 |
 | 预编译符号档案（LSPrivilege 路线） | ⚠️ 有同源符号表，但不知道 slide，链接时地址用不了 | — |
 | 猜 slide（IonStack 路线） | ⚠️ 猜错即内核 panic 重启，候选空间不可承受 | — |
 
