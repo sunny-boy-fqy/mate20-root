@@ -14,11 +14,34 @@
 | **HLK** | `xiaobright/ghostlock-hlk-al00` | CVE-2026-43499 | 4.14.116 | **同内核版本 + 同厂商**，最有价值 |
 | **OP7P** | `Octobersama/OnePlus7P_4.14_Jailbreak` | CVE-2026-43499 | 4.14.180/190 | 4.14 符号表结构参考 |
 | ~~chronomaly~~ | `farazsth98/chronomaly` | **CVE-2025-38352**（不同漏洞） | 5.10.157 | ⚠️ **不是 GhostLock**，只能当方法论参考 |
+| **aresin** | `NothingFumo/ghostlock-aresin` <https://github.com/NothingFumo/ghostlock-aresin> | CVE-2026-43499 | **4.14.186**（Redmi K40 Gaming / POCO F3 GT，Dimensity 1200） | **4.14 上用 KernelSnitch 泄漏 KASLR 的成功先例**；待逐文件对比其 `kernelsnitch/` |
 
 **重要更正**：`refs/chronomaly` 是 CVE-2025-38352（POSIX CPU timer UAF），和 GhostLock 不是同一个漏洞。
 它的 `SIGQUEUE_*` / `CRED_JAR_*` 参数**不能**直接用于 GhostLock。本文把它单列，避免混淆。
 
 ---
+
+### 0.1 `ghostlock-aresin` 待查清单（用户 2026-12-13 提供，尚未取到源码）
+
+已知信息（来自用户转述，未在本仓库验证）：
+
+- 该项目把 **"Kernel address leak (KernelSnitch)"** 列为**已完成阶段**，
+  输出指标为 `bf_tol_hits=1, best_hits=4`；
+- 另一份 POCO F3 GT 适配记录了 `[+] slide = 0` 或 `slide = xxx` 的 slide 检测逻辑；
+- 内核 **4.14.186**、ARM64，与本机 4.14.116 只差小版本。
+
+要对比的点（对应本仓库 `exploit/tools/ksnitch.c`）：
+
+1. **目标对象**：它是否只瞄准 `mm_struct`？`bf_tol_hits` / `best_hits` 这组指标
+   看起来是"暴力搜索 + 哈希比对"的通用流程，可能覆盖了 mm 之外的其它分配；
+2. **哈希计算输入**：`jhash2` 的输入长度/种子是否与我们的 `hash_futex()` 一致；
+3. **命中判定**：多少条约束、什么阈值算命中（我们的实现要求 13 条全中/或 4 条以上）；
+4. **时序校准**：采样次数、`cpu_partial`/`pile` 规模、阈值（我们的实现因
+   Kirin 980 底噪 ~1µs 改成了"相对下降 ≥4 倍"）；
+5. **是否有独立的 slide 泄漏路径**（而不只是 `mm`）。
+
+> 注意：本节内容未经本仓库实测，仅作线索记录；报告给用户的结论必须以
+> `work/logs/` 下的实际日志为准。
 
 ## 1. 结构体偏移（最容易踩雷的部分）
 
