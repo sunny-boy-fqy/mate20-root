@@ -112,6 +112,18 @@
 允许 perf 或允许读 kallsyms**；这两个前提在本设备都不成立。详见
 `notes/DEVICE.md` 附录「slide / 内核地址来源的调查」。
 
+### 4.4-bis ★ 零符号链路已跑通（2026-12-13，QEMU 验收达成）
+
+`ghostlock-scapq-nosym` 在 `GL_NO_KALLSYMS` 下（无 `/syms.txt`、无 `/proc/kallsyms`）
+完整跑通：捕获 `sched_class` 得 slide `0x1c95e00000`（2 MB 对齐）→ 六个符号地址
+全部 = System.map 链接时值 + slide（lead 独立复核 6/6）→
+`PROOF: MARK_UID0 uid=0 euid=0` + `wrote path#0` + `child status: Uid: 0 0`。
+证据 `work/logs/scapq-nosym-r2.log`、`notes/EVIDENCE.md` 九·二十六补。
+
+**剩余未完成**：真机 uid 0。缺的是"设备侧读回介质"（xattr 被 SELinux 拒、
+AF_UNIX `MSG_PEEK` 读不回内核写入；BPF map 被 EACCES 否决；
+管道通道前提已确认可用，由 `piperead` 推进）。
+
 ### 4.4 困境二（**已被推翻**）：我们以为"没有路径把内核指针写进可控页"
 
 > 2026-12-13 由独立子代理 `strategist` 推翻。以下是**错的**旧结论与**新的正确机制**。
