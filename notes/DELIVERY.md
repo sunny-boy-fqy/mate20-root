@@ -92,8 +92,7 @@ groom CPU 上冻结 → 预填 13 次 push → 1 次 push 触发 `unfreeze_parti
 （burn 720 / pad / prefill 13 / 冻结 / 1 次 push / 按 fork 顺序精确放空）、
 order-3 分配（32448 字节 AF_UNIX 报文，最多 4096 条）。
 
-**同一份源码与编译参数在 QEMU 上 3/5 命中**（`gl-unixprobeq-r24/r26/r27` 成功，
-`r25`/`r28` 未丢弃或未命中；成功时 `af_unix=4096` → `WRITE-LANDED`），
+**同一份源码与编译参数在 QEMU 上 4/7 命中**（`gl-unixprobeq-r24/r26/r27/r29` 成功，`r25`/`r28`/`r30` 失败；成功时 `af_unix=4096` → `WRITE-LANDED`），
 真机上 4 次全部在走链时 panic 重启。
 
 两步都缺"可观测量"：
