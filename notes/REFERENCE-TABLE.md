@@ -43,6 +43,70 @@
 > 注意：本节内容未经本仓库实测，仅作线索记录；报告给用户的结论必须以
 > `work/logs/` 下的实际日志为准。
 
+### 0.2 可行性判定：三条地址来源逐条核（2026-12-13）
+
+#### (1) `ghostlock-aresin`（4.14.186，Dimensity 1200）——**不提供 slide，不可照搬**
+
+落地代码与自述（本地 `refs/ghostlock-aresin/`）：
+
+- `PROGRESS.md:43`：**"root 下 exploit 直接从 kallsyms 解析 `_stext` 得 `kaslr_base`
+  （slide 侧信道不再必需）"**；
+- `PROGRESS.md:48`：**"slide 侧信道锚点（0x1c5c658 swapper 串）保留但未在真机验证"**；
+- 全仓库 `grep bf_tol_hits\|best_hits` **零命中**（用户提到的指标不在该仓库里）；
+- `src/fops.c:224 leak_kernel_base()` 的注释明确写："convert the slid runtime VA to
+  its direct-map alias using the **already-known kaslr_base**" —— 先有 base，才谈别名。
+
+⇒ 它的 slide 来自**开发机的 root + `/proc/kallsyms`**；它的轨道是"已知 slide 之后怎么用"，
+不是"怎么得到 slide"。**判定：对本机不可行**（我们是 uid 2000、kallsyms 不可读）。
+
+#### (2) `gh/GhostLock-Huawei-HWWLZ` 的物理映射别名——**公式清楚，但前提与本机实测冲突**
+
+公式（`src/util.c:279`）：`alias(x) = PAGE_OFFSET | (KERNEL_PHYS_LOAD - PHYS_OFFSET
++ (x - KIMAGE_TEXT_BASE))`，用别名读静态数据符号（如 `ashmem_misc.fops`）→ 读
+`fops->open` 函数指针 → `base = open_ptr - (ASHMEM_OPEN - KIMAGE_TEXT_BASE)`。
+
+本机三个常量（已逐条核实）：
+
+| 常量 | 值 | 来源 |
+|---|---|---|
+| `PAGE_OFFSET` | `0xffffffc000000000` | `arch/arm64/include/asm/memory.h:69`，`VA_BITS=39` |
+| `PHYS_OFFSET` | `0` | 设备 `/proc/zoneinfo` 的 `zone DMA start_pfn: 0`，且 `managed 1436852 × 4 KiB` 恰等于 `MemTotal` |
+| `KERNEL_PHYS_LOAD` | `0x80000` | `arch/arm64/Makefile:129 TEXT_OFFSET := 0x00080000` 与 boot.img 头 `kernel_addr=0x80000` 两处独立一致 |
+
+**但一致性核对失败**：按 `__va(x) = x - PHYS_OFFSET + PAGE_OFFSET`，我们**自己泄漏并验证过**
+的 `mm_struct` 地址换算出的物理地址是：
+
+| 环境 | 泄漏的 mm | 换算物理地址 | 实际内存 | 结论 |
+|---|---|---|---|---|
+| QEMU（2 GB） | `0xffffffc5f77b8e00` | 23.9 GB | 2 GB | 不可能 |
+| 设备（6 GB） | `0xffffffefd8e28380` | 191.4 GB | 6 GB | 不可能 |
+
+`arch/arm64/mm/init.c:594–611` 里 `memstart_addr = round_down(memblock_start_of_DRAM(), …)`，
+QEMU virt 的 DRAM 起于 `0x40000000` ⇒ `memstart_addr = 0x40000000`，那么线性映射里的对象
+应落在 `[0xffffffc000000000, 0xffffffc080000000)`；实测 mm 远高于此。
+
+⇒ **前提不成立**：要么 `mm` 不是线性映射里的对象（那我们此前对"泄漏到 mm"的解释要重审），
+要么本机的线性映射基址并非 `PAGE_OFFSET`（`CONFIG_HKIP_PRMEM=y`、`CONFIG_HW_SYN_LINEAR_RETRY=y`
+这两个华为补丁可能与上游布局不同）。
+
+**判定：未验证、当前不可用**；在用 `/proc/kcore`（QEMU 里 root 可读）确认 `mm` 的真实映射
+之前，不能把这条路当作可用方案。
+
+#### (3) KernelSnitch 直接泄漏 slide——**本仓库未实现**
+
+`exploit/tools/ksnitch.c` 只在候选线性映射基址上做桶碰撞判定，输出的是 `mm` 地址；
+没有任何读取 text/base 的哈希比对逻辑。用户给出的"4.14 上有成功先例"在本仓库可查到的
+证据里**找不到支撑**（见 (1)）。**判定：未实现、无本机证据。**
+
+#### 结论与决定性实验
+
+| 路线 | 判定 | 决定它的实验 |
+|---|---|---|
+| aresin 路线（root kallsyms） | ❌ 不可行 | 不需要实验：本机 kallsyms 被拒 |
+| 物理映射别名 + boot_id 读 | ⚠️ 前提冲突，待定 | QEMU 里以 root 读 `/proc/kcore`，确认 `mm` 落在哪个映射区、线性映射基址到底是多少 |
+| KernelSnitch 泄漏 slide | ❌ 未实现 | 需要先有可用的实现与 4.14 实证（本仓库没有） |
+| perf / tracefs / iomem / zone 局部 | ❌ 已被权限拒绝 | `work/dev/perf_probe.c` 实测 |
+
 ## 1. 结构体偏移（最容易踩雷的部分）
 
 ### 1.1 `struct rt_mutex_waiter` — ⚠️ 华为魔改，与所有上游参考实现不同
