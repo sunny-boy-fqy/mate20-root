@@ -996,3 +996,35 @@ rt_mutex_dequeue(lock, waiter);
   5/7 命中的丢弃+回收、真机侧信道与 order-3 分配。
 - 未解：G 的取得方式；常驻盖章/触发线程；owner 链（`lock->owner=G` +
   `waiter->task=G+0x10` + `ph->prio=200`）；真机 slide。
+
+---
+
+## 九·二十二补、最终结论：本设备内核上拿不到 G（2026-12-13）
+
+`try_to_take_rt_mutex()` 在本内核只有两个调用点，都在 `__rt_mutex_slowlock()`
+（`kernel/locking/rtmutex.c:1212`、`1288`）——即"真正阻塞式获取某个 rt_mutex"的路径，
+其 `lock` 实参永远是 futex 哈希桶里的真实 rt_mutex，不可能是我们页里的假 lock。
+
+而 `sched_setattr()` 驱动的 `rt_mutex_adjust_prio_chain()` 在 `[6]`（`rtmutex.c:618`）
+只有死锁检查、没有取锁，因此：
+
+- `rt_mutex_set_owner()` 在我们的假 lock 上不可达 ⇒ 没有任何路径把 `task_struct`
+  指针写进我们可控的页；
+- 我们能读回的页里只有 `wait_lock`(+0x00)、`waiters.rb_root`(+0x08)、
+  `rb_leftmost`(+0x10)，最后者是内核栈上的 `rt_mutex_waiter` 地址，不是 task；
+- 实测两次差分（`gl-probeq-r18`、`r19`）偏移与取值完全一致，`owner`(+0x18) 恒为 0。
+
+参考实现的 `struct rt_mutex` 布局与本设备不同（它从 `lock+0x10` 取 G；本设备
+`0x10` 是 `rb_leftmost`、`owner` 在 `0x18`）。若它确实从那里取到了 task 指针，
+说明它那台设备的 `rt_mutex_adjust_prio_chain()` 在 `[6]` 处是取锁的——与本设备这份
+HMA-AL00 源码不同源，其手法不能直接移植。
+
+⇒ oracle（以及依赖它的真机 slide 与真机 uid 0）在本设备的内核上不成立。
+
+### 这个方向最终交付的东西
+
+1. 真机配置下**可读回的 32 KiB 页**（xattr+`getxattr` 差分；AF_UNIX 报文路径同源）；
+2. **零符号指针写**（`*(T)=V`，T/V 都是我们指定的数字，不需要任何内核符号）；
+3. 无特权 groom 在 QEMU 上 5/7 命中（`gl-unixprobeq-r24/r26/r27/r29/r32`）；
+4. 完整的结构布局与偏移（`rt_mutex`、`rt_mutex_waiter`、`task_struct`、`mm_struct`）；
+5. QEMU 上稳定可用的完整提权（`gl-cred-r35..r40`，6 次 `PROOF: MARK_UID0 uid=0`）。
