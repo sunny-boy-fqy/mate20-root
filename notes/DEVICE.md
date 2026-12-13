@@ -576,7 +576,27 @@ Permission denied
 | 预编译符号档案（LSPrivilege 路线） | ⚠️ 我们有同源符号表（205184 个），但**不知道 slide**，无法把链接时地址变成运行时地址 | `work/ota/NOTES.md` |
 | 猜 slide（IonStack 路线） | ⚠️ 每次猜错都是内核 panic 重启；且我们已确认 `CONFIG_RANDOMIZE_BASE=y`，候选空间 2 MB 对齐、范围大，真机上不可承受 | `work/dev/device-info/config.txt` |
 
-### 四、结论
+#### 附记：从 OTA 的 boot.img 判定 KASLR 是否生效（2026-12-13）
+
+`update_full_base.zip` → `UPDATE.APP` 内 `0x22d7b6a` 处的 boot.img，其头部
+（`ANDROID!`，`page_size=2048`，`header_version=1`）里的命令行是：
+
+```
+loglevel=4 page_tracker=on ssbd=kernel printktimer=0xfff0a000,0x534,0x538
+androidboot.selinux=enforcing unmovable_isolate1=2:192M,3:224M,4:256M buildvariant=user
+```
+
+`extra_cmdline` 为空。**没有 `nokaslr`。** 结合 `CONFIG_RANDOMIZE_BASE=y`、
+`CONFIG_CMDLINE_FROM_BOOTLOADER=y`，以及设备树里存在的 `/chosen/kaslr-seed` 节点，
+可以判定：**本设备的 KASLR 实际生效**，链接时地址不可用。
+
+kaslr-seed 由 bootloader 在每次启动时随机注入（设备上该节点权限 0400，内容不可读），
+OTA 内不含运行时随机数，因此 **OTA 无法提供 slide**。
+
+复现：`unzip -p update_full_base.zip UPDATE.APP | dd bs=4096 skip=8888 count=8192 of=work/ota/boot-chunk.bin`，再读该 chunk 中 `0x22d7b6a - 8888*4096` 处的
+`ANDROID!` 头，命令行在 `+64` 起 512 字节。
+
+## 四、结论
 
 1. **其他项目能成，是因为它们的设备允许 perf（`perf_event_paranoid<=2`）或允许读 kallsyms**；
    op7p 和 Fire 7 的 slide 全都来自 perf 采样到的内核 IP。

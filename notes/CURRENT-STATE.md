@@ -103,6 +103,7 @@
 | `/proc/sys/kernel/kptr_restrict` | ❌ 无读权限 | 实测 |
 | `dmesg` | ❌ `CONFIG_SECURITY_DMESG_RESTRICT=y` + 无读权限 | `config.txt` |
 | `/proc/cmdline`、`/proc/device-tree`、`/sys/fs/pstore` | ❌ 全被拒 | `notes/DEVICE.md` |
+| OTA 的 boot.img 命令行（看有无 `nokaslr`） | ❌ 已查：命令行里**没有 `nokaslr`**，结合 `/chosen/kaslr-seed` ⇒ KASLR 确实生效 | `notes/DEVICE.md` 附录附记 |
 | 预编译符号档案（LSPrivilege 路线） | ⚠️ 有同源符号表，但不知道 slide，链接时地址用不了 | — |
 | 猜 slide（IonStack 路线） | ⚠️ 猜错即内核 panic 重启，候选空间不可承受 | — |
 
