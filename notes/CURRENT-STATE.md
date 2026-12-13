@@ -112,23 +112,37 @@
 允许 perf 或允许读 kallsyms**；这两个前提在本设备都不成立。详见
 `notes/DEVICE.md` 附录「slide / 内核地址来源的调查」。
 
-### 4.4 困境二：想"自己造一个地址泄漏"也不成立
+### 4.4 困境二（**已被推翻**）：我们以为"没有路径把内核指针写进可控页"
 
-我们尝试过用 GhostLock 链让内核对我们的假结构写入真 `task_struct` 指针
-（即参考实现的优先级 oracle 第一步），结论是**本设备内核上不可行**：
+> 2026-12-13 由独立子代理 `strategist` 推翻。以下是**错的**旧结论与**新的正确机制**。
 
-1. `rt_mutex_adjust_prio_chain()` 的 `[6]`（`rtmutex.c:617–620`）只有
-   `rt_mutex_owner()` / 死锁检查 / `raw_spin_unlock()`，**没有取锁、没有
-   `rt_mutex_set_owner()`**（外援以设备源码包核对，见 `外援/j-answer.md` B5）；
-2. `try_to_take_rt_mutex()` 的两个调用点都在 `__rt_mutex_slowlock()`
-   （`rtmutex.c:1212、1288`），实参永远是 futex 桶里的真实锁，不可能是我们的假锁；
-3. `rb_leftmost` 的类型是 `struct rb_node *`，插入写 `node`、删除写 `rb_next()`
-   （`j-answer.md` A3），**不可能是 task 指针**；
-4. 实测（`gl-probeq-r18/r19`）页里被改的只有 `wait_lock(+0x00)`、
-   `waiters.rb_root(+0x08)`、`rb_leftmost(+0x10)`，`owner(+0x18)` 恒为 0。
+**旧结论（错）**：`rt_mutex_adjust_prio_chain()` 的 `[6]` 不取锁、`rb_leftmost` 不是
+task 指针、实测 `owner(+0x18)` 恒为 0 ⇒ 没有路径写 task 指针 ⇒ 拿不到泄漏。
 
-⇒ 没有任何路径把 `task_struct` 指针写进可控页 ⇒ oracle 第一步断裂
-⇒ slide 拿不到 ⇒ 真机上的凭据链（需要 `init_cred` 等符号地址）无从下手。
+**错在哪**：我们只走过 **ownerless 路径**——`exploit/src/glstage.c:142` 把 fake lock 的
+`owner` 置 0，于是链在 `[9] !rt_mutex_owner(lock)` 处就 `return 0`，永远到不了
+`[10]/[11]`。实测"`owner` 恒为 0"只是这条路径的必然结果。
+
+**正确机制（参考实现的做法）**：把 `lock->owner` 设成**页内的 fake task**，
+链就会进入 `[10] task = owner` → `[11]`，其中 `rt_mutex_adjust_prio()` →
+`rt_mutex_setprio(p, pi_task)` 在 `kernel/sched/core.c:4783/4790/4796` 执行
+`p->sched_class = &rt_sched_class / &fair_sched_class / &dl_sched_class` ——
+**内核自己把静态符号地址写进我们页里的 fake task（`FT+0x150`）**。
+`MSG_PEEK` 读回该字段即得一个真实的 text 指针 ⇒ **减链接时地址即得 slide，全程不需要任何可读接口**。
+
+依据：
+
+- `refs/ghostlock-hlk-al00/`（同 4.14.116，自述"零 slide 利用链"）：
+  `docs/EXPLOIT.md §7`、`exploit/ghost1.c:100–119`；
+- `strategist` 在本机离线构建内核上以模块直接调用 `rt_mutex_setprio` 验证两种形态
+  都写回 `&rt_sched_class` 且无 oops：`work/logs/capmod-r3.log`；
+  两次启动的泄漏值减 System.map ⇒ slide `0x17e9400000` / `0x15ff000000`（均 2 MB 对齐）；
+- 设备常量已备：`rt_sched_class = 0xffffff800a35b430`（`work/ota/Image-hma.kallsyms`）；
+  task_struct 偏移（离线 DWARF）：`prio 0x140 / normal_prio 0x148 / sched_class 0x150 /
+  pi_lock 0x974 / pi_waiters 0x980 / pi_top_task 0x990 / pi_blocked_on 0x998 /
+  real_cred 0x8a0 / cred 0x8a8 / pid 0x6f0`。
+
+⇒ **"拿不到 slide"不再是阻塞**；剩下的是把 capture 在真机配置下跑通（进行中）。
 
 ### 4.5 已经排除、别再重复的路线（省时间用）
 
