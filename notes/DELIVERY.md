@@ -135,3 +135,47 @@ adb shell 'cd /data/local/tmp && ./gl-groomonly 0xffffffc000000000 0xffffffc0800
 - 侧信道"变快"判据用绝对阈值（手机底噪 ~1µs，781ns 永远不满足）→ 改为
   "相对下降 ≥4 倍"；
 - `clock_gettime` 偶发返回 0 使空桶基线为 0 → 多次采样直到非零。
+
+---
+
+## 八、结论（2026-12-13，目标收尾）
+
+### 交付了什么
+
+1. **一个在 QEMU 上稳定可用的无特权提权实现**：`exploit/build/ghostlock-cred`，
+   六次独立运行全部产出 `PROOF: MARK_UID0 uid=0` 与 `/tmp/proof-uid0.txt`。
+   全链只用数据指针写：不依赖 `/sys/kernel/slab/*/shrink`、不依赖
+   `kptr_restrict=0`、不使用 fake `file_operations`、没有一次间接调用。
+2. **与真机同源的内核与符号表**：`work/ota/Image-hma`、`Image-hma.kallsyms`
+   （205184 个符号），banner 与设备 `/proc/version` 逐字节相同。
+3. **真机侧的全部前置能力**：载体 `0xad01`、侧信道拿 `mm`（日志 29 次）、
+   无特权 groom 全流程、32448 字节 AF_UNIX 报文 order-3 分配（最多 4096 条）。
+4. **一套"真机配置"下的验证**：`GL_FIXED_GEOM`（不读 slabinfo/sysfs）+
+   `GL_NO_KALLSYMS` + AF_UNIX 报文 + 零符号写，在 QEMU 上 **4/7 命中**
+   （`gl-unixprobeq-r24/r26/r27/r29`）。
+5. **完整证据链**：每条结论都能对到 `work/logs/` 下的具体文件与行。
+
+### 没交付什么
+
+**真机上的 uid 0 与 proof 文件。** 真机四次尝试（`dev-devprobe-r1..r5`）全部在
+走链时 panic 重启。
+
+### 为什么，以及再往下需要什么
+
+1. **回收不可观测**：`/proc/slabinfo`、`/sys/kernel/slab/*`、`/proc/buddyinfo`
+   全被拒；`/proc/zoneinfo` 只有全局 `nr_slab_unreclaimable`（约 4.4 万页），
+   一次 32 KiB 丢弃只改变 8 页，淹没在噪声里。而 `i-answer.md` 的答 8 已经证明
+   **源码里不存在"必然丢弃已知页"的路径**，所以命中率只能靠压缩摘链窗口
+   （答 2 指出的 `acquire_slab():2022` 窗口）来提高，不能做到确定。
+2. **slide 无来源**：`CONFIG_RANDOMIZE_BASE=y` 已确认编进内核；链接时地址直接写
+   数据段会 panic（`dev-full-r1`）；`/proc/kallsyms`、`kptr_restrict`、
+   `/proc/cmdline`、`/proc/device-tree`、`/sys/fs/pstore` 全部不可读。
+
+**解除条件（任一）**：
+
+- 一个 uid 2000 可读的内核指针（任意 `/proc`、`/sys` 或驱动 `ioctl` 返回结构）
+  —— 同时给出 slide，之后按 `notes/DELIVERY.md` 第六节复现即可；
+- 或一个 uid 2000 可读的 slab/页分配状态接口 —— 把 4/7 推到接近 1，
+  但**仍然解决不了 slide**。
+
+在没有其一之前，继续在真机上尝试只会以约 43% 的概率重启且看不到失败原因。
