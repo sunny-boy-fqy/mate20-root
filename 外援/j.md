@@ -1,72 +1,80 @@
 # 以下几处代码的具体语义确认
 
-对象：Linux 4.14.116 衍生 arm64 内核（`kernel/locking/rtmutex.c`、`kernel/sched/core.c`、
-`include/linux/rtmutex.h`、`include/chipset_common/linux/hw_pi.h`）。本树行号以
-`Code_Opensource/kernel/` 为根。
+对象：Linux 4.14.116 衍生 arm64 内核（`kernel/locking/rtmutex.c`、
+`include/linux/rtmutex.h`、`include/linux/rbtree.h`、
+`include/chipset_common/linux/hw_pi.h`）。本树行号以 `Code_Opensource/kernel/` 为根。
 
-只问代码本身：哪个条件成立、哪个字段在何时被写、取值是多少。请按“是/否 + 依据的行”
-回答。提问方只有源码。
-
-背景（只作为定位用，不必回答）：`sched_setattr()` 会走
-`rt_mutex_adjust_prio_chain()`。我们在一个**自己写的假 `struct rt_mutex`** 上跑这条链，
-并用逐字节读回的手段观测内核对该结构写了什么。实测结果是：
-
-```
-lock->wait_lock        (lock+0x00): 0 -> 0x10001
-lock->waiters.rb_root  (lock+0x08): 0 -> 0xfffffff2a2a6bbf0
-lock->waiters.rb_leftmost (lock+0x10): <我们填的假 waiter> -> 0xfffffff2a2a6bbf0
-lock->owner            (lock+0x18): 保持 0
-```
+只问代码本身：某个函数做什么、某个字段在何时被写、取值是什么、某个函数的调用点有哪些。
+请按“是/否 + 依据的行”回答。
 
 ---
 
-## A. `rb_leftmost` 在那个时刻到底是什么
+## A. `rb_leftmost` 的维护
 
-1. `rt_mutex_adjust_prio_chain()` 的 `[7]` 里 `rt_mutex_dequeue(lock, waiter)` 与
-   `rt_mutex_enqueue(lock, waiter)` 分别调用什么函数？请给出函数名与行号，并说明
-   `rb_leftmost` 在这两个调用里分别由哪一行更新（是 `rb_erase_cached` /
-   `rb_insert_color_cached` 内部，还是调用点显式赋值）。
-2. 我们在 `[7]` 之后观测到 `rb_leftmost == rb_root.rb_node == 0xfffffff2a2a6bbf0`。
-   按源码，这个值最可能是（a）`struct rt_mutex_waiter` 的地址、（b）`struct task_struct`
-   的地址、还是（c）别的对象？请依据 `rt_mutex_enqueue()` 实参的来源与
-   `container_of`/`RB_ENTRY` 的定义给出判断。
-3. 有没有任何情形会让 `rb_root.rb_node` 或 `rb_leftmost` 直接存放**指向
-   `struct task_struct` 的指针**（而不是指向某个含 `rb_node` 成员的结构体）？
-   若有，请指出是哪条路径、哪一行。
+```c
+struct rb_root_cached {
+	struct rb_root rb_root;      /* 0x00: struct rb_node *rb_node */
+	struct rb_node *rb_leftmost; /* 0x08 */
+};
+```
 
-## B. 这条链上到底有没有“取锁”这一步
+1. `rb_insert_color_cached(node, root, leftmost)` 的实现是什么？请给出完整函数体，
+   并说明它在什么条件下会写 `root->rb_leftmost`、写成什么值。
+2. `rb_erase_cached(node, root)` 的实现是什么？请给出完整函数体，并说明它在哪些
+   分支里会写 `root->rb_leftmost`（含 `__rb_erase_augmented` 与
+   `rb_erase_augmented` 的展开），写成什么值。
+3. 这两个函数写入 `rb_leftmost` 的值的类型是什么——是传给它们的 `node` 指针本身，
+   还是某个由 `node` 推导出的其它地址？请给出推导所依据的行。
 
-4. `rt_mutex_adjust_prio_chain()` 里是否存在对 `try_to_take_rt_mutex()` 的调用？
-   请给出结论与行号；若没有，请说明 `[6]` 那一段实际只做什么。
-5. 在本内核里，`try_to_take_rt_mutex()`（`rtmutex.c:828`）的全部调用点有哪些
-   （函数 + 行号）？其中哪些可以被 `sched_setattr()` 间接引起，哪些只能由
-   `futex`/`rt_mutex_lock` 等加锁路径引起？
-6. 若一条 `rt_mutex_adjust_prio_chain()` 走到了 `[7]`，是否意味着
-   `try_to_take_rt_mutex()` 一定**没有**成功？请给出判断依据。
+## B. `rt_mutex_adjust_prio_chain()` 在 `[6]`、`[7]` 两段做什么
 
-## C. 从这个结构里取一个 task 指针的可能路径
+```c
+	/* [6] check_exit_conditions_2() protected by task->pi_lock and
+	 * lock->wait_lock.
+	 */
+	if (lock == orig_lock || rt_mutex_owner(lock) == top_task) {
+		debug_rt_mutex_deadlock(chwalk, orig_waiter, lock);
+		raw_spin_unlock(&lock->wait_lock);
+		ret = -EDEADLK;
+		goto out_unlock_pi;
+	}
+	...
+	prerequeue_top_waiter = rt_mutex_top_waiter(lock);
 
-7. 假设我们手里有上面那个 `0xfffffff2a2a6bbf0`（指向某个 `struct rt_mutex_waiter`
-   或类似对象），而内核会把它写回我们自己控制的内存。请列出源码里所有会把
-   “某个 waiter 的 `task` 字段”或“当前 `task_struct` 指针”写进一个
-   `struct rt_mutex`/`struct rt_mutex_waiter` 字段的语句（函数 + 行 + 写入的字段），
-   并指出其中哪些发生在 `sched_setattr()` 驱动的链上、哪些不会。
-8. `rt_mutex_set_owner()` 的定义与全部调用点是什么？它写入的字段在
-   `struct rt_mutex` 里的偏移是多少（按 `include/linux/rtmutex.h` 与 `pahole` 都可能
-   不一致，请以源码声明推算并给出字段顺序）？
-9. `mark_rt_mutex_waiters()` 的实现是什么？它是否会修改 `lock->owner` 的某些位，
-   而 `rt_mutex_owner()` 又如何从该字段还原指针？请给出两个函数的原文与行号，
-   并说明在 `owner == NULL` 时，一次加锁尝试后该字段的取值。
+	/* [7] Requeue the waiter in the lock waiter tree. */
+	rt_mutex_dequeue(lock, waiter);
+	...
+	waiter->prio = task->prio;
+	waiter->deadline = task->dl.deadline;
+	...
+	rt_mutex_enqueue(lock, waiter);
+```
 
-## D. 若要在一个我们可控内容的页上完成一次加锁
+4. `rt_mutex_dequeue()` 与 `rt_mutex_enqueue()` 的定义分别是什么（完整函数体）？
+   它们各自调用 `rb_erase_cached` / `rb_insert_color_cached` 的哪一行？
+5. `[6]` 这一段里出现的函数调用有哪些？请按出现顺序列出（函数名 + 行号）。
+   这一段是否包含对 `try_to_take_rt_mutex()` 或 `rt_mutex_set_owner()` 的调用？
+6. `[6]` 段的条件 `lock == orig_lock || rt_mutex_owner(lock) == top_task` 中，
+   `orig_lock` 与 `top_task` 分别是在哪里赋值的（行号）？它们的语义分别是什么？
 
-10. 要让 `try_to_take_rt_mutex()` 在一把我们自己写的 `struct rt_mutex` 上返回真，
-    源码要求同时满足哪些条件？请逐条列出（含 `mark_rt_mutex_waiters` 的影响、
-    `rt_mutex_owner(lock)` 的判定、`rt_mutex_has_waiters()` 的判定、以及
-    `CONFIG_HW_FUTEX_PI` 打开时 `hw_pi_can_steal()`/`rt_mutex_waiter_less()` 的分支）。
-11. 上一条的条件里，哪些字段位于 `struct rt_mutex` 与 `struct rt_mutex_waiter` 内、
-    因而可以事先写在可控页里？哪些字段必须由内核算出来？
-12. 如果目的只是“让内核对一把假 `rt_mutex` 执行 `rt_mutex_set_owner()`”，
-    在只用 `sched_setattr`、`futex`、`fork`、`mmap` 这几类系统调用的前提下，
-    源码里有没有一条能被调用的路径？若有，请给出完整调用链（函数 + 行）；若没有，
-    请指出缺哪一个前提。
+## C. `rt_mutex_set_owner()` 与 `owner` 字段
+
+7. `rt_mutex_set_owner()` 的定义是什么（完整函数体）？它写的是 `struct rt_mutex`
+   的哪个字段？按 `include/linux/rtmutex.h` 里 `struct rt_mutex` 的声明顺序推算
+   该字段的字节偏移。
+8. `rt_mutex_set_owner()` 的全部调用点有哪些？请逐个给出（所在函数 + 行号），
+   并说明每个调用点所在的函数是由哪些更上层的入口调用的（逐层列到
+   `sched_setattr`/`futex`/`rt_mutex_lock` 一类为止）。
+9. `mark_rt_mutex_waiters()` 与 `rt_mutex_owner()` 的完整实现各是什么？请说明在
+   `lock->owner` 为 0 时，调用一次 `mark_rt_mutex_waiters()` 之后该字段的取值，
+   以及 `rt_mutex_owner()` 会返回什么。
+10. `try_to_take_rt_mutex()` 的完整函数体是什么？请指出其中每一处对
+    `lock->owner` 的读或写（行号 + 该处的条件）。
+
+## D. 两处与上面相关的结构定义
+
+11. `include/linux/rtmutex.h` 里 `struct rt_mutex` 的完整声明是什么？请按字段顺序给出
+    （含 `wait_lock`、`waiters`、`owner` 以及任何 `CONFIG_*` 条件编译的字段）。
+12. `kernel/locking/rtmutex_common.h` 里 `struct rt_mutex_waiter` 的完整声明是什么？
+   请按字段顺序给出每个字段的字节偏移（可用 `pahole` 或按声明推算），并说明
+   `CONFIG_HW_FUTEX_PI` 打开时多出的字段（`major_prio` 等）在什么位置。
