@@ -42,7 +42,7 @@
 | **uid 0 的进程写出 proof 文件** | ✅ `[proof] wrote path#0 (uid=0)`、`PROOF: MARK_UID0 uid=0` | EVIDENCE §九·十四补、`gl-cred-r35.log` |
 | 完整流水线里无特权丢弃目标 slab | ✅ 无 `shrink`、无 root-only 写；`post` 修正后不再依赖槽位 | `work/logs/gl-ns-r20.log`、`gl-cred-r17.log` |
 | 真机：内核与符号 | ✅ 与设备同源（banner 逐字节相同），205184 个符号 | `work/ota/NOTES.md` |
-| 真机：侧信道拿 `mm` | ✅ 多次成功（不稳定，约 2/3） | `work/logs/dev-*.log` |
+| 真机：侧信道拿 `mm` | ✅ 日志里共 29 次 `MM_LEAKED=`（不稳定，约 2/3） | `work/logs/dev-*.log` |
 | 真机：无特权 groom | ✅ burn/pad/prefill/冻结/放空全部执行 | `dev-devprobe-r5.log` |
 | 真机：order-3 分配 | ✅ 32448 字节 AF_UNIX 报文，4096 条 | 同上 |
 | 真机：配置下回收+零符号写 | ✅ QEMU 上用同一份源码与参数 **4/7 命中** | `gl-unixprobeq-r24..r30.log` |
