@@ -46,3 +46,25 @@ value 区从 `S+0xC0` 起、到 `S+0x7FC0`，覆盖
 | 需要额外权限 | 无（若 unpriv bpf 允许） | 设备上**无** `CAP_SYS_RESOURCE` ⇒ 只能 1 MB pipe（10240B） |
 | 读回方式 | `BPF_MAP_LOOKUP_ELEM` | `read()` |
 | 设备未知 | `unprivileged_bpf_disabled` | 两块 slab 同次 discard 的概率（≈0.5） |
+
+## 设备实测结论（2026-12-13，`work/diag/bpf_dev_probe.c`）
+
+```
+uid=2000 BPF_MAP_CREATE(32576) -> -1 errno=13 (Permission denied)
+DEV-BPF-READBACK UNAVAILABLE
+```
+
+⇒ **BPF map 介质在真机上不可用**（SELinux 或 `unprivileged_bpf_disabled=1`）。
+本候选**否决**，设备侧读回交给管道方案。
+
+## 管道方案的前提在真机成立（`work/diag/pipe_dev_probe.c`）
+
+```
+uid=2000 F_SETPIPE_SZ(1048576) -> 1048576 errno=0 (Success)   slots=256, bufs_bytes=10240
+uid=2000 F_SETPIPE_SZ(524288)  -> 524288  errno=0 (Success)   slots=128, bufs_bytes=5120
+uid=2000 F_SETPIPE_SZ(262144)  -> 262144  errno=0 (Success)   slots=64,  bufs_bytes=2560
+```
+
+⇒ uid 2000 无需 `CAP_SYS_RESOURCE` 就能把 pipe 调到 1 MB；`kcalloc(256,40)=10240B`
+落 **kmalloc-16k = order-3 slab、2 个 16 KiB 对象**（`S+0` 与 `S+0x4000`）。
+**这是设备侧读回的唯一可行介质**（`piperead` 路线）。
