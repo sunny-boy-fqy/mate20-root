@@ -668,6 +668,25 @@ push 变多以后，目标页在链上停留的时间变长，中间任何一次
 填充者，把当前页填满，使 leaker 恒落在新页的槽 0；或者把 `pad` 的释放也移进
 紧凑块、按 fork 顺序统一处理。
 
+## 3·补十九、`外援/i-answer.md` 的关键结论与据此的改动
+
+| 问 | 答案要点 | 依据 |
+|---|---|---|
+| 1 | `inuse==35` 的页解冻时一定是 `add_partial(n, page, DEACTIVATE_TO_TAIL)`，**与 `nr_partial` 无关** | `2420–2428`、`2434`、`1959–1961` |
+| 2 | **存在摘链窗口**：`unfreeze_partials()` 放锁返回后，`acquire_slab():2022`（经 `get_partial_node():2050–2068`）可以把该页取成 `c->page`（`2063`） | 答 2 |
+| 3 | 快路径本身不写 `page->inuse`/`frozen`；但"曾是当前页"不代表之后还走快路径 | `3258–3298` |
+| 4 | `deactivate_slab()` 的调用点：`flush_slab():2517`、`___slab_alloc():2785/2796/2856` | 答 4 |
+| 5 | 若页是 `c->page` 且 36 个对象都进了 `c->freelist`，第二段 `new.inuse` 算到 0 ⇒ `M_FREE` ⇒ `discard_slab()`（`2375–2377`） | `2257–2314`、`2316` |
+| 6 | 空页挂在节点链上后，**没有第三条**自动回收路径，只有 `free_partial()`/`__kmem_cache_shrink()` | `4049–4061`、`4362–4389` |
+| 7 | 这两个的入口是缓存销毁、sysfs `shrink`、memcg 停用、内存下线——**没有 uid 2000 可达的** | 答 7 |
+| 8 | **不存在**"必然丢弃"的路径：`!new.inuse && n->nr_partial >= min_partial` 的第二项无法由页地址与初始占用推出 | 答 8 |
+| 9 | 若页是**被分配取走**才变成 `c->page`，那次分配会交出首对象，`new.inuse` 至少为 1，`M_FREE` 不成立 | `2821–2825` |
+| 10 | `slab_empty` 与 `M_FREE` 的判空表达式相同，但 `__slab_free` 走到那里要求 `prior != NULL`（页不满） | `3175–3176`、`2316–2317`、`3123` |
+
+**据此的改动**：既然摘链窗口来自"drain 之后、目标页最后一次 free 之前"的任何同 cache
+分配，就把这段压到最短——移除了窗口内的 `report_mm_cache()`（它会
+`open("/proc/slabinfo")`，分配 file/dentry）、`printf`/`fflush`，以及 `pad` 的释放。
+
 ## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
