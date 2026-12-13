@@ -670,9 +670,55 @@ HLK 的公式 `waiter_off = 0x248 − 0x1d0 = 0x78` 在本机变成负数，说�
 
 ---
 
-## 6. 提权终局对比（偏移已全部填入本机实测值）
+## 6. 提权终局对比（⚠️ 下表 HMA 列是"重建内核"的偏移，**不是真机**）
 
-| 步骤 | GH-4.14 | HLK | OP7P | **HMA-AL00（实测偏移）** |
+> ### 6.0 更正（2026-12-13，用设备 `Image-hma` 反汇编定死）
+>
+> 下表的 HMA 列取自 `build/layouts.json`，那是**我们自己 gcc 重建的内核**；
+> 真机（OTA 的 `Image-hma`，LTO+CFI）布局不同。确证方式：按
+> `file_off = addr - 0xffffff8008080000` 直接反汇编 `work/ota/Image-hma`
+> （注意 `.text` 高位区是 CFI 跳转表 `b <real>` thunk，要顺着 thunk 找真实函数体）。
+>
+> | 字段 | 重建内核 | **真机** | 证据 |
+> |---|---|---|---|
+> | `task->pid` | 0x6f0 | **0x5F8** | `hkip_check_uid_root`: `mrs x19,sp_el0` → `ldrsw x8,[x19,#1528]` |
+> | `real_cred` | 0x8a0 | **0x7A8** | `exit_creds`: `ldr/str x[0,#1960]` |
+> | `cred` | 0x8a8 | **0x7B0** | 同函数 `#1968` |
+> | `comm` | 0x8b0 | **0x7B8** | `init_task+0x7b8` 文件实测 `"swapper"` |
+> | `mm->owner` | 0x318 | **0x328** | `mm_update_next_owner`: `ldr x8,[x0,#808]; cmp x8,sp_el0` |
+> | `prio` / `normal_prio` / `sched_class` | 0x140/0x148/0x150 | **同左（未变）** | 真机 `rt_mutex_setprio` 体：`#320`/`#328`/`str x8,[x19,#336]` |
+> | `usage` | 0x28 | **同左（未变）** | 真机 `__put_task_struct` 体：`ldr w8,[x19,#40]` |
+> | `pi_waiters.rb_leftmost` / `pi_top_task` | 0x988/0x990 | **0x890/0x898** | 真机 `rt_mutex_setprio` 体：`#2192`（减 0x18 得 waiter）/ `#2200` |
+> | `pi_lock` / `pi_blocked_on` | 0x974/0x998 | **0x87C/0x8A0（按 -0xF8 推断）** | 与上面 pi_* 同一 -0xF8 位移 |
+>
+> **独立复核（lead，2026-12-13）**：本节更正我用设备 `Image-hma` 反汇编逐条验过。
+> 注意 `kallsyms` 里的地址落在 **CFI 跳转表**（`b <真实函数体>`），必须顺 thunk 找本体：
+> - `hkip_check_uid_root` → 本体 `0xffffff80093ebd3c`：
+>   `mrs x19, sp_el0; ldrsw x8, [x19, #1528]` ⇒ **`pid = 0x5F8`** ✓；
+> - `exit_creds` → 本体 `0xffffff80081c027c`：
+>   `ldr x8, [x0, #1960]; str xzr, [x0, #1960]` ⇒ **`real_cred = 0x7A8`** ✓
+>   （`cred` 随其后 +8 = `0x7B0`）。
+> 两条都与本节一致 ⇒ **本项目此前用 `build/layouts.json` 的偏移做真机链路是错的**，
+> 真机上会打到 `pi_blocked_on`（oops）而不是 cred。
+>
+> ⇒ 规律：**0x150 之前的字段与重建一致；之后的字段整体 -0xF8**（0x5F8 起的
+> `pid/cred/comm` 与 `pi_*` 块都符合）。`mm_struct` 则是整体 -0x10。
+>
+> **后果（会直接炸）**：真机 `task+0x8a0` 是 `pi_blocked_on`，写 `init_cred` 进去
+> 不会提权，且下一次 PI/futex 操作会把它当 `rt_mutex_waiter` 解引用 ⇒ oops
+> （`PANIC_ON_OOPS=y`）。用 `mm+0x318` 取 `owner` 打到的是 `ioctx_table`（NULL）⇒
+> `uuid[8]=0` 触发 `generate_random_uuid`，boot_id 恒为随机 UUID。
+> 另注：§6.1 里"`#1776 = 0x6f0` 已汇编验证"是对**重建 vmlinux** 验的，不是设备。
+>
+> 真机常量（`work/ota/Image-hma.kallsyms`）：`rt_sched_class 0xffffff800a35b430`、
+> `fair_sched_class 0xffffff800a35af30`、`init_cred 0xffffff800b3d4060`、
+> `random_table 0xffffff800b662220`、`empty_zero_page 0xffffff800b873000`、
+> `hkip_uid_root_bits 0xffffff800ba71000`、`hkip_gid_root_bits 0xffffff800ba72000`。
+>
+> 同一表格里 `rt_sched_class @ 0x154dca0`、`init_cred @ 0x23830c0` 等**都是重建的
+> 偏移**，真机不可用。
+
+| 步骤 | GH-4.14 | HLK | OP7P | **HMA-AL00（重建内核偏移，真机见 §6.0）** |
 |---|---|---|---|---|
 | 拿 slide | boot_id 双读 | fake sched_class 回读 | boot_id 双读 | **fake sched_class 回读**（`rt_sched_class` @ 0x154dca0） |
 | 写 `task->pid = 0` | — | ✅ `T+0x830` | — | **`T+0x6f0`** ← 必须，绕 HKIP |
@@ -717,6 +763,11 @@ hkip_check_uid_root:
 ```
 
 **`#1776 = 0x6f0`，与 `pahole` 测出的 `task_struct.pid` 完全一致。**
+
+> ⚠️ **更正（见 §6.0）**：以上反汇编来自**我们重建的 `vmlinux`**（gcc、无 CFI）。
+> 真机 `Image-hma` 的同一个函数是 `ldrsw x8, [x19, #1528]`，即 **`pid = 0x5F8`**。
+> 「`pid==0` 放行」的逻辑结论不变，但偏移必须换成 0x5F8；且 §九·十一补 已证明
+> `pid=0` 这笔与写原语冲突，真机链改用 HKIP 位图置位。
 
 ⇒ **`pid=0` 绕过成立，且是必需的**（HKIP 确实编译进去了）。
 
