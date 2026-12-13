@@ -1063,3 +1063,38 @@ HMA-AL00 源码不同源，其手法不能直接移植。
 结果把命中率打到 0。已用 `git checkout 484868d -- exploit/tools/ghostlock.c` 回退。
 
 当前 `ghostlock-scap` = 回退后的 groom + `GL_SCHED_CAPTURE`（FT 捕获）+ 捕获打印。
+
+---
+
+## 九·二十四补、零 slide 捕获：机制已证，**"页读回"这一环未打通**（2026-12-13 收尾）
+
+### 已确证
+
+1. **机制本身**（`capmod-r3`，内核模块直接调 `rt_mutex_setprio`）：
+   `lock->owner = 页内 fake task` ⇒ 链走 `[10]/[11]` ⇒ `p->sched_class` 被写成
+   `&rt_sched_class`（`sched/core.c:4783/4790/4796`），两种形态都无 oops；
+   两次启动的泄漏值减 System.map 得 slide `0x17e9400000` / `0x15ff000000`（2 MB 对齐）。
+2. **写原语在修复后的构建里完全可用**（`scap-r9`）：
+   `WRITE-LANDED` + `core_pattern <- '|/tmp/h h'`（root-only 全局项被改写）。
+3. **回退是必要的**：slot 窗口 5/7，我未重测的 ±35 窗口 0/6（见九·二十三补）。
+
+### 未打通（当前唯一阻塞）
+
+**"把内核写进页里的字节读回来"** 在真实 walk + 真实回收的页上还没成功：
+
+- **AF_UNIX + `MSG_PEEK`**：peek 全部成功（`n=32448 errno=0`）但 512 个报文内容与发送值
+  **完全一致**，而同一轮 `WRITE-LANDED` ⇒ 32448 B 大报文的内核数据页不是接收方的报文页，
+  **`MSG_PEEK` 读不回内核写入**（`scap-r11`）；
+- **xattr + `getxattr`**：读回本身可靠（`gl-probeq-r18/r19` 读到过 `wait_lock`/`rb_root`/
+  `rb_leftmost`），但带 `GL_SCHED_CAPTURE` 的组合跑到写阶段就 panic/超时
+  （`scapx-r1` 超时、`scapq-r1` panic），原因未定位。
+- 因此 `FT.sched_class`（页面 +0x1550）从未被读回过，**slide 未产出**。
+
+### 下一步（给接手者）
+
+1. 先让 `ghostlock-scapq` 稳定跑到 write（它 = probeq 的 xattr 时序 + FT 布置），
+   逐步二分：只加 `GL_SCHED_CAPTURE` 的其他副作用（fake task 字段、pair0 owner）；
+2. 拿到 `+0x1550` 的值后减 `rt_sched_class = 0xffffff80095cdca0`，校验 2 MB 对齐；
+3. 之后凭据链**必须换成设备偏移**（`real_cred 0x7A8 / cred 0x7B0 / pid 0x5F8 /
+   mm->owner 0x328`，`0x150` 之前的字段未变），并保留 shell 域（不要直接指 `init_cred`）;
+4. 真机执行前仍需用户逐次批准。
