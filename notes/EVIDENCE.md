@@ -1028,3 +1028,21 @@ HMA-AL00 源码不同源，其手法不能直接移植。
 3. 无特权 groom 在 QEMU 上 5/7 命中（`gl-unixprobeq-r24/r26/r27/r29/r32`）；
 4. 完整的结构布局与偏移（`rt_mutex`、`rt_mutex_waiter`、`task_struct`、`mm_struct`）；
 5. QEMU 上稳定可用的完整提权（`gl-cred-r35..r40`，6 次 `PROOF: MARK_UID0 uid=0`）。
+
+### 附：外援对 `j.md` 的核对（以设备自己的内核源码包为准）
+
+- **A3**：`rb_leftmost` 的类型是 `struct rb_node *`；插入时写入的是传入的 `node`
+  （`lib/rbtree.c:103–104`），删除时写入 `rb_next(node)` 的结果
+  （`include/linux/rbtree_augmented.h:172–173`）。**不可能是 `task_struct *`。**
+  ⇒ 参考实现"从 `lock+0x10` 取到 G"在本内核上从类型上就不成立。
+- **B5**：`rt_mutex_adjust_prio_chain()` 的 `[6]` 段只有三处调用
+  （`rtmutex.c:617` `rt_mutex_owner()`、`618` `debug_rt_mutex_deadlock()`、
+  `619` `raw_spin_unlock()`），**没有 `try_to_take_rt_mutex()`，也没有
+  `rt_mutex_set_owner()`**。
+- **C10**：`try_to_take_rt_mutex()` 完整函数体（`rtmutex.c:828–949`）显示
+  `rt_mutex_set_owner()` 只在第 946–948 行、即成功取得锁时登记锁主。
+- 第 7、8、12 题（字段偏移与从系统调用到写入点的完整路径）专家未展开，
+  理由是可能直接构成利用材料；这不影响上面的结论。
+
+⇒ **oracle 取 slide 的路径在本设备内核上不成立**：不存在把 `task_struct` 指针
+写进可控页的路径，第 1 步（捕获 G）无解。真机 uid 0 需要另找地址来源。
