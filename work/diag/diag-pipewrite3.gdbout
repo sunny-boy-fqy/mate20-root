@@ -1,0 +1,4 @@
+0xffffff9db6e9b5dc in ?? ()
+SLIDE=0x1daee00000 PIPE_WRITE_RT=0xffffff9db706fac0 PANIC_ON_OOPS_RT=work/diag/pipewrite.gdb:6: Error in sourced command file:
+Value can't be converted to integer.
+[Inferior 1 (process 1) detached]

@@ -1,0 +1,7 @@
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0xffffff800809b5dc in ?? ()
+LEADER=0xffffffc078161f80 stack=0xffffffc0776f4000
+THREAD 0xffffffc078166e40 tid=207 stack=0xffffffc07779c000 pibo=0xffffffc07779fbf0 off=0x3bf0
+THREAD 0xffffffc0779c6e40 tid=208 stack=0xffffffc0776dc000 pibo=0xffffffc0776dfbf0 off=0x3bf0
+[Inferior 1 (process 1) detached]

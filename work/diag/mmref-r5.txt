@@ -1,0 +1,20 @@
+MM=0xffffffe5770ef700 PAGE=0xffffffe5770e8000
+[groom] boundary pid=207 previous_processes=0 mm_slabs=3 objects_in_slab=36 (cache says 36)
+[ks] best=9/9 mm=0xffffffe5770ef700
+[ks] MM_LEAKED=0xffffffe5770ef700
+[groom] target child pid=278 pre=34 mm_slabs=3
+[groom] seeds=32 x 36 mm_slabs=36
+[reclaim] DIAG after leak close: total_objects=1296 slabs=36 partial=28 objects_partial=791 cpu_slabs=6
+[reclaim] DIAG after drain: total_objects=1296 slabs=36 partial=28 objects_partial=791 cpu_slabs=6
+[reclaim] DIAG target slab emptied first: total_objects=1296 slabs=36 partial=28 objects_partial=791 cpu_slabs=6
+[reclaim] DIAG after blanket release: total_objects=432 slabs=12 partial=4 objects_partial=0 cpu_slabs=7
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0xffffff960829b5dc in ?? ()
+MM=0xffffffe5770ef700 PAGE=0xffffffe5770e8000
+mm: mm_users=0 mm_count=0
+slots with task_size=0x8000000000: 36 / 36
+first 4 slots task_size: 0x8000000000 0x8000000000 0x8000000000 0x8000000000
+neighbour lower half 0xffffffe5770e0000 first words: 0x72423319ccbe7396 0x7fffffffff
+neighbour upper half 0xffffffe5770f0000 first words: 0 0
+[Inferior 1 (process 1) detached]

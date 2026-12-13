@@ -1,0 +1,15 @@
+MM=0xffffffde3714d080 PAGE=0xffffffde37148000
+[groom] boundary pid=240 previous_processes=33 mm_slabs=3 objects_in_slab=13 (cache says 36)
+[groom] boundary scan saw 13 objects but the cache says 36; treating the rollover as spurious and keeping 36
+[ks] best=13/13 mm=0xffffffde3714d080
+[ks] MM_LEAKED=0xffffffde3714d080
+[groom] target child pid=288 pre=34 mm_slabs=3
+[groom] seeds=32 x 36 mm_slabs=38
+[reclaim] DIAG after leak close: total_objects=1368 slabs=38 partial=28 objects_partial=784 cpu_slabs=8
+[reclaim] DIAG after drain: total_objects=1368 slabs=38 partial=28 objects_partial=784 cpu_slabs=8
+[reclaim] DIAG after blanket release: total_objects=504 slabs=14 partial=4 objects_partial=5 cpu_slabs=9
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0xffffff9b0809b5dc in ?? ()
+work/diag/mmref.gdb:4: Error in sourced command file:
+:1247: 连接超时.

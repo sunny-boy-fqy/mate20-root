@@ -1,0 +1,16 @@
+S=0xffffffc3b70e8000
+[reclaim] drain fired on 24 slabs (want >= cpu_partial+2)
+[reclaim] DIAG after target emptied (tight): total_objects=2196 slabs=61 partial=14 objects_partial=490 cpu_slabs=12
+[reclaim] DIAG after seed drain: total_objects=2196 slabs=61 partial=14 objects_partial=490 cpu_slabs=12
+[reclaim] DIAG after drain: total_objects=2196 slabs=61 partial=14 objects_partial=490 cpu_slabs=12
+[reclaim] DIAG target slab emptied first: total_objects=2196 slabs=61 partial=14 objects_partial=490 cpu_slabs=12
+[reclaim] DIAG after blanket release: total_objects=2196 slabs=61 partial=14 objects_partial=490 cpu_slabs=13
+[reclaim] DIAG after wave release (pre-spray): total_objects=324 slabs=9 partial=4 objects_partial=0 cpu_slabs=4
+[reclaim] DIAG after shrink: total_objects=324 slabs=9 partial=4 objects_partial=0 cpu_slabs=4
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0xffffff92c849b5dc in ?? ()
+S=0xffffffc3b70e8000
+Pattern not found.
+exact S: 0x259cb24d0a3e9972
+[Inferior 1 (process 1) detached]

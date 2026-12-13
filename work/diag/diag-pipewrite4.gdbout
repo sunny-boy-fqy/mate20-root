@@ -1,0 +1,12 @@
+0xffffff8239a9b5dc in ?? ()
+SLIDE=0x231a00000 PIPE_WRITE_RT=0xffffff8239c6fac0 TARGET_ALIAS=0xffffffd5c23fb398
+Breakpoint 1 at 0xffffff8239c6fac0
+[Switching to Thread 1.6]
+
+Thread 6 hit Breakpoint 1, 0xffffff8239c6fac0 in ?? ()
+hit pipe_write (this is the merge write; poke now)
+PIPE=0xffffffd6375a59c0 BUFS=0xffffffd6378f2000 buffers=16 nrbufs=1
+before: page=0xffffffbf58dd6880 off=0 len=1 ops=0xffffff823afe6668
+TARGET_ALIAS=0xffffffd5c23fb398 page_base=0xffffffd5c23fb000 PG=0xffffffbf5708fec0 off=0x398
+after : page=0xffffffbf5708fec0 off=920 len=0 ops=0xffffff823afe6668
+[Inferior 1 (process 1) detached]

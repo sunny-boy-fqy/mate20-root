@@ -1,0 +1,5 @@
+0xffffff82d289b5dc in ?? ()
+Breakpoint 1 at 0xffffff80082701c0: file /home/fangqiyu/projects/mate20-root/build/Code_Opensource/kernel/arch/arm64/include/asm/current.h, line 19.
+[Inferior 1 (process 1) exited normally]
+work/diag/piperead.gdb:7: Error in sourced command file:
+The program is not being run.

@@ -1,0 +1,4 @@
+[*] initramfs with geo_probe
+[*] booting (timeout 300s) -> /home/fangqiyu/projects/mate20-root/work/logs/geo-r2.log
+[*] exit=1 log=/home/fangqiyu/projects/mate20-root/work/logs/geo-r2.log (2 lines)
+--- markers ---

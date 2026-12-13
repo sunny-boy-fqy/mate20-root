@@ -1,0 +1,12 @@
+[*] initramfs with kmsg_probe
+[*] booting (timeout 380s) -> /home/fangqiyu/projects/mate20-root/work/logs/kmsg-r1.log
+[*] exit=0 log=/home/fangqiyu/projects/mate20-root/work/logs/kmsg-r1.log (1020 lines)
+--- markers ---
+[    0.000000s]===============[in spmi_pmic_mntn_init ]=============
+[    0.000000s][pid:1,cpu3,swapper/0,7]<bbox fail>hisi_bl31_panic_init: no compatible node found
+[    0.000000s][pid:1,cpu7,swapper/0,8]bootfail: func: bootfail_init line: 253, Register panic notifier in bootfail!
+===== HMA-AL00 vendor kernel under QEMU =====
+console=ttyAMA0 earlycon=pl011,0x9000000 panic=1 hhee_enable=false cma=0 nokaslr
+===== READY - entering exploit harness =====
+===== exploit exited: status=0 exited =====
+===== DONE - halting =====

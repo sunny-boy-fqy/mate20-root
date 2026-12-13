@@ -1,0 +1,11 @@
+0xffffff9618c9b5dc in ?? ()
+SLIDE=0x1610c00000 PIPE_WRITE_RT=0xffffff9618e6fac0 PANIC_ON_OOPS_RT=0xffffff961affb398
+Breakpoint 1 at 0xffffff9618e6fac0
+
+Thread 1 hit Breakpoint 1, 0xffffff9618e6fac0 in ?? ()
+hit pipe_write (this is the merge write; poke now)
+PIPE=0xffffffd0b8b37540 BUFS=0xffffffd0b8b52000 buffers=16 nrbufs=1
+before: page=0xffffffbf42ddcd00 off=0 len=1 ops=0xffffff961a1e6668
+TARGET=0xffffff961affb398 page_base=0xffffff961affb000 PG=0xffffffff586bfec0 off=0x398
+after : page=0xffffffff586bfec0 off=920 len=0 ops=0xffffff961a1e6668
+[Inferior 1 (process 1) detached]

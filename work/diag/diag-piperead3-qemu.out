@@ -1,0 +1,13 @@
+[*] initramfs with piperead_probe
+[*] booting (timeout 300s) -> /home/fangqiyu/projects/mate20-root/work/logs/diag-piperead3.log
+[*] exit=124 log=/home/fangqiyu/projects/mate20-root/work/logs/diag-piperead3.log (1691 lines)
+--- markers ---
+[    0.000000s]===============[in spmi_pmic_mntn_init ]=============
+[    0.000000s][pid:1,cpu1,swapper/0,6]<bbox fail>hisi_bl31_panic_init: no compatible node found
+[    0.000000s][pid:1,cpu1,swapper/0,7]bootfail: func: bootfail_init line: 253, Register panic notifier in bootfail!
+===== HMA-AL00 vendor kernel under QEMU =====
+console=ttyAMA0 earlycon=pl011,0x9000000 panic=1 hhee_enable=false cma=0
+===== READY - entering exploit harness =====
+[    0.000000s][1970:01:01 00:00:48][pid:207,cpu7,exploit,9]Unable to handle kernel paging request at virtual address ffffffb091de2820
+[    0.000000s][pid:207,cpu7,exploit,3]Kernel panic - not syncing: Fatal exception
+[    0.000000s][pid:207,cpu7,exploit,6]bootfail: func: process_panic_event line: 184, dump stack trace for panic @ ffffff8008224000!

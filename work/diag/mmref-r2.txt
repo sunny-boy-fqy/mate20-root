@@ -1,0 +1,17 @@
+MM=0xffffffe6b72e6200 PAGE=0xffffffe6b72e0000
+[groom] boundary pid=242 previous_processes=34 mm_slabs=4 objects_in_slab=39 (cache says 36)
+[ks] best=14/14 mm=0xffffffe6b72e6200
+[ks] MM_LEAKED=0xffffffe6b72e6200
+[groom] target child pid=316 pre=34 mm_slabs=4
+[groom] seeds=32 x 36 mm_slabs=38
+[reclaim] DIAG after leak close: total_objects=1368 slabs=38 partial=28 objects_partial=784 cpu_slabs=4
+[reclaim] DIAG after drain: total_objects=1368 slabs=38 partial=28 objects_partial=784 cpu_slabs=4
+[reclaim] DIAG after blanket release: total_objects=504 slabs=14 partial=4 objects_partial=0 cpu_slabs=4
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0xffffff9516c9b5dc in ?? ()
+MM=0xffffffe6b72e6200 PAGE=0xffffffe6b72e0000
+0xffffffe6b72e6248:	0x00000000	0x00000000
+owner=0
+mm->mmap=0x257e92682f1e6ff2 mm->task_size=0x8000000000 mm->pgd=0xffffffe6b6c53000
+[Inferior 1 (process 1) detached]

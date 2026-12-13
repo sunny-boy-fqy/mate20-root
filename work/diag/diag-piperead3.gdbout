@@ -1,0 +1,11 @@
+0xffffff9c4a69b5dc in ?? ()
+SLIDE=0x1c42600000 PIPE_READ_RT=0xffffff9c4a86fee0
+Breakpoint 1 at 0xffffff9c4a86fee0
+[Switching to Thread 1.5]
+
+Thread 5 hit Breakpoint 1, 0xffffff9c4a86fee0 in ?? ()
+PIPE=0xffffffe47746ccc0 buffers=16 nrbufs=1
+BUFS=0xffffffe4778a0800 page0=0xffffffbf91dd9fc0 off0=0 len0=4096 ops0=0xffffff9c4bbe6668
+S=0xffffffe4778a0000 PG=0xffffffb091de2800 OFF=0x800
+POKED page=0xffffffb091de2800 off=2048 len=4096
+[Inferior 1 (process 1) detached]

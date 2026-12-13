@@ -1,0 +1,11 @@
+0xffffff8c4809b5dc in ?? ()
+SLIDE=0xc40000000 PIPE_WRITE_RT=0xffffff8c4826fac0 PANIC_ON_OOPS_RT=0xffffff8c4a3fb398
+Breakpoint 1 at 0xffffff8c4826fac0
+[Switching to Thread 1.8]
+
+Thread 8 hit Breakpoint 1, 0xffffff8c4826fac0 in ?? ()
+hit #1 (write1, ignore)
+[Inferior 1 (process 1) exited normally]
+hit #2 (merge write, poke now)
+work/diag/pipewrite.gdb:12: Error in sourced command file:
+No registers.

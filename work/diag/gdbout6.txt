@@ -1,0 +1,10 @@
+MM=0xffffffe8772de580
+[reclaim] DIAG after leak close: total_objects=900 slabs=25 partial=14 objects_partial=406 cpu_slabs=10
+[reclaim] DIAG after drain: total_objects=900 slabs=25 partial=14 objects_partial=406 cpu_slabs=10
+[reclaim] DIAG after shrink: total_objects=864 slabs=24 partial=23 objects_partial=520 cpu_slabs=0
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0xffffff991309b5dc in ?? ()
+0xffffffe8772de5c8:	0x00000000
+0xffffffe8772de5cc:	0x00000000
+[Inferior 1 (process 1) detached]

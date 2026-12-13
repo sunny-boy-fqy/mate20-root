@@ -1,0 +1,44 @@
+[*] initramfs with ghostlock-mmref
+[*] booting (timeout 1050s) -> /home/fangqiyu/projects/mate20-root/work/logs/mmref-r1.log
+[*] exit=0 log=/home/fangqiyu/projects/mate20-root/work/logs/mmref-r1.log (1058 lines)
+--- markers ---
+[ks] B: fast-again candidates: 9845 (of 9846 slow)
+[ks] C: made2=1024 pile=77860 (36.9x)
+[ks] C: confirming ns3 > 7786 [10% of this pile's 77860]
+[ks] C: confirmed: 13
+[ks]   #0 addr=0x7fa4485968 ns1=335148 ns2=2108 ns3=362344
+[ks]   #1 addr=0x7fa54dcc20 ns1=672112 ns2=4232 ns3=374524
+[ks]   #2 addr=0x7fa55951e8 ns1=681732 ns2=4204 ns3=340336
+[ks]   #3 addr=0x7fa6eafab8 ns1=353704 ns2=2112 ns3=339520
+[ks]   #4 addr=0x7fa78b9b08 ns1=344856 ns2=4252 ns3=346180
+[ks]   #5 addr=0x7fa7d8e1b0 ns1=357364 ns2=2096 ns3=350772
+[ks]   #6 addr=0x7fa7de0440 ns1=366932 ns2=2108 ns3=330180
+[ks]   #7 addr=0x7fa90d0bc0 ns1=366296 ns2=2132 ns3=350236
+[ks]   #8 addr=0x7fa988d9a8 ns1=361648 ns2=2128 ns3=340176
+[ks]   #9 addr=0x7fa9cd7bf8 ns1=654172 ns2=2140 ns3=350280
+[ks]   #10 addr=0x7faa2a0a40 ns1=425808 ns2=4236 ns3=365892
+[ks]   #11 addr=0x7faa73ef30 ns1=360580 ns2=2084 ns3=337008
+[ks]   #12 addr=0x7fab083958 ns1=407668 ns2=2108 ns3=349280
+[ks] searching 252 candidate linear bases (0xffffffc000000000..0xfffffffec0000000 step 0x40000000), span 2048MB each
+[ks] full match at base 0xffffffddc0000000 after 120/252 bases
+[ks] best=13/13 mm=0xffffffde3714d080
+[ks] model predicted_hit=0/0 (0%) predicted_miss=24/24 (100%) round 1
+[ks] model predicted_hit=0/0 (0%) predicted_miss=12/24 (50%) round 2
+[ks] model predicted_hit=0/0 (0%) predicted_miss=1/24 (4%) round 3
+[ks] model accepted: 13 constraints, prediction unavailable
+[ks] MM_LEAKED=0xffffffde3714d080
+[groom] target child pid=288 pre=34 mm_slabs=3
+[leak] leaker pid=288 still alive, holding its mm
+[leak] holding 20s at mm=0xffffffde3714d080 for inspection
+[reclaim] target 0xffffffde37148000 is the upper half (bit15=1); upper half costs one extra order-3 allocation, not a rerun
+[leak] mm=0xffffffde3714d080 target_page=0xffffffde37148000 state=1
+[groom] post=36 mm_slabs=4
+[groom] seeds=32 x 36 mm_slabs=38
+[reclaim] seed fds still open: 1152 of 1152 (first fd=121)
+[reclaim] before free: total_objects=1368 slabs=38 partial=28 objects_partial=784 cpu_slabs=8
+[reclaim] free phase pinned to cpu 2
+[reclaim] after seed/pre free: total_objects=1368 slabs=38 partial=28 objects_partial=784 cpu_slabs=8
+[reclaim] spray armed=1
+[reclaim] DIAG after leak close: total_objects=1368 slabs=38 partial=28 objects_partial=784 cpu_slabs=8
+[reclaim] DIAG after drain: total_objects=1368 slabs=38 partial=28 objects_partial=784 cpu_slabs=8
+[reclaim] DIAG after blanket release: total_objects=504 slabs=14 partial=4 objects_partial=5 cpu_slabs=9

@@ -1,0 +1,17 @@
+S=0xffffffeef7220000
+[ks] MM_LEAKED=0xffffffeef7221f80
+[reclaim] DIAG after leak close: total_objects=756 slabs=21 partial=14 objects_partial=392 cpu_slabs=4
+[reclaim] DIAG after drain: total_objects=756 slabs=21 partial=14 objects_partial=392 cpu_slabs=4
+[reclaim] DIAG after blanket release: total_objects=396 slabs=11 partial=4 objects_partial=0 cpu_slabs=5
+[reclaim] DIAG after shrink: total_objects=108 slabs=3 partial=2 objects_partial=33 cpu_slabs=0
+[reclaim] order3 spray: armed=1 xattr=256
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0xffffff9c3ae9b5dc in ?? ()
+0xffffffeef7220000:	0xffffffeeea876b60	0xffffffeeea876b60
+0xffffffeef7220010:	0xffffffeef7335b00	0x0000000000001fe0
+0xffffffeef7220020:	0x4d4d5245434c3031	0x0000000000000000
+0xffffffeef7220030:	0x0000000000000000	0x0000000000000000
+0xffffffeef7220040:	0x0000000000000000	0x0000000000000000
+0xffffffeef7220050:	0x0000000000000000	0x0000000000000000
+[Inferior 1 (process 1) detached]

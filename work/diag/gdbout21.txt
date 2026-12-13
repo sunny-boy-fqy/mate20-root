@@ -1,0 +1,18 @@
+TARGET=0xffffffda772b8000
+[reclaim] DIAG after leak close: total_objects=792 slabs=22 partial=14 objects_partial=392 cpu_slabs=5
+[reclaim] DIAG after drain: total_objects=792 slabs=22 partial=14 objects_partial=392 cpu_slabs=5
+[reclaim] DIAG after blanket release: total_objects=432 slabs=12 partial=4 objects_partial=0 cpu_slabs=5
+[reclaim] DIAG after shrink: total_objects=144 slabs=4 partial=2 objects_partial=8 cpu_slabs=0
+[reclaim] order3 spray: armed=1 xattr=256
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0xffffff959229b5dc in ?? ()
+0xffffffda772b8000:	0xffffffda76c0f6e0	0xffffffda76c0f6e0
+0xffffffda772b8010:	0xffffffda6b520440	0x0000000000001fe0
+0xffffffda772b8020:	0x4d4d5245434c3031	0x4141414141414141
+0xffffffda772b8030:	0x4141414141414141	0x4141414141414141
+owner=0x4141414141414141
+0x4141414141414831:	Cannot access memory at address 0x4141414141414831
+0x4141414141414835:	Cannot access memory at address 0x4141414141414835
+0x41414141414149f1:	<error: Cannot access memory at address 0x41414141414149f1>
+[Inferior 1 (process 1) detached]

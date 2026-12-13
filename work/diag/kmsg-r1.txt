@@ -1,0 +1,8 @@
+[km] start pid=206 uid=0
+[km] /dev/kmsg fd=3 errno=0
+[km] filler written=0 errno=22
+[km] tagged write=96 errno=22
+[km] tagged2 write=96 errno=22
+[km] done
+work/diag/kmsg.gdb:4: Error in sourced command file:
+:1247: 连接超时.
