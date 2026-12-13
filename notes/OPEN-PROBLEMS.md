@@ -687,6 +687,30 @@ push 变多以后，目标页在链上停留的时间变长，中间任何一次
 分配，就把这段压到最短——移除了窗口内的 `report_mm_cache()`（它会
 `open("/proc/slabinfo")`，分配 file/dentry）、`printf`/`fflush`，以及 `pad` 的释放。
 
+## 3·补二十、**根因：`CONFIG_SLAB_FREELIST_RANDOM=y` 让 slot 不再等于分配次序**
+
+独立队友（checker）查出的根因，已用实验证实：
+
+- 本内核 `CONFIG_SLAB_FREELIST_RANDOM=y`（`build/kout-arm64/.config:284`），每个新 slab
+  的 freelist 由 `shuffle_freelist()` 打乱（`mm/slub.c:1733–1760`，`1831` 调用）；
+- 所以泄漏到的 `slot` 是**对象在页内的下标**，而不是它在 36 次连续 fork 中的**分配次序**；
+- 旧代码 `freeze_idx = pre_count - slot` 因此约一半运行冻结的是**相邻页**，目标页仍是满页、
+  不在任何链上，之后对它的 free 全走 `was_frozen` 早退（`slub.c:3123` 条件为假 → `3172`），
+  永远到不了 `discard_slab()`；
+- 成功率 ≈ `(36-slot)/36`：按 r24–r30 各自 slot 期望 4.14 次成功，实测 4/7 —— 43% 失败是
+  **必然**，不是噪声。
+
+**修法**：不再推断顺序，改为释放 leaker **邻域 ±35（71 个）**。页里的 36 个对象必在这段
+连续分配之内，所以无论顺序如何都会被覆盖；第一个释放的满页自动冻结，其余释放把它清空。
+
+`gl-unixprobeq-r32`（slot=12）验证：
+```
+DIAG after churn:          slabs=62
+DIAG after target emptied: slabs=61     ← -36、丢弃
+[probe] vsize(after)=0xfffe469d00000000 ... WRITE-LANDED
+```
+
+```
 ## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
 
 `adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
