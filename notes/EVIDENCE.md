@@ -1180,3 +1180,47 @@ hkip_gid_root_bits` **六个地址全部 = 链接时值 + 0x1c95e00000**，2 MB 
 - 计数读不到（真机没有 slabinfo）→ 保持原行为，不影响真机纪律。
 
 新目标：`make -C exploit build/ghostlock-scapq-nosym`（scapq 全部 flag + `GL_NO_KALLSYMS=1`）。
+
+---
+
+## 九·二十七补、★ **管道内核页读通道在 QEMU 上端到端成立**（第二个独立 slide 来源）2026-12-13
+
+由独立子代理 `piperead` 完成，源码/二进制只在 `work/diag/pipe/`（未动 `exploit/`）。
+证据：`work/logs/pipe-r2.log`。
+
+### 做法（要点）
+
+1. 用**项目自己的写原语** `gl_write()` 把 `pipe_buffer.page` 改成 `PG(目标页)`
+   （`GL_SLOTS` 8→64，因为每次调用泄漏 2 个线程，8 槽在 >8 次后会冲突）；
+2. `read(fd, buf, 4095)`：**只读 4095 保留 len=1**，避免触发 `anon_pipe_buf_release`
+   去 `put_page` 一个内核页；
+3. QEMU 里 `pipe->bufs` 地址用 root 引导拿到：AF_PACKET RX_RING 32768B
+   → `__get_free_pages(order=3)` → `/proc/self/pagemap` 读 PFN + `/dev/kmsg` 的
+   `memory  :` 行读线性基址 ⇒ 块 KVA 已知；`close(socket)` 把 32 KiB 还给 order-3
+   链表头；`F_SETPIPE_SZ(2 MiB)` → `kcalloc(512,40)=20480` → kmalloc-32k
+   （order-3 / 1 对象）正好吃掉它，`buf[0].page` 在 +0。
+   **pipe 创建与 `write(4096)` 全部在释放块之前完成**，释放后只允许 `F_SETPIPE_SZ`。
+4. 假 rt_mutex/waiter 放在另外 3 个 AF_PACKET 块（KVA 已知、用户态 `mmap` 直接写）。
+
+### 读数与自证
+
+| 检查 | 结果 |
+|---|---|
+| 读 `pipe->bufs` 自身页 | `word0=0xffffffbfbbddbe00 == PG(blk)` MATCH，`ops=0xffffff893dde6668` |
+| 读 `empty_zero_page` | **4095 字节全 0** ✓ |
+| 读 `_text` 那一页 | **4077/4095 与 `Image[0:4095]` 一致**；18 字节差异全在 `0x894/0x8a0/0x8f0` 等 initial-alternatives 补丁点（文件 `nop` → 运行时被启动期打补丁）✓ |
+| `ashmem_misc.fops` → `fops->open`（偏移 96） | `0xffffff893d320380` |
+
+### slide
+
+`slide_ops = slide_open = 0x934800000`，**均 2 MB 对齐**；与同一启动 `/proc/kallsyms`
+的 `anon_pipe_buf_ops` / `ashmem_open` / `_text` 三路 slide 完全一致 ✓
+⇒ `VERDICT: PIPE-READ-CHANNEL-OK`（独立于路线 A 的第二个 slide 来源）。
+
+### 设备侧唯一缺口：`bufs` 地址
+
+QEMU 的 AF_PACKET+pagemap+`/dev/kmsg` 是 root-only，设备不可用。
+设备方案：`F_SETPIPE_SZ(1 MiB)` 已实测可用 ⇒ 10240B ⇒ **kmalloc-16k = order-3 slab、
+2 个 16 KiB 对象**（`S+0`、`S+0x4000`），两处都写 `PG(target)`、读哪条命中哪条，
+绕开 `SLAB_FREELIST_RANDOM`。但需要**两块**已知页（S1 假锁、S2 pipe bufs）
+⇒ 需要两个不同 slab 的 mm 泄漏并在**同一次 groom** 里都丢弃（未验证，待测）。
