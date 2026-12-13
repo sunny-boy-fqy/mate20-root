@@ -966,3 +966,33 @@ rt_mutex_dequeue(lock, waiter);
 偏移 0 的 `tree_entry`，随后 `BUG_ON(w->lock != lock)`。所以
 `rb_leftmost == NULL` 的全零页当 `lock` 用会在 `:678` 直接读 `0x38` 崩掉。
 详见 [OPEN-PROBLEMS.md §2](OPEN-PROBLEMS.md)。
+
+---
+
+## 九·二十一补、捕获 G 的机制障碍（`gl-probeq-r18/r19`，2026-12-13）
+
+参考实现的 G 是从 `lock->waiters.rb_leftmost` 读到的，但在本内核这条触发链上做不到：
+
+1. **`rt_mutex_adjust_prio_chain()` 的 `[6]` 没有 `try_to_take_rt_mutex()`**
+   （`kernel/locking/rtmutex.c:618` 只是 `lock == orig_lock || rt_mutex_owner(lock) == top_task`
+   的死锁检查），所以 adjust 路径**永不执行** `rt_mutex_set_owner()`，`lock->owner` 不会被写。
+   我们与参考都用 `sched_setattr` 驱动这条链（`ghost1.c:1409/1486/1606`），因此同样不写 owner。
+2. 实测差分（xattr 读回，`gl-probeq-r18` / `r19` 两次一致）：
+   ```
+   +0x400: 0 -> 0x10001                        wait_lock 被加锁
+   +0x408: 0 -> 0xfffffff2a2a6bbf0             waiters.rb_root
+   +0x410: 0xfffffff2adb284a0 -> 同上的指针      rb_leftmost
+   ```
+   即 `[7] rt_mutex_enqueue()` 把一个**真实 waiter（内核栈地址）**挂进了我们的假 lock 树。
+   按 `rb_root_cached` 语义这个值指向 `struct rt_mutex_waiter`，不是 `task_struct`；
+   参考实现如何由它得到 G，未能从源码还原。
+3. 捕获模式（把该 lock 的 top waiter `prio` 设为 100 让取锁成功）**无效**，
+   因为这条链根本不取锁；`r18`/`r19` 的改动偏移完全相同。
+
+### 结论
+
+- 已具备：真机配置下可读回的 32 KiB 页（xattr + `getxattr` 差分）、零符号指针写、
+  完整的假 `rt_mutex`/`rt_mutex_waiter` 布局（`task` 0x30、`lock` 0x38、`prio` 0x50）、
+  5/7 命中的丢弃+回收、真机侧信道与 order-3 分配。
+- 未解：G 的取得方式；常驻盖章/触发线程；owner 链（`lock->owner=G` +
+  `waiter->task=G+0x10` + `ph->prio=200`）；真机 slide。
