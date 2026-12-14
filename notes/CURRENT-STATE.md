@@ -135,7 +135,8 @@
 `scap-drain-r3` 的 `DRAIN-CAPTURE-OK`）；真正的缺口是 **HKIP 认证环节**：
 `task+0x5F8` 的字节级清零在设备上没有可行后端（S2 需要 4 MiB pipe，uid 2000
 做不到；`VMEMMAP_START` 因 memstart 随机为负而不可解引用）；因此设备二进制
-已用 `GL_S2_ALLOW_BLIND_REDIRECT` 编译期 fail-closed。
+在**不定义** `GL_S2_ALLOW_BLIND_REDIRECT` 的构建里（= 5 个设备目标）编译期 fail-closed
+（QEMU 演练目标才定义该宏），设备二进制因此不含 S2 之后的任何链写。
 
 ### 4.4 困境二（**已被推翻**）：我们以为"没有路径把内核指针写进可控页"
 

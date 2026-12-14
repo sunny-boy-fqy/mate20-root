@@ -1135,8 +1135,12 @@ if (cred->fsuid == 0)             -> 拒绝
   与 `struct cred` 布局逐字段吻合）；
 - `struct cred` 的 `security` 在 **+0x78**（`selinux_cred_free` 的 `ldr x0,[x0,#120]`），
   与重建内核一致 ⇒ **cred 布局在设备上没变**（只有 `task_struct` 整体 -0xF8）；
-- 设备上 `task+0x5F8` **不是 pid**（`sys_getpid` 走 `task+0x670` 取 `struct pid`），
-  它是 HKIP 用于位图索引的那个值。
+- **订正（2026-12-14，M2 oracle 实测）**：`task+0x5F8` **就是 `task->pid`**。
+  早期结论"它不是 pid"是错的：boot_id oracle 把 `random_table[5].data` 指到
+  `task+0x6F0`（QEMU 布局的 pid 槽）后读出首 4 字节 `cf000000` = 0xCF = 该进程 pid，
+  清字节写后又变 `00000000`（`work/logs/m2-run-v1.log` / `m2-run-r1.log`）。
+  `sys_getpid` 读 `task+0x670` 是因为它走 `task_tgid_vnr()`（读 tgid/namespace），
+  不代表 `task->pid` 槽不在此处。
 
 ---
 
