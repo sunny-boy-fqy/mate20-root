@@ -13,7 +13,13 @@ import sys
 
 ROOT = pathlib.Path("/home/fangqiyu/projects/mate20-root")
 BASE = 0xffffff8008080000
+# The device and the rebuilt kernel both link _text at the same VA, so
+# "symbol - BASE" is a valid offset for either -- but the VALUES differ.
+# Default source is the DEVICE kallsyms (OTA image); build/System.map is QEMU.
+SRC_DEVICE = ROOT / "work/ota/Image-hma.kallsyms"
+SRC_QEMU = ROOT / "build/System.map"
 HEADER = ROOT / "exploit/include/target_hma_al00.h"
+HEADER_QEMU = ROOT / "exploit/include/target_qemu.h"
 
 SYMS = {
     "SYM_INIT_TASK": "init_task",
@@ -47,8 +53,13 @@ SYMS = {
 
 
 def main():
+    qemu = "--qemu" in sys.argv
+    src, hdr = (SRC_QEMU, HEADER_QEMU) if qemu else (SRC_DEVICE, HEADER)
+    if not src.exists():
+        print(f"data source missing: {src}", file=sys.stderr)
+        return 1
     smap = {}
-    for line in open(ROOT / "build/System.map", errors="replace"):
+    for line in open(src, errors="replace"):
         p = line.split()
         if len(p) >= 3:
             smap.setdefault(p[2], int(p[0], 16))
@@ -62,21 +73,18 @@ def main():
     # The symbol values below come from build/System.map, i.e. our REBUILT
     # kernel — writing them into the device header silently turns QEMU addresses
     # into "device facts" (the project already shipped that mistake once).
-    if "hma" in HEADER.name and "--allow-overwrite-device" not in sys.argv:
-        print(f"refusing to overwrite device header {HEADER} with values derived "
-              f"from {SYSMAP} (rebuilt kernel).",
-              file=sys.stderr)
-        print("pass --allow-overwrite-device only if you really mean it.",
-              file=sys.stderr)
+    if qemu and hdr == HEADER:
+        print("refusing to write QEMU values into the device header", file=sys.stderr)
         return 2
+    print(f"[*] data source: {src}  ->  {hdr}")
 
-    text = HEADER.read_text()
+    text = HEADER.read_text() if hdr == HEADER else HEADER.read_text()
     for macro, sym in SYMS.items():
         val = f"0x{smap[sym] - BASE:x}ULL"
         text = re.sub(rf"(#define {macro})\s+0x[0-9a-f]+ULL",
                       lambda m: m.group(1).ljust(30) + " " + val, text)
-    HEADER.write_text(text)
-    print(f"refreshed {len(SYMS)} symbol offsets in {HEADER.name}")
+    hdr.write_text(text)
+    print(f"refreshed {len(SYMS)} symbol offsets in {hdr.name}")
     return 0
 
 

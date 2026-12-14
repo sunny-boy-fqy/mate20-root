@@ -1,8 +1,18 @@
 # HMA-AL00 内存态 root（GhostLock / CVE-2026-43499 移植）
 
+> **⚠️ 硬警告（2026-12-14，第二轮独立审查 `work/diag/review2/SUMMARY.md`）**
+> **当前不存在任何能在真机上完成提权的二进制。** 设备链的认证环节依赖
+> `task+0x5F8` 的字节级清零，而它原先的实现路径（pipe bufs 的
+> "kmalloc-16k slab"）在编译期即不成立（本内核 SLUB 的
+> `KMALLOC_MAX_CACHE_SIZE = 8192`，16 KiB 请求走 `kmalloc_large`），
+> 且设备上无法把 pipe 调到 4 MiB（需 `CAP_SYS_RESOURCE`）⇒ S2/HKIP
+> 链路是 fail-closed 死路。真机上的写原语**也从未跑完一次**
+> （所有设备日志都止于 `WAIT_REQUEUE_PI`，没有 `carrier landed`）。
+> 真机执行一律暂停，直到该环节有确定性方案。
+
 一句话：把 CVE-2026-43499（`rt_mutex_start_proxy_lock()` 失败路径清错
 `pi_blocked_on` 的归属）移植到华为 4.14.116 arm64 内核，已在本机 QEMU 上
-跑通 uid 2000 → uid 0。真机尚未接上设备，所以**真机链路未验收**。
+跑通 uid 2000 → uid 0（零符号源）。**真机链路未验收，且当前没有任何设备二进制能完成提权**——见下方硬警告。
 
 ---
 

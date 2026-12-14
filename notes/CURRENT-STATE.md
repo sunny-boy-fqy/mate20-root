@@ -1,5 +1,15 @@
 # 当前状态（唯一权威）
 
+> **⚠️ 硬警告（2026-12-14，第二轮独立审查 `work/diag/review2/SUMMARY.md`）**
+> **当前不存在任何能在真机上完成提权的二进制。** 设备链的认证环节依赖
+> `task+0x5F8` 的字节级清零，而它原先的实现路径（pipe bufs 的
+> "kmalloc-16k slab"）在编译期即不成立（本内核 SLUB 的
+> `KMALLOC_MAX_CACHE_SIZE = 8192`，16 KiB 请求走 `kmalloc_large`），
+> 且设备上无法把 pipe 调到 4 MiB（需 `CAP_SYS_RESOURCE`）⇒ S2/HKIP
+> 链路是 fail-closed 死路。真机上的写原语**也从未跑完一次**
+> （所有设备日志都止于 `WAIT_REQUEUE_PI`，没有 `carrier landed`）。
+> 真机执行一律暂停，直到该环节有确定性方案。
+
 > 事实与证据见 [EVIDENCE.md](EVIDENCE.md)；未解问题见 [OPEN-PROBLEMS.md](OPEN-PROBLEMS.md)；
 > 参考实现的移植差异见 [PORTING.md](PORTING.md)；源码位置与查证规则见
 > [../README.md](../README.md) 第一、二节。
@@ -86,7 +96,7 @@
 | 侧信道泄漏 `mm_struct` 地址 | `work/logs/dev-*.log` 里 29 行 `MM_LEAKED=` |
 | 无特权 groom（不读 slabinfo/sysfs/kallsyms） | `dev-devprobe-r5.log` 全流程执行 |
 | order-3 分配（32448 字节 AF_UNIX 报文，最多 4096 条） | 同上 |
-| 真机配置下"丢弃 + 报文回收 + 零符号写" | QEMU 上 5/7 命中：`gl-unixprobeq-r24/r26/r27/r29/r32.log` |
+| 真机配置下"丢弃 + 报文回收 + 零符号写" | QEMU 上 `r24–r32` 为 **5/9**、`r24–r30` 为 **4/7**（按 `RECLAIM_HOLD` 统计；只写"5/7"是错的）：`gl-unixprobeq-r24/r26/r27/r29/r32.log` |
 | 页内容可读回（内核写了什么） | `gl-probeq-r18/r19.log`（xattr + `getxattr` 差分） |
 | QEMU 完整提权 | `gl-cred-r35..r40.log` 六次 `PROOF: MARK_UID0 uid=0` |
 
@@ -165,14 +175,14 @@ task 指针、实测 `owner(+0x18)` 恒为 0 ⇒ 没有路径写 task 指针 ⇒
 - 报文 spray 的"命中率"问题：曾经以为是它，实际是 groom 的槽位推断错
   （`CONFIG_SLAB_FREELIST_RANDOM=y`，见 `notes/EVIDENCE.md` 九·二十补），已修；
 - 调 drain 的 push 次数/种子分组（r34–r37）：都是"先放空再推"的顺序错误，
-  改成"邻域 ±35 释放 + 冻结时仍在链上"的配方后才稳定（5/7）。
+  改成"邻域 ±35 释放 + 冻结时仍在链上"的配方后才稳定（`r24–r32` 5/9；`r24–r30` 4/7）。
 
 ### 4.6 解除条件（任一，具体可检验）
 
 1. **一个 uid 2000 可读的内核指针**：任意 `/proc`、`/sys` 文件或驱动 `ioctl`
    返回结构里带一个内核地址即可。有了它 slide 直接算出，后续都是已有能力：
    五笔指针写 → 置 HKIP 位 → `cred = init_cred` → uid 0 → 写 proof。
-2. **一个 uid 2000 可读的 slab/页分配状态接口**：能把 5/7 的回收命中率推近 1，
+2. **一个 uid 2000 可读的 slab/页分配状态接口**：能把 5/9 的回收命中率推近 1，
    但**不解决 slide**，仍需第 1 条。
 3. **确认本设备启动时不带 KASLR**（例如 `/proc/cmdline` 里有 `nokaslr`）：
    那么链接时地址可直接用，也能走通。
