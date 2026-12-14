@@ -2,11 +2,12 @@
 
 > **⚠️ 硬警告（2026-12-14，第二轮独立审查 `work/diag/review2/SUMMARY.md`）**
 > **当前不存在任何能在真机上完成提权的二进制。** 设备链的认证环节依赖
-> `task+0x5F8` 的字节级清零，而它原先的实现路径（pipe bufs 的
-> "kmalloc-16k slab"）在编译期即不成立（本内核 SLUB 的
-> `KMALLOC_MAX_CACHE_SIZE = 8192`，16 KiB 请求走 `kmalloc_large`），
-> 且设备上无法把 pipe 调到 4 MiB（需 `CAP_SYS_RESOURCE`）⇒ S2/HKIP
-> 链路是 fail-closed 死路。真机上的写原语**也从未跑完一次**
+> `task+0x5F8` 的字节级清零；它的载体原先假设 pipe bufs 落在
+> "kmalloc-16k slab" 上——该前提不成立（本内核 SLUB 的
+> `KMALLOC_MAX_CACHE_SIZE = 8192`，16 KiB/20 KiB/40 KiB 的 bufs 都走
+> `kmalloc_large` 的 order-2/3/4 **页分配**，不是 slab）。真正不可行的是
+> 设备侧：S2 需要 order-4（4 MiB pipe），而 uid 2000 受 `pipe-max-size`
+> （1 MiB）与 `CAP_SYS_RESOURCE` 限制做不到 ⇒ S2/HKIP 是 fail-closed 死路。真机上的写原语**也从未跑完一次**
 > （所有设备日志都止于 `WAIT_REQUEUE_PI`，没有 `carrier landed`）。
 > 真机执行一律暂停，直到该环节有确定性方案。
 

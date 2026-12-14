@@ -993,7 +993,7 @@ rt_mutex_dequeue(lock, waiter);
 
 - 已具备：真机配置下可读回的 32 KiB 页（xattr + `getxattr` 差分）、零符号指针写、
   完整的假 `rt_mutex`/`rt_mutex_waiter` 布局（`task` 0x30、`lock` 0x38、`prio` 0x50）、
-  5/7 命中的丢弃+回收、真机侧信道与 order-3 分配。
+  `r24–r32` 5/9（`r24–r30` 4/7）的丢弃+回收、真机侧信道与 order-3 分配。
 - 未解：G 的取得方式；常驻盖章/触发线程；owner 链（`lock->owner=G` +
   `waiter->task=G+0x10` + `ph->prio=200`）；真机 slide。
 
@@ -1025,7 +1025,7 @@ HMA-AL00 源码不同源，其手法不能直接移植。
 
 1. 真机配置下**可读回的 32 KiB 页**（xattr+`getxattr` 差分；AF_UNIX 报文路径同源）；
 2. **零符号指针写**（`*(T)=V`，T/V 都是我们指定的数字，不需要任何内核符号）；
-3. 无特权 groom 在 QEMU 上 5/7 命中（`gl-unixprobeq-r24/r26/r27/r29/r32`）；
+3. 无特权 groom 在 QEMU 上 `r24–r32` 5/9、`r24–r30` 4/7（按 `RECLAIM_HOLD` 统计，`gl-unixprobeq-r24..r32`）；
 4. 完整的结构布局与偏移（`rt_mutex`、`rt_mutex_waiter`、`task_struct`、`mm_struct`）；
 5. QEMU 上稳定可用的完整提权（`gl-cred-r35..r40`，6 次 `PROOF: MARK_UID0 uid=0`）。
 
@@ -1055,10 +1055,10 @@ HMA-AL00 源码不同源，其手法不能直接移植。
 
 | 窗口方案 | 代码 | 结果 |
 |---|---|---|
-| **slot 窗口**（`first = a_pos - slot`、`last = a_pos + 35 - slot`） | `484868d`（r24–r32 用的就是它） | **5/7 命中**（`gl-unixprobeq-r24/r26/r27/r29/r32`） |
+| **slot 窗口**（`first = a_pos - slot`、`last = a_pos + 35 - slot`） | `484868d`（r24–r32 用的就是它） | **`r24–r32` 5/9、`r24–r30` 4/7**（`gl-unixprobeq-r24..r32`；"5/7"在任何区间都不成立） |
 | ±35 窗口（`first = a_pos-35`、`last = a_pos+35`） | 我在 r33 前手工重打、未再测量 | **0/6**（r33–r37、scap-r5..r8 全部 `NULL deref at 0x38`） |
 
-教训：r32 的日志时间（14:34）与 `484868d` 的提交时间完全一致，说明 5/7 就是 slot 窗口
+教训：r32 的日志时间（14:34）与 `484868d` 的提交时间完全一致，说明那批成功就是 slot 窗口
 跑出来的；±35 是"理论上更严谨（不依赖分配次序）"的改动，但**没有重测就当成修好**，
 结果把命中率打到 0。已用 `git checkout 484868d -- exploit/tools/ghostlock.c` 回退。
 
@@ -1076,7 +1076,7 @@ HMA-AL00 源码不同源，其手法不能直接移植。
    两次启动的泄漏值减 System.map 得 slide `0x17e9400000` / `0x15ff000000`（2 MB 对齐）。
 2. **写原语在修复后的构建里完全可用**（`scap-r9`）：
    `WRITE-LANDED` + `core_pattern <- '|/tmp/h h'`（root-only 全局项被改写）。
-3. **回退是必要的**：slot 窗口 5/7，我未重测的 ±35 窗口 0/6（见九·二十三补）。
+3. **回退是必要的**：slot 窗口 `r24–r32` 5/9（`r24–r30` 4/7），我未重测的 ±35 窗口 0/6（见九·二十三补）。
 
 ### 未打通（当前唯一阻塞）
 
@@ -1299,7 +1299,7 @@ fault addr = 0xcf00000010      /* = 该值 + 0x10 */
 ### 附：两段 groom 设备版的首个运行样本（`pipe-dev-r1.log`）
 
 `NULL pointer dereference at 0x38`（= `rt_mutex_waiter->lock`），发生在 **stage1 的 probe 写验证**，
-是设备配置单段 **5/7 里那 2/7 的 reclaim miss**（groom 本身正常：`slot=23/36`、
+是设备配置单段 **`r24–r32` 5/9 里那 4 次 reclaim miss** 之一（groom 本身正常：`slot=23/36`、
 order-3 free 156→27），不是两段设计的问题。该构建留作 A 的 drain 方案失败时的兜底。
 
 ---

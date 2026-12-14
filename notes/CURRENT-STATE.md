@@ -2,11 +2,12 @@
 
 > **⚠️ 硬警告（2026-12-14，第二轮独立审查 `work/diag/review2/SUMMARY.md`）**
 > **当前不存在任何能在真机上完成提权的二进制。** 设备链的认证环节依赖
-> `task+0x5F8` 的字节级清零，而它原先的实现路径（pipe bufs 的
-> "kmalloc-16k slab"）在编译期即不成立（本内核 SLUB 的
-> `KMALLOC_MAX_CACHE_SIZE = 8192`，16 KiB 请求走 `kmalloc_large`），
-> 且设备上无法把 pipe 调到 4 MiB（需 `CAP_SYS_RESOURCE`）⇒ S2/HKIP
-> 链路是 fail-closed 死路。真机上的写原语**也从未跑完一次**
+> `task+0x5F8` 的字节级清零；它的载体原先假设 pipe bufs 落在
+> "kmalloc-16k slab" 上——该前提不成立（本内核 SLUB 的
+> `KMALLOC_MAX_CACHE_SIZE = 8192`，16 KiB/20 KiB/40 KiB 的 bufs 都走
+> `kmalloc_large` 的 order-2/3/4 **页分配**，不是 slab）。真正不可行的是
+> 设备侧：S2 需要 order-4（4 MiB pipe），而 uid 2000 受 `pipe-max-size`
+> （1 MiB）与 `CAP_SYS_RESOURCE` 限制做不到 ⇒ S2/HKIP 是 fail-closed 死路。真机上的写原语**也从未跑完一次**
 > （所有设备日志都止于 `WAIT_REQUEUE_PI`，没有 `carrier landed`）。
 > 真机执行一律暂停，直到该环节有确定性方案。
 
@@ -130,9 +131,11 @@
 `PROOF: MARK_UID0 uid=0 euid=0` + `wrote path#0` + `child status: Uid: 0 0`。
 证据 `work/logs/scapq-nosym-r2.log`、`notes/EVIDENCE.md` 九·二十六补。
 
-**剩余未完成**：真机 uid 0。缺的是"设备侧读回介质"（xattr 被 SELinux 拒、
-AF_UNIX `MSG_PEEK` 读不回内核写入；BPF map 被 EACCES 否决；
-管道通道前提已确认可用，由 `piperead` 推进）。
+**剩余未完成**：真机 uid 0。设备侧读回介质已解决（AF_UNIX 全队列 drain，
+`scap-drain-r3` 的 `DRAIN-CAPTURE-OK`）；真正的缺口是 **HKIP 认证环节**：
+`task+0x5F8` 的字节级清零在设备上没有可行后端（S2 需要 4 MiB pipe，uid 2000
+做不到；`VMEMMAP_START` 因 memstart 随机为负而不可解引用）；因此设备二进制
+已用 `GL_S2_ALLOW_BLIND_REDIRECT` 编译期 fail-closed。
 
 ### 4.4 困境二（**已被推翻**）：我们以为"没有路径把内核指针写进可控页"
 
@@ -160,9 +163,10 @@ task 指针、实测 `owner(+0x18)` 恒为 0 ⇒ 没有路径写 task 指针 ⇒
   都写回 `&rt_sched_class` 且无 oops：`work/logs/capmod-r3.log`；
   两次启动的泄漏值减 System.map ⇒ slide `0x17e9400000` / `0x15ff000000`（均 2 MB 对齐）；
 - 设备常量已备：`rt_sched_class = 0xffffff800a35b430`（`work/ota/Image-hma.kallsyms`）；
-  task_struct 偏移（离线 DWARF）：`prio 0x140 / normal_prio 0x148 / sched_class 0x150 /
-  pi_lock 0x974 / pi_waiters 0x980 / pi_top_task 0x990 / pi_blocked_on 0x998 /
-  real_cred 0x8a0 / cred 0x8a8 / pid 0x6f0`。
+  **设备** task_struct 偏移（`Image-hma` 反汇编实测）：`prio 0x140 / normal_prio 0x148 /
+  sched_class 0x150 / pi_lock 0x87c / pi_waiters 0x888 / pi_top_task 0x898 /
+  pi_blocked_on 0x8a0 / real_cred 0x7a8 / cred 0x7b0 / pid 0x5f8`
+  （注意：重建内核是 0x974/0x980/0x990/0x998/0x8a0/0x8a8/0x6f0 —— 不要混用）。
 
 ⇒ **"拿不到 slide"不再是阻塞**；剩下的是把 capture 在真机配置下跑通（进行中）。
 

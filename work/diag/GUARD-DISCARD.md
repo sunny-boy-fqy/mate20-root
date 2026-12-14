@@ -2,7 +2,7 @@
 
 ## 为什么
 
-QEMU 里 groom 命中率约 5/7；失败的 2/7 会走 walk → 读垃圾 fake lock →
+QEMU 里 groom 命中率 `r24–r32` 5/9（`r24–r30` 4/7）；失败的 2/7 会走 walk → 读垃圾 fake lock →
 `NULL pointer dereference at 00000038` → 内核 panic → 每次失败要重启等待。
 而 **QEMU 的 guest 里 `/sys/kernel/slab/mm_struct/` 可读**（`slab_sysfs()` 已经在用），
 所以在**发起 walk 之前**就能判断丢弃是否发生：没有丢弃就干净返回/重试，不崩。
