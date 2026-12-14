@@ -140,6 +140,12 @@ static int glargs_split(char **argv, int max)
         } else if (*p == ' ') {
             *p = 0;
             break;
+        } else if (*p == '\n' || *p == '\r') {
+            /* glargs is usually the LAST kernel parameter, so the final token
+             * ends at the newline.  Without this the last argv entry keeps the
+             * trailing "\n" (argv[3] == "--s2\n") and strcmp() silently fails. */
+            *p = 0;
+            break;
         } else if (*p) {
             break;
         }
