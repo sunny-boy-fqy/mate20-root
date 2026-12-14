@@ -1,0 +1,7 @@
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0xffffff800809b5dc in ?? ()
+No symbol table is loaded.  Use the "file" command.
+Cannot execute this command while the target is running.
+Use the "interrupt" command to stop the target
+and then try again.

@@ -1,0 +1,2048 @@
+ffffff80082aaf7c  a9ba6ffc               stp	x28, x27, [sp, #-96]!
+ffffff80082aaf80  a90167fa               stp	x26, x25, [sp, #16]
+ffffff80082aaf84  a9025ff8               stp	x24, x23, [sp, #32]
+ffffff80082aaf88  a90357f6               stp	x22, x21, [sp, #48]
+ffffff80082aaf8c  a9044ff4               stp	x20, x19, [sp, #64]
+ffffff80082aaf90  a9057bfd               stp	x29, x30, [sp, #80]
+ffffff80082aaf94  910143fd               add	x29, sp, #0x50
+ffffff80082aaf98  d10703ff               sub	sp, sp, #0x1c0
+ffffff80082aaf9c  f0018828               adrp	x8, 0xffffff800b3b1000
+ffffff80082aafa0  f9456508               ldr	x8, [x8, #2760]
+ffffff80082aafa4  320003e9               orr	w9, wzr, #0x1
+ffffff80082aafa8  910343fb               add	x27, sp, #0xd0
+ffffff80082aafac  0a611d34               bic	w20, w9, w1, lsr #7
+ffffff80082aafb0  2a0603fc               orr	w28, wzr, w6
+ffffff80082aafb4  2a0503f6               orr	w22, wzr, w5
+ffffff80082aafb8  aa0403f8               orr	x24, xzr, x4
+ffffff80082aafbc  aa0303fa               orr	x26, xzr, x3
+ffffff80082aafc0  2a0203f7               orr	w23, wzr, w2
+ffffff80082aafc4  aa0003f3               orr	x19, xzr, x0
+ffffff80082aafc8  f9007368               str	x8, [x27, #224]
+ffffff80082aafcc  12177428               and	w8, w1, #0xfffffe7f
+ffffff80082aafd0  2a1403f9               orr	w25, wzr, w20
+ffffff80082aafd4  b90057e6               str	w6, [sp, #84]
+ffffff80082aafd8  36400141               tbz	w1, #8, 0xffffff80082ab000
+ffffff80082aafdc  71002d1f               subs	wzr, w8, #0xb
+ffffff80082aafe0  928004a0               movn	x0, #0x25
+ffffff80082aafe4  54007ea8               b.hi	0xffffff80082abfb8  // b.pmore
+ffffff80082aafe8  320003e9               orr	w9, wzr, #0x1
+ffffff80082aafec  1ac82129               lslv	w9, w9, w8
+ffffff80082aaff0  5281402a               movz	w10, #0xa01
+ffffff80082aaff4  6a0a013f               ands	wzr, w9, w10
+ffffff80082aaff8  54007e00               b.eq	0xffffff80082abfb8  // b.none
+ffffff80082aaffc  321f0299               orr	w25, w20, #0x2
+ffffff80082ab000  7100311f               subs	wzr, w8, #0xc
+ffffff80082ab004  928004a0               movn	x0, #0x25
+ffffff80082ab008  54007d88               b.hi	0xffffff80082abfb8  // b.pmore
+ffffff80082ab00c  b00104ca               adrp	x10, 0xffffff800a344000
+ffffff80082ab010  2a0803e9               orr	w9, wzr, w8
+ffffff80082ab014  911f494a               add	x10, x10, #0x7d2
+ffffff80082ab018  1000008b               adr	x11, 0xffffff80082ab028
+ffffff80082ab01c  7869794c               ldrh	w12, [x10, x9, lsl #1]
+ffffff80082ab020  8b0c096b               add	x11, x11, x12, lsl #2
+ffffff80082ab024  d61f0160               br	x11
+ffffff80082ab028  d0018829               adrp	x9, 0xffffff800b3b1000
+ffffff80082ab02c  3971e129               ldrb	w9, [x9, #3192]
+ffffff80082ab030  7100053f               subs	wzr, w9, #0x1
+ffffff80082ab034  54000201               b.ne	0xffffff80082ab074  // b.any
+ffffff80082ab038  51001908               sub	w8, w8, #0x6
+ffffff80082ab03c  7100191f               subs	wzr, w8, #0x6
+ffffff80082ab040  540001a8               b.hi	0xffffff80082ab074  // b.pmore
+ffffff80082ab044  b00104c9               adrp	x9, 0xffffff800a344000
+ffffff80082ab048  911ff129               add	x9, x9, #0x7fc
+ffffff80082ab04c  1000008a               adr	x10, 0xffffff80082ab05c
+ffffff80082ab050  7868792b               ldrh	w11, [x9, x8, lsl #1]
+ffffff80082ab054  8b0b094a               add	x10, x10, x11, lsl #2
+ffffff80082ab058  d61f0140               br	x10
+ffffff80082ab05c  aa1303e0               orr	x0, xzr, x19
+ffffff80082ab060  2a1903e1               orr	w1, wzr, w25
+ffffff80082ab064  aa1a03e2               orr	x2, xzr, x26
+ffffff80082ab068  2a1f03e3               orr	w3, wzr, wzr
+ffffff80082ab06c  94000f49               bl	0xffffff80082aed90  ; -> futex_lock_pi
+ffffff80082ab070  140003d1               b	0xffffff80082abfb4
+ffffff80082ab074  928004a0               movn	x0, #0x25
+ffffff80082ab078  140003d0               b	0xffffff80082abfb8
+ffffff80082ab07c  910153e5               add	x5, sp, #0x54
+ffffff80082ab080  aa1303e0               orr	x0, xzr, x19
+ffffff80082ab084  2a1903e1               orr	w1, wzr, w25
+ffffff80082ab088  aa1803e2               orr	x2, xzr, x24
+ffffff80082ab08c  2a1703e3               orr	w3, wzr, w23
+ffffff80082ab090  2a1603e4               orr	w4, wzr, w22
+ffffff80082ab094  2a1f03e6               orr	w6, wzr, wzr
+ffffff80082ab098  140003c6               b	0xffffff80082abfb0
+ffffff80082ab09c  1280001c               movn	w28, #0x0
+ffffff80082ab0a0  b90057fc               str	w28, [sp, #84]
+ffffff80082ab0a4  aa1303e0               orr	x0, xzr, x19
+ffffff80082ab0a8  2a1903e1               orr	w1, wzr, w25
+ffffff80082ab0ac  2a1703e2               orr	w2, wzr, w23
+ffffff80082ab0b0  aa1a03e3               orr	x3, xzr, x26
+ffffff80082ab0b4  2a1c03e4               orr	w4, wzr, w28
+ffffff80082ab0b8  9400084f               bl	0xffffff80082ad1f4  ; -> futex_wait
+ffffff80082ab0bc  140003be               b	0xffffff80082abfb4
+ffffff80082ab0c0  320003fa               orr	w26, wzr, #0x1
+ffffff80082ab0c4  d102e3a8               sub	x8, x29, #0xb8
+ffffff80082ab0c8  910163e2               add	x2, sp, #0x58
+ffffff80082ab0cc  aa1303e0               orr	x0, xzr, x19
+ffffff80082ab0d0  2a1403e1               orr	w1, wzr, w20
+ffffff80082ab0d4  2a1f03e3               orr	w3, wzr, wzr
+ffffff80082ab0d8  a9067fff               stp	xzr, xzr, [sp, #96]
+ffffff80082ab0dc  f9002fff               str	xzr, [sp, #88]
+ffffff80082ab0e0  a900ff7f               stp	xzr, xzr, [x27, #8]
+ffffff80082ab0e4  f9006bff               str	xzr, [sp, #208]
+ffffff80082ab0e8  a908a37a               stp	x26, x8, [x27, #136]
+ffffff80082ab0ec  b81583bf               stur	wzr, [x29, #-168]
+ffffff80082ab0f0  97fffdae               bl	0xffffff80082aa7a8  ; -> get_futex_key
+ffffff80082ab0f4  3500d940               cbnz	w0, 0xffffff80082acc1c
+ffffff80082ab0f8  531c7b88               ubfm	w8, w28, #28, #30
+ffffff80082ab0fc  f9001fe8               str	x8, [sp, #56]
+ffffff80082ab100  53186f88               ubfm	w8, w28, #24, #27
+ffffff80082ab104  f9000fe8               str	x8, [sp, #24]
+ffffff80082ab108  130c5f88               sbfm	w8, w28, #12, #23
+ffffff80082ab10c  b90043e8               str	w8, [sp, #64]
+ffffff80082ab110  12001108               and	w8, w8, #0x1f
+ffffff80082ab114  d5384115               mrs	x21, sp_el0
+ffffff80082ab118  d5384109               mrs	x9, sp_el0
+ffffff80082ab11c  f90007e9               str	x9, [sp, #8]
+ffffff80082ab120  b90017e8               str	w8, [sp, #20]
+ffffff80082ab124  910343e2               add	x2, sp, #0xd0
+ffffff80082ab128  320003e3               orr	w3, wzr, #0x1
+ffffff80082ab12c  aa1803e0               orr	x0, xzr, x24
+ffffff80082ab130  2a1403e1               orr	w1, wzr, w20
+ffffff80082ab134  97fffd9d               bl	0xffffff80082aa7a8  ; -> get_futex_key
+ffffff80082ab138  3500d760               cbnz	w0, 0xffffff80082acc24
+ffffff80082ab13c  910163e0               add	x0, sp, #0x58
+ffffff80082ab140  97fffbb7               bl	0xffffff80082aa01c  ; -> hash_futex
+ffffff80082ab144  aa0003f9               orr	x25, xzr, x0
+ffffff80082ab148  910343e0               add	x0, sp, #0xd0
+ffffff80082ab14c  97fffbb4               bl	0xffffff80082aa01c  ; -> hash_futex
+ffffff80082ab150  f9401fed               ldr	x13, [sp, #56]
+ffffff80082ab154  aa0003ee               orr	x14, xzr, x0
+ffffff80082ab158  91001331               add	x17, x25, #0x4
+ffffff80082ab15c  91001012               add	x18, x0, #0x4
+ffffff80082ab160  a90283f1               stp	x17, x0, [sp, #40]
+ffffff80082ab164  f90013f2               str	x18, [sp, #32]
+ffffff80082ab168  14000029               b	0xffffff80082ab20c
+ffffff80082ab16c  aa1a03e0               orr	x0, xzr, x26
+ffffff80082ab170  948223b5               bl	0xffffff800a334044  ; -> rwsem_down_read_failed.cfi
+ffffff80082ab174  14000119               b	0xffffff80082ab5d8
+ffffff80082ab178  aa1a03e0               orr	x0, xzr, x26
+ffffff80082ab17c  97fe6879               bl	0xffffff8008245360  ; -> rwsem_wake.cfi
+ffffff80082ab180  1400012c               b	0xffffff80082ab630
+ffffff80082ab184  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ab188  35001f68               cbnz	w8, 0xffffff80082ab574
+ffffff80082ab18c  d53b4228               mrs	x8, daif
+ffffff80082ab190  37381f28               tbnz	w8, #7, 0xffffff80082ab574
+ffffff80082ab194  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ab198  320003e0               orr	w0, wzr, #0x1
+ffffff80082ab19c  11000508               add	w8, w8, #0x1
+ffffff80082ab1a0  b90012a8               str	w8, [x21, #16]
+ffffff80082ab1a4  948207f3               bl	0xffffff800a32d170  ; -> __schedule
+ffffff80082ab1a8  a94247f2               ldp	x18, x17, [sp, #32]
+ffffff80082ab1ac  a94337ee               ldp	x14, x13, [sp, #48]
+ffffff80082ab1b0  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ab1b4  51000508               sub	w8, w8, #0x1
+ffffff80082ab1b8  b90012a8               str	w8, [x21, #16]
+ffffff80082ab1bc  f94002a8               ldr	x8, [x21]
+ffffff80082ab1c0  370ffea8               tbnz	w8, #1, 0xffffff80082ab194
+ffffff80082ab1c4  140000ec               b	0xffffff80082ab574
+ffffff80082ab1c8  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ab1cc  35001ec8               cbnz	w8, 0xffffff80082ab5a4
+ffffff80082ab1d0  d53b4228               mrs	x8, daif
+ffffff80082ab1d4  37381e88               tbnz	w8, #7, 0xffffff80082ab5a4
+ffffff80082ab1d8  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ab1dc  320003e0               orr	w0, wzr, #0x1
+ffffff80082ab1e0  11000508               add	w8, w8, #0x1
+ffffff80082ab1e4  b90012a8               str	w8, [x21, #16]
+ffffff80082ab1e8  948207e2               bl	0xffffff800a32d170  ; -> __schedule
+ffffff80082ab1ec  a94247f2               ldp	x18, x17, [sp, #32]
+ffffff80082ab1f0  a94337ee               ldp	x14, x13, [sp, #48]
+ffffff80082ab1f4  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ab1f8  51000508               sub	w8, w8, #0x1
+ffffff80082ab1fc  b90012a8               str	w8, [x21, #16]
+ffffff80082ab200  f94002a8               ldr	x8, [x21]
+ffffff80082ab204  370ffea8               tbnz	w8, #1, 0xffffff80082ab1d8
+ffffff80082ab208  140000e7               b	0xffffff80082ab5a4
+ffffff80082ab20c  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ab210  eb0e033f               subs	xzr, x25, x14
+ffffff80082ab214  11000508               add	w8, w8, #0x1
+ffffff80082ab218  b90012a8               str	w8, [x21, #16]
+ffffff80082ab21c  54000429               b.ls	0xffffff80082ab2a0  // b.plast
+ffffff80082ab220  910011c8               add	x8, x14, #0x4
+ffffff80082ab224  f9800251               prfm	pstl1strm, [x18]
+ffffff80082ab228  885ffe49               ldaxr	w9, [x18]
+ffffff80082ab22c  1140412a               add	w10, w9, #0x10, lsl #12
+ffffff80082ab230  880b7e4a               stxr	w11, w10, [x18]
+ffffff80082ab234  35ffffab               cbnz	w11, 0xffffff80082ab228
+ffffff80082ab238  4ac9412a               eor	w10, w9, w9, ror #16
+ffffff80082ab23c  340000ca               cbz	w10, 0xffffff80082ab254
+ffffff80082ab240  d50320bf               hint	#0x5
+ffffff80082ab244  d503205f               hint	#0x2
+ffffff80082ab248  485ffd0b               ldaxrh	w11, [x8]
+ffffff80082ab24c  4a49416a               eor	w10, w11, w9, lsr #16
+ffffff80082ab250  35ffffaa               cbnz	w10, 0xffffff80082ab244
+ffffff80082ab254  b900cbea               str	w10, [sp, #200]
+ffffff80082ab258  b81303a9               stur	w9, [x29, #-208]
+ffffff80082ab25c  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ab260  91001329               add	x9, x25, #0x4
+ffffff80082ab264  11000508               add	w8, w8, #0x1
+ffffff80082ab268  b90012a8               str	w8, [x21, #16]
+ffffff80082ab26c  f9800231               prfm	pstl1strm, [x17]
+ffffff80082ab270  885ffe28               ldaxr	w8, [x17]
+ffffff80082ab274  1140410a               add	w10, w8, #0x10, lsl #12
+ffffff80082ab278  880b7e2a               stxr	w11, w10, [x17]
+ffffff80082ab27c  35ffffab               cbnz	w11, 0xffffff80082ab270
+ffffff80082ab280  4ac8410a               eor	w10, w8, w8, ror #16
+ffffff80082ab284  340000ca               cbz	w10, 0xffffff80082ab29c
+ffffff80082ab288  d50320bf               hint	#0x5
+ffffff80082ab28c  d503205f               hint	#0x2
+ffffff80082ab290  485ffd2b               ldaxrh	w11, [x9]
+ffffff80082ab294  4a48416a               eor	w10, w11, w8, lsr #16
+ffffff80082ab298  35ffffaa               cbnz	w10, 0xffffff80082ab28c
+ffffff80082ab29c  14000022               b	0xffffff80082ab324
+ffffff80082ab2a0  eb0e033f               subs	xzr, x25, x14
+ffffff80082ab2a4  91001328               add	x8, x25, #0x4
+ffffff80082ab2a8  f9800231               prfm	pstl1strm, [x17]
+ffffff80082ab2ac  885ffe29               ldaxr	w9, [x17]
+ffffff80082ab2b0  1140412a               add	w10, w9, #0x10, lsl #12
+ffffff80082ab2b4  880b7e2a               stxr	w11, w10, [x17]
+ffffff80082ab2b8  35ffffab               cbnz	w11, 0xffffff80082ab2ac
+ffffff80082ab2bc  4ac9412a               eor	w10, w9, w9, ror #16
+ffffff80082ab2c0  340000ca               cbz	w10, 0xffffff80082ab2d8
+ffffff80082ab2c4  d50320bf               hint	#0x5
+ffffff80082ab2c8  d503205f               hint	#0x2
+ffffff80082ab2cc  485ffd0b               ldaxrh	w11, [x8]
+ffffff80082ab2d0  4a49416a               eor	w10, w11, w9, lsr #16
+ffffff80082ab2d4  35ffffaa               cbnz	w10, 0xffffff80082ab2c8
+ffffff80082ab2d8  b900cbea               str	w10, [sp, #200]
+ffffff80082ab2dc  b81303a9               stur	w9, [x29, #-208]
+ffffff80082ab2e0  54000262               b.cs	0xffffff80082ab32c  // b.hs, b.nlast
+ffffff80082ab2e4  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ab2e8  910011c9               add	x9, x14, #0x4
+ffffff80082ab2ec  11000508               add	w8, w8, #0x1
+ffffff80082ab2f0  b90012a8               str	w8, [x21, #16]
+ffffff80082ab2f4  f9800251               prfm	pstl1strm, [x18]
+ffffff80082ab2f8  885ffe48               ldaxr	w8, [x18]
+ffffff80082ab2fc  1140410a               add	w10, w8, #0x10, lsl #12
+ffffff80082ab300  880b7e4a               stxr	w11, w10, [x18]
+ffffff80082ab304  35ffffab               cbnz	w11, 0xffffff80082ab2f8
+ffffff80082ab308  4ac8410a               eor	w10, w8, w8, ror #16
+ffffff80082ab30c  340000ca               cbz	w10, 0xffffff80082ab324
+ffffff80082ab310  d50320bf               hint	#0x5
+ffffff80082ab314  d503205f               hint	#0x2
+ffffff80082ab318  485ffd2b               ldaxrh	w11, [x9]
+ffffff80082ab31c  4a48416a               eor	w10, w11, w8, lsr #16
+ffffff80082ab320  35ffffaa               cbnz	w10, 0xffffff80082ab314
+ffffff80082ab324  b900cbea               str	w10, [sp, #200]
+ffffff80082ab328  b81303a8               stur	w8, [x29, #-208]
+ffffff80082ab32c  b94043e8               ldr	w8, [sp, #64]
+ffffff80082ab330  36f802fc               tbz	w28, #31, 0xffffff80082ab38c
+ffffff80082ab334  b94043e8               ldr	w8, [sp, #64]
+ffffff80082ab338  7100811f               subs	wzr, w8, #0x20
+ffffff80082ab33c  54000263               b.cc	0xffffff80082ab388  // b.lo, b.ul, b.last
+ffffff80082ab340  b00189c0               adrp	x0, 0xffffff800b3e4000
+ffffff80082ab344  d00134e1               adrp	x1, 0xffffff800a949000
+ffffff80082ab348  9114c000               add	x0, x0, #0x530
+ffffff80082ab34c  91221021               add	x1, x1, #0x884
+ffffff80082ab350  94809f71               bl	0xffffff800a2d3114  ; -> ___ratelimit.cfi
+ffffff80082ab354  34000140               cbz	w0, 0xffffff80082ab37c
+ffffff80082ab358  f94007e2               ldr	x2, [sp, #8]
+ffffff80082ab35c  d10343a0               sub	x0, x29, #0xd0
+ffffff80082ab360  321c03e1               orr	w1, wzr, #0x10
+ffffff80082ab364  940725f1               bl	0xffffff8008474b28  ; -> __get_task_comm.cfi
+ffffff80082ab368  b94043e2               ldr	w2, [sp, #64]
+ffffff80082ab36c  d00134e0               adrp	x0, 0xffffff800a949000
+ffffff80082ab370  d10343a1               sub	x1, x29, #0xd0
+ffffff80082ab374  91226c00               add	x0, x0, #0x89b
+ffffff80082ab378  97fe8aa5               bl	0xffffff800824de0c  ; -> printk.cfi
+ffffff80082ab37c  b94017e8               ldr	w8, [sp, #20]
+ffffff80082ab380  a94337ee               ldp	x14, x13, [sp, #48]
+ffffff80082ab384  a94247f2               ldp	x18, x17, [sp, #32]
+ffffff80082ab388  1ac82348               lslv	w8, w26, w8
+ffffff80082ab38c  f94006a9               ldr	x9, [x21, #8]
+ffffff80082ab390  aa1803ea               orr	x10, xzr, x24
+ffffff80082ab394  b100114a               adds	x10, x10, #0x4
+ffffff80082ab398  9a8983e9               csel	x9, xzr, x9, hi	// hi = pmore
+ffffff80082ab39c  da9f314a               csinv	x10, x10, xzr, cc	// cc = lo, ul, last
+ffffff80082ab3a0  fa09015f               sbcs	xzr, x10, x9
+ffffff80082ab3a4  9a9f87ea               csinc	x10, xzr, xzr, hi	// hi = pmore
+ffffff80082ab3a8  b40003ea               cbz	x10, 0xffffff80082ab424
+ffffff80082ab3ac  f94006a9               ldr	x9, [x21, #8]
+ffffff80082ab3b0  ea29031f               bics	xzr, x24, x9
+ffffff80082ab3b4  9a9f030a               csel	x10, x24, xzr, eq	// eq = none
+ffffff80082ab3b8  d503229f               hint	#0x14
+ffffff80082ab3bc  b94aaea9               ldr	w9, [x21, #2732]
+ffffff80082ab3c0  710011bf               subs	wzr, w13, #0x4
+ffffff80082ab3c4  11000529               add	w9, w9, #0x1
+ffffff80082ab3c8  b90aaea9               str	w9, [x21, #2732]
+ffffff80082ab3cc  54000aa8               b.hi	0xffffff80082ab520  // b.pmore
+ffffff80082ab3d0  b00104cc               adrp	x12, 0xffffff800a344000
+ffffff80082ab3d4  911fb18c               add	x12, x12, #0x7ec
+ffffff80082ab3d8  10000089               adr	x9, 0xffffff80082ab3e8
+ffffff80082ab3dc  786d798b               ldrh	w11, [x12, x13, lsl #1]
+ffffff80082ab3e0  8b0b0929               add	x9, x9, x11, lsl #2
+ffffff80082ab3e4  d61f0120               br	x9
+ffffff80082ab3e8  321903eb               orr	w11, wzr, #0x80
+ffffff80082ab3ec  d503201f               hint	#0x0
+ffffff80082ab3f0  128001af               movn	w15, #0xd
+ffffff80082ab3f4  12800150               movn	w16, #0xa
+ffffff80082ab3f8  f9800151               prfm	pstl1strm, [x10]
+ffffff80082ab3fc  885f7d49               ldxr	w9, [x10]
+ffffff80082ab400  2a0803ec               orr	w12, wzr, w8
+ffffff80082ab404  881bfd4c               stlxr	w27, w12, [x10]
+ffffff80082ab408  3400009b               cbz	w27, 0xffffff80082ab418
+ffffff80082ab40c  4b1b016b               sub	w11, w11, w27
+ffffff80082ab410  35ffff6b               cbnz	w11, 0xffffff80082ab3fc
+ffffff80082ab414  2a1003fb               orr	w27, wzr, w16
+ffffff80082ab418  d5033bbf               dmb	ish
+ffffff80082ab41c  d503201f               hint	#0x0
+ffffff80082ab420  14000041               b	0xffffff80082ab524
+ffffff80082ab424  128001bb               movn	w27, #0xd
+ffffff80082ab428  14000049               b	0xffffff80082ab54c
+ffffff80082ab42c  321903eb               orr	w11, wzr, #0x80
+ffffff80082ab430  d503201f               hint	#0x0
+ffffff80082ab434  128001af               movn	w15, #0xd
+ffffff80082ab438  12800150               movn	w16, #0xa
+ffffff80082ab43c  f9800151               prfm	pstl1strm, [x10]
+ffffff80082ab440  885f7d49               ldxr	w9, [x10]
+ffffff80082ab444  4a08012c               eor	w12, w9, w8
+ffffff80082ab448  881bfd4c               stlxr	w27, w12, [x10]
+ffffff80082ab44c  3400009b               cbz	w27, 0xffffff80082ab45c
+ffffff80082ab450  4b1b016b               sub	w11, w11, w27
+ffffff80082ab454  35ffff6b               cbnz	w11, 0xffffff80082ab440
+ffffff80082ab458  2a1003fb               orr	w27, wzr, w16
+ffffff80082ab45c  d5033bbf               dmb	ish
+ffffff80082ab460  d503201f               hint	#0x0
+ffffff80082ab464  14000030               b	0xffffff80082ab524
+ffffff80082ab468  321903eb               orr	w11, wzr, #0x80
+ffffff80082ab46c  d503201f               hint	#0x0
+ffffff80082ab470  128001af               movn	w15, #0xd
+ffffff80082ab474  12800150               movn	w16, #0xa
+ffffff80082ab478  f9800151               prfm	pstl1strm, [x10]
+ffffff80082ab47c  885f7d49               ldxr	w9, [x10]
+ffffff80082ab480  2a08012c               orr	w12, w9, w8
+ffffff80082ab484  881bfd4c               stlxr	w27, w12, [x10]
+ffffff80082ab488  3400009b               cbz	w27, 0xffffff80082ab498
+ffffff80082ab48c  4b1b016b               sub	w11, w11, w27
+ffffff80082ab490  35ffff6b               cbnz	w11, 0xffffff80082ab47c
+ffffff80082ab494  2a1003fb               orr	w27, wzr, w16
+ffffff80082ab498  d5033bbf               dmb	ish
+ffffff80082ab49c  d503201f               hint	#0x0
+ffffff80082ab4a0  14000021               b	0xffffff80082ab524
+ffffff80082ab4a4  321903eb               orr	w11, wzr, #0x80
+ffffff80082ab4a8  d503201f               hint	#0x0
+ffffff80082ab4ac  2a2803e8               orn	w8, wzr, w8
+ffffff80082ab4b0  128001af               movn	w15, #0xd
+ffffff80082ab4b4  12800150               movn	w16, #0xa
+ffffff80082ab4b8  f9800151               prfm	pstl1strm, [x10]
+ffffff80082ab4bc  885f7d49               ldxr	w9, [x10]
+ffffff80082ab4c0  0a08012c               and	w12, w9, w8
+ffffff80082ab4c4  881bfd4c               stlxr	w27, w12, [x10]
+ffffff80082ab4c8  3400009b               cbz	w27, 0xffffff80082ab4d8
+ffffff80082ab4cc  4b1b016b               sub	w11, w11, w27
+ffffff80082ab4d0  35ffff6b               cbnz	w11, 0xffffff80082ab4bc
+ffffff80082ab4d4  2a1003fb               orr	w27, wzr, w16
+ffffff80082ab4d8  d5033bbf               dmb	ish
+ffffff80082ab4dc  d503201f               hint	#0x0
+ffffff80082ab4e0  14000011               b	0xffffff80082ab524
+ffffff80082ab4e4  321903eb               orr	w11, wzr, #0x80
+ffffff80082ab4e8  d503201f               hint	#0x0
+ffffff80082ab4ec  128001af               movn	w15, #0xd
+ffffff80082ab4f0  12800150               movn	w16, #0xa
+ffffff80082ab4f4  f9800151               prfm	pstl1strm, [x10]
+ffffff80082ab4f8  885f7d49               ldxr	w9, [x10]
+ffffff80082ab4fc  0b08012c               add	w12, w9, w8
+ffffff80082ab500  881bfd4c               stlxr	w27, w12, [x10]
+ffffff80082ab504  3400009b               cbz	w27, 0xffffff80082ab514
+ffffff80082ab508  4b1b016b               sub	w11, w11, w27
+ffffff80082ab50c  35ffff6b               cbnz	w11, 0xffffff80082ab4f8
+ffffff80082ab510  2a1003fb               orr	w27, wzr, w16
+ffffff80082ab514  d5033bbf               dmb	ish
+ffffff80082ab518  d503201f               hint	#0x0
+ffffff80082ab51c  14000002               b	0xffffff80082ab524
+ffffff80082ab520  128004bb               movn	w27, #0x25
+ffffff80082ab524  b94aaea8               ldr	w8, [x21, #2732]
+ffffff80082ab528  51000508               sub	w8, w8, #0x1
+ffffff80082ab52c  b90aaea8               str	w8, [x21, #2732]
+ffffff80082ab530  3400007b               cbz	w27, 0xffffff80082ab53c
+ffffff80082ab534  36f8839b               tbz	w27, #31, 0xffffff80082ac5a4
+ffffff80082ab538  14000005               b	0xffffff80082ab54c
+ffffff80082ab53c  f9400fe8               ldr	x8, [sp, #24]
+ffffff80082ab540  7100151f               subs	wzr, w8, #0x5
+ffffff80082ab544  54007629               b.ls	0xffffff80082ac408  // b.plast
+ffffff80082ab548  128004bb               movn	w27, #0x25
+ffffff80082ab54c  91001328               add	x8, x25, #0x4
+ffffff80082ab550  79400109               ldrh	w9, [x8]
+ffffff80082ab554  11000529               add	w9, w9, #0x1
+ffffff80082ab558  489ffd09               stlrh	w9, [x8]
+ffffff80082ab55c  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ab560  71000508               subs	w8, w8, #0x1
+ffffff80082ab564  b90012a8               str	w8, [x21, #16]
+ffffff80082ab568  54000061               b.ne	0xffffff80082ab574  // b.any
+ffffff80082ab56c  f94002a8               ldr	x8, [x21]
+ffffff80082ab570  370fe0a8               tbnz	w8, #1, 0xffffff80082ab184
+ffffff80082ab574  eb0e033f               subs	xzr, x25, x14
+ffffff80082ab578  54000160               b.eq	0xffffff80082ab5a4  // b.none
+ffffff80082ab57c  910011c8               add	x8, x14, #0x4
+ffffff80082ab580  79400109               ldrh	w9, [x8]
+ffffff80082ab584  11000529               add	w9, w9, #0x1
+ffffff80082ab588  489ffd09               stlrh	w9, [x8]
+ffffff80082ab58c  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ab590  71000508               subs	w8, w8, #0x1
+ffffff80082ab594  b90012a8               str	w8, [x21, #16]
+ffffff80082ab598  54000061               b.ne	0xffffff80082ab5a4  // b.any
+ffffff80082ab59c  f94002a8               ldr	x8, [x21]
+ffffff80082ab5a0  370fe148               tbnz	w8, #1, 0xffffff80082ab1c8
+ffffff80082ab5a4  31002f7f               adds	wzr, w27, #0xb
+ffffff80082ab5a8  540004c0               b.eq	0xffffff80082ab640  // b.none
+ffffff80082ab5ac  31003b7f               adds	wzr, w27, #0xe
+ffffff80082ab5b0  5400a5a1               b.ne	0xffffff80082aca64  // b.any
+ffffff80082ab5b4  f942a2bb               ldr	x27, [x21, #1344]
+ffffff80082ab5b8  9101e37a               add	x26, x27, #0x78
+ffffff80082ab5bc  f9800351               prfm	pstl1strm, [x26]
+ffffff80082ab5c0  c85fff48               ldaxr	x8, [x26]
+ffffff80082ab5c4  91000508               add	x8, x8, #0x1
+ffffff80082ab5c8  c8097f48               stxr	w9, x8, [x26]
+ffffff80082ab5cc  35ffffa9               cbnz	w9, 0xffffff80082ab5c0
+ffffff80082ab5d0  f100011f               subs	xzr, x8, #0x0
+ffffff80082ab5d4  54ffdccd               b.le	0xffffff80082ab16c
+ffffff80082ab5d8  f9404368               ldr	x8, [x27, #128]
+ffffff80082ab5dc  f100051f               subs	xzr, x8, #0x1
+ffffff80082ab5e0  54000060               b.eq	0xffffff80082ab5ec  // b.none
+ffffff80082ab5e4  320003e8               orr	w8, wzr, #0x1
+ffffff80082ab5e8  f9004368               str	x8, [x27, #128]
+ffffff80082ab5ec  320003e3               orr	w3, wzr, #0x1
+ffffff80082ab5f0  aa1503e0               orr	x0, xzr, x21
+ffffff80082ab5f4  aa1b03e1               orr	x1, xzr, x27
+ffffff80082ab5f8  aa1803e2               orr	x2, xzr, x24
+ffffff80082ab5fc  aa1f03e4               orr	x4, xzr, xzr
+ffffff80082ab600  94052d9d               bl	0xffffff80083f6c74  ; -> fixup_user_fault.cfi
+ffffff80082ab604  9101e369               add	x9, x27, #0x78
+ffffff80082ab608  f9800131               prfm	pstl1strm, [x9]
+ffffff80082ab60c  c85f7d28               ldxr	x8, [x9]
+ffffff80082ab610  d1000508               sub	x8, x8, #0x1
+ffffff80082ab614  c80afd28               stlxr	w10, x8, [x9]
+ffffff80082ab618  35ffffaa               cbnz	w10, 0xffffff80082ab60c
+ffffff80082ab61c  b100091f               adds	xzr, x8, #0x2
+ffffff80082ab620  2a0003fb               orr	w27, wzr, w0
+ffffff80082ab624  5400006c               b.gt	0xffffff80082ab630
+ffffff80082ab628  92407d08               and	x8, x8, #0xffffffff
+ffffff80082ab62c  b4ffda68               cbz	x8, 0xffffff80082ab178
+ffffff80082ab630  a94337ee               ldp	x14, x13, [sp, #48]
+ffffff80082ab634  a94247f2               ldp	x18, x17, [sp, #32]
+ffffff80082ab638  320003fa               orr	w26, wzr, #0x1
+ffffff80082ab63c  37f8a15b               tbnz	w27, #31, 0xffffff80082aca64
+ffffff80082ab640  34ffde74               cbz	w20, 0xffffff80082ab20c
+ffffff80082ab644  f9406be0               ldr	x0, [sp, #208]
+ffffff80082ab648  b4000240               cbz	x0, 0xffffff80082ab690
+ffffff80082ab64c  b940e3e8               ldr	w8, [sp, #224]
+ffffff80082ab650  12000508               and	w8, w8, #0x3
+ffffff80082ab654  7100091f               subs	wzr, w8, #0x2
+ffffff80082ab658  540001e1               b.ne	0xffffff80082ab694  // b.any
+ffffff80082ab65c  91016008               add	x8, x0, #0x58
+ffffff80082ab660  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ab664  885f7d09               ldxr	w9, [x8]
+ffffff80082ab668  51000529               sub	w9, w9, #0x1
+ffffff80082ab66c  880afd09               stlxr	w10, w9, [x8]
+ffffff80082ab670  35ffffaa               cbnz	w10, 0xffffff80082ab664
+ffffff80082ab674  d5033bbf               dmb	ish
+ffffff80082ab678  350000e9               cbnz	w9, 0xffffff80082ab694
+ffffff80082ab67c  97fb3cf6               bl	0xffffff800817aa54  ; -> __mmdrop.cfi
+ffffff80082ab680  f9402fe0               ldr	x0, [sp, #88]
+ffffff80082ab684  b50000c0               cbnz	x0, 0xffffff80082ab69c
+ffffff80082ab688  d4210000               brk	#0x800
+ffffff80082ab68c  14000010               b	0xffffff80082ab6cc
+ffffff80082ab690  d4210000               brk	#0x800
+ffffff80082ab694  f9402fe0               ldr	x0, [sp, #88]
+ffffff80082ab698  b4ffff80               cbz	x0, 0xffffff80082ab688
+ffffff80082ab69c  b9406be8               ldr	w8, [sp, #104]
+ffffff80082ab6a0  12000508               and	w8, w8, #0x3
+ffffff80082ab6a4  7100091f               subs	wzr, w8, #0x2
+ffffff80082ab6a8  54000121               b.ne	0xffffff80082ab6cc  // b.any
+ffffff80082ab6ac  91016008               add	x8, x0, #0x58
+ffffff80082ab6b0  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ab6b4  885f7d09               ldxr	w9, [x8]
+ffffff80082ab6b8  51000529               sub	w9, w9, #0x1
+ffffff80082ab6bc  880afd09               stlxr	w10, w9, [x8]
+ffffff80082ab6c0  35ffffaa               cbnz	w10, 0xffffff80082ab6b4
+ffffff80082ab6c4  d5033bbf               dmb	ish
+ffffff80082ab6c8  34000109               cbz	w9, 0xffffff80082ab6e8
+ffffff80082ab6cc  910163e2               add	x2, sp, #0x58
+ffffff80082ab6d0  aa1303e0               orr	x0, xzr, x19
+ffffff80082ab6d4  2a1403e1               orr	w1, wzr, w20
+ffffff80082ab6d8  2a1f03e3               orr	w3, wzr, wzr
+ffffff80082ab6dc  97fffc33               bl	0xffffff80082aa7a8  ; -> get_futex_key
+ffffff80082ab6e0  34ffd220               cbz	w0, 0xffffff80082ab124
+ffffff80082ab6e4  1400054e               b	0xffffff80082acc1c
+ffffff80082ab6e8  97fb3cdb               bl	0xffffff800817aa54  ; -> __mmdrop.cfi
+ffffff80082ab6ec  17fffff8               b	0xffffff80082ab6cc
+ffffff80082ab6f0  1280001c               movn	w28, #0x0
+ffffff80082ab6f4  b90057fc               str	w28, [sp, #84]
+ffffff80082ab6f8  aa1303e0               orr	x0, xzr, x19
+ffffff80082ab6fc  2a1903e1               orr	w1, wzr, w25
+ffffff80082ab700  2a1703e2               orr	w2, wzr, w23
+ffffff80082ab704  2a1c03e3               orr	w3, wzr, w28
+ffffff80082ab708  97fffb10               bl	0xffffff80082aa348  ; -> futex_wake
+ffffff80082ab70c  1400022a               b	0xffffff80082abfb4
+ffffff80082ab710  aa1303e0               orr	x0, xzr, x19
+ffffff80082ab714  2a1903e1               orr	w1, wzr, w25
+ffffff80082ab718  aa1803e2               orr	x2, xzr, x24
+ffffff80082ab71c  2a1703e3               orr	w3, wzr, w23
+ffffff80082ab720  2a1603e4               orr	w4, wzr, w22
+ffffff80082ab724  aa1f03e5               orr	x5, xzr, xzr
+ffffff80082ab728  2a1f03e6               orr	w6, wzr, wzr
+ffffff80082ab72c  14000221               b	0xffffff80082abfb0
+ffffff80082ab730  320003e3               orr	w3, wzr, #0x1
+ffffff80082ab734  aa1303e0               orr	x0, xzr, x19
+ffffff80082ab738  2a1903e1               orr	w1, wzr, w25
+ffffff80082ab73c  aa1f03e2               orr	x2, xzr, xzr
+ffffff80082ab740  94000d94               bl	0xffffff80082aed90  ; -> futex_lock_pi
+ffffff80082ab744  1400021c               b	0xffffff80082abfb4
+ffffff80082ab748  d5384115               mrs	x21, sp_el0
+ffffff80082ab74c  b94492a8               ldr	w8, [x21, #1168]
+ffffff80082ab750  11000508               add	w8, w8, #0x1
+ffffff80082ab754  b90492a8               str	w8, [x21, #1168]
+ffffff80082ab758  f9433aa8               ldr	x8, [x21, #1648]
+ffffff80082ab75c  b40001c8               cbz	x8, 0xffffff80082ab794
+ffffff80082ab760  b9400509               ldr	w9, [x8, #4]
+ffffff80082ab764  8b091508               add	x8, x8, x9, lsl #5
+ffffff80082ab768  f9401d08               ldr	x8, [x8, #56]
+ffffff80082ab76c  f9433aa9               ldr	x9, [x21, #1648]
+ffffff80082ab770  b4000129               cbz	x9, 0xffffff80082ab794
+ffffff80082ab774  b948310a               ldr	w10, [x8, #2096]
+ffffff80082ab778  b940052b               ldr	w11, [x9, #4]
+ffffff80082ab77c  6b0b015f               subs	wzr, w10, w11
+ffffff80082ab780  540000a8               b.hi	0xffffff80082ab794  // b.pmore
+ffffff80082ab784  8b0a1529               add	x9, x9, x10, lsl #5
+ffffff80082ab788  f9401d2a               ldr	x10, [x9, #56]
+ffffff80082ab78c  eb08015f               subs	xzr, x10, x8
+ffffff80082ab790  54006380               b.eq	0xffffff80082ac400  // b.none
+ffffff80082ab794  2a1f03fa               orr	w26, wzr, wzr
+ffffff80082ab798  b94492a8               ldr	w8, [x21, #1168]
+ffffff80082ab79c  71000508               subs	w8, w8, #0x1
+ffffff80082ab7a0  540000c1               b.ne	0xffffff80082ab7b8  // b.any
+ffffff80082ab7a4  320103e8               orr	w8, wzr, #0x80000000
+ffffff80082ab7a8  b90492a8               str	w8, [x21, #1168]
+ffffff80082ab7ac  b94496a8               ldr	w8, [x21, #1172]
+ffffff80082ab7b0  3500bb08               cbnz	w8, 0xffffff80082acf10
+ffffff80082ab7b4  2a1f03e8               orr	w8, wzr, wzr
+ffffff80082ab7b8  b90492a8               str	w8, [x21, #1168]
+ffffff80082ab7bc  a900ff7f               stp	xzr, xzr, [x27, #8]
+ffffff80082ab7c0  f9006bff               str	xzr, [sp, #208]
+ffffff80082ab7c4  f94006a8               ldr	x8, [x21, #8]
+ffffff80082ab7c8  aa1303e9               orr	x9, xzr, x19
+ffffff80082ab7cc  b1001129               adds	x9, x9, #0x4
+ffffff80082ab7d0  9a8883e8               csel	x8, xzr, x8, hi	// hi = pmore
+ffffff80082ab7d4  da9f3129               csinv	x9, x9, xzr, cc	// cc = lo, ul, last
+ffffff80082ab7d8  fa08013f               sbcs	xzr, x9, x8
+ffffff80082ab7dc  9a9f87e9               csinc	x9, xzr, xzr, hi	// hi = pmore
+ffffff80082ab7e0  b4004069               cbz	x9, 0xffffff80082abfec
+ffffff80082ab7e4  2a1f03e8               orr	w8, wzr, wzr
+ffffff80082ab7e8  f94006a9               ldr	x9, [x21, #8]
+ffffff80082ab7ec  ea29027f               bics	xzr, x19, x9
+ffffff80082ab7f0  9a9f026a               csel	x10, x19, xzr, eq	// eq = none
+ffffff80082ab7f4  d503229f               hint	#0x14
+ffffff80082ab7f8  d503201f               hint	#0x0
+ffffff80082ab7fc  b9400158               ldr	w24, [x10]
+ffffff80082ab800  d503201f               hint	#0x0
+ffffff80082ab804  35003f48               cbnz	w8, 0xffffff80082abfec
+ffffff80082ab808  12007708               and	w8, w24, #0x3fffffff
+ffffff80082ab80c  6b1a011f               subs	wzr, w8, w26
+ffffff80082ab810  54005a41               b.ne	0xffffff80082ac358  // b.any
+ffffff80082ab814  910343e2               add	x2, sp, #0xd0
+ffffff80082ab818  320003e3               orr	w3, wzr, #0x1
+ffffff80082ab81c  aa1303e0               orr	x0, xzr, x19
+ffffff80082ab820  2a1403e1               orr	w1, wzr, w20
+ffffff80082ab824  97fffbe1               bl	0xffffff80082aa7a8  ; -> get_futex_key
+ffffff80082ab828  350059e0               cbnz	w0, 0xffffff80082ac364
+ffffff80082ab82c  910343e0               add	x0, sp, #0xd0
+ffffff80082ab830  910343f6               add	x22, sp, #0xd0
+ffffff80082ab834  97fff9fa               bl	0xffffff80082aa01c  ; -> hash_futex
+ffffff80082ab838  aa1503fb               orr	x27, xzr, x21
+ffffff80082ab83c  b8410f68               ldr	w8, [x27, #16]!
+ffffff80082ab840  91001009               add	x9, x0, #0x4
+ffffff80082ab844  11000508               add	w8, w8, #0x1
+ffffff80082ab848  b9000368               str	w8, [x27]
+ffffff80082ab84c  f9800131               prfm	pstl1strm, [x9]
+ffffff80082ab850  885ffd28               ldaxr	w8, [x9]
+ffffff80082ab854  1140410a               add	w10, w8, #0x10, lsl #12
+ffffff80082ab858  880b7d2a               stxr	w11, w10, [x9]
+ffffff80082ab85c  35ffffab               cbnz	w11, 0xffffff80082ab850
+ffffff80082ab860  4ac8410a               eor	w10, w8, w8, ror #16
+ffffff80082ab864  340000ca               cbz	w10, 0xffffff80082ab87c
+ffffff80082ab868  d50320bf               hint	#0x5
+ffffff80082ab86c  d503205f               hint	#0x2
+ffffff80082ab870  485ffd2b               ldaxrh	w11, [x9]
+ffffff80082ab874  4a48416a               eor	w10, w11, w8, lsr #16
+ffffff80082ab878  35ffffaa               cbnz	w10, 0xffffff80082ab86c
+ffffff80082ab87c  b81483aa               stur	w10, [x29, #-184]
+ffffff80082ab880  b9005be8               str	w8, [sp, #88]
+ffffff80082ab884  aa0003e9               orr	x9, xzr, x0
+ffffff80082ab888  f8408d28               ldr	x8, [x9, #8]!
+ffffff80082ab88c  eb08013f               subs	xzr, x9, x8
+ffffff80082ab890  54000200               b.eq	0xffffff80082ab8d0  // b.none
+ffffff80082ab894  f94006ca               ldr	x10, [x22, #8]
+ffffff80082ab898  f9406bf7               ldr	x23, [sp, #208]
+ffffff80082ab89c  b940e3eb               ldr	w11, [sp, #224]
+ffffff80082ab8a0  f940150c               ldr	x12, [x8, #40]
+ffffff80082ab8a4  eb0a019f               subs	xzr, x12, x10
+ffffff80082ab8a8  540000e1               b.ne	0xffffff80082ab8c4  // b.any
+ffffff80082ab8ac  f940110c               ldr	x12, [x8, #32]
+ffffff80082ab8b0  eb17019f               subs	xzr, x12, x23
+ffffff80082ab8b4  54000081               b.ne	0xffffff80082ab8c4  // b.any
+ffffff80082ab8b8  b940310c               ldr	w12, [x8, #48]
+ffffff80082ab8bc  6b0b019f               subs	wzr, w12, w11
+ffffff80082ab8c0  54000ba0               b.eq	0xffffff80082aba34  // b.none
+ffffff80082ab8c4  f9400108               ldr	x8, [x8]
+ffffff80082ab8c8  eb08013f               subs	xzr, x9, x8
+ffffff80082ab8cc  54fffea1               b.ne	0xffffff80082ab8a0  // b.any
+ffffff80082ab8d0  b94aaea8               ldr	w8, [x21, #2732]
+ffffff80082ab8d4  aa1303e9               orr	x9, xzr, x19
+ffffff80082ab8d8  11000508               add	w8, w8, #0x1
+ffffff80082ab8dc  b90aaea8               str	w8, [x21, #2732]
+ffffff80082ab8e0  f94006a8               ldr	x8, [x21, #8]
+ffffff80082ab8e4  b1001129               adds	x9, x9, #0x4
+ffffff80082ab8e8  9a8883e8               csel	x8, xzr, x8, hi	// hi = pmore
+ffffff80082ab8ec  da9f3129               csinv	x9, x9, xzr, cc	// cc = lo, ul, last
+ffffff80082ab8f0  fa08013f               sbcs	xzr, x9, x8
+ffffff80082ab8f4  9a9f87e9               csinc	x9, xzr, xzr, hi	// hi = pmore
+ffffff80082ab8f8  b4000309               cbz	x9, 0xffffff80082ab958
+ffffff80082ab8fc  f94006a8               ldr	x8, [x21, #8]
+ffffff80082ab900  2a1f03f9               orr	w25, wzr, wzr
+ffffff80082ab904  ea28027f               bics	xzr, x19, x8
+ffffff80082ab908  9a9f0269               csel	x9, x19, xzr, eq	// eq = none
+ffffff80082ab90c  d503229f               hint	#0x14
+ffffff80082ab910  321903e8               orr	w8, wzr, #0x80
+ffffff80082ab914  d503201f               hint	#0x0
+ffffff80082ab918  128001ac               movn	w12, #0xd
+ffffff80082ab91c  1280014d               movn	w13, #0xa
+ffffff80082ab920  f9800131               prfm	pstl1strm, [x9]
+ffffff80082ab924  885f7d2a               ldxr	w10, [x9]
+ffffff80082ab928  4b18014b               sub	w11, w10, w24
+ffffff80082ab92c  350000eb               cbnz	w11, 0xffffff80082ab948
+ffffff80082ab930  880bfd39               stlxr	w11, w25, [x9]
+ffffff80082ab934  3400008b               cbz	w11, 0xffffff80082ab944
+ffffff80082ab938  4b0b0108               sub	w8, w8, w11
+ffffff80082ab93c  35ffff48               cbnz	w8, 0xffffff80082ab924
+ffffff80082ab940  2a0d03f9               orr	w25, wzr, w13
+ffffff80082ab944  d5033bbf               dmb	ish
+ffffff80082ab948  7100033f               subs	wzr, w25, #0x0
+ffffff80082ab94c  1a9c015c               csel	w28, w10, w28, eq	// eq = none
+ffffff80082ab950  d503201f               hint	#0x0
+ffffff80082ab954  14000002               b	0xffffff80082ab95c
+ffffff80082ab958  128001b9               movn	w25, #0xd
+ffffff80082ab95c  b94aaea8               ldr	w8, [x21, #2732]
+ffffff80082ab960  51000508               sub	w8, w8, #0x1
+ffffff80082ab964  b90aaea8               str	w8, [x21, #2732]
+ffffff80082ab968  34005059               cbz	w25, 0xffffff80082ac370
+ffffff80082ab96c  91001008               add	x8, x0, #0x4
+ffffff80082ab970  79400109               ldrh	w9, [x8]
+ffffff80082ab974  11000529               add	w9, w9, #0x1
+ffffff80082ab978  489ffd09               stlrh	w9, [x8]
+ffffff80082ab97c  b9400368               ldr	w8, [x27]
+ffffff80082ab980  71000508               subs	w8, w8, #0x1
+ffffff80082ab984  b9000368               str	w8, [x27]
+ffffff80082ab988  54000061               b.ne	0xffffff80082ab994  // b.any
+ffffff80082ab98c  f94002a8               ldr	x8, [x21]
+ffffff80082ab990  370821c8               tbnz	w8, #1, 0xffffff80082abdc8
+ffffff80082ab994  31002f3f               adds	wzr, w25, #0xb
+ffffff80082ab998  540002a0               b.eq	0xffffff80082ab9ec  // b.none
+ffffff80082ab99c  31003b3f               adds	wzr, w25, #0xe
+ffffff80082ab9a0  910343fb               add	x27, sp, #0xd0
+ffffff80082ab9a4  540050c1               b.ne	0xffffff80082ac3bc  // b.any
+ffffff80082ab9a8  f9406bf7               ldr	x23, [sp, #208]
+ffffff80082ab9ac  b4001a97               cbz	x23, 0xffffff80082abcfc
+ffffff80082ab9b0  b940e3e8               ldr	w8, [sp, #224]
+ffffff80082ab9b4  12000508               and	w8, w8, #0x3
+ffffff80082ab9b8  7100091f               subs	wzr, w8, #0x2
+ffffff80082ab9bc  54001a21               b.ne	0xffffff80082abd00  // b.any
+ffffff80082ab9c0  910162e8               add	x8, x23, #0x58
+ffffff80082ab9c4  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ab9c8  885f7d09               ldxr	w9, [x8]
+ffffff80082ab9cc  51000529               sub	w9, w9, #0x1
+ffffff80082ab9d0  880afd09               stlxr	w10, w9, [x8]
+ffffff80082ab9d4  35ffffaa               cbnz	w10, 0xffffff80082ab9c8
+ffffff80082ab9d8  d5033bbf               dmb	ish
+ffffff80082ab9dc  35001929               cbnz	w9, 0xffffff80082abd00
+ffffff80082ab9e0  aa1703e0               orr	x0, xzr, x23
+ffffff80082ab9e4  97fb3c1c               bl	0xffffff800817aa54  ; -> __mmdrop.cfi
+ffffff80082ab9e8  140000c6               b	0xffffff80082abd00
+ffffff80082ab9ec  f9406bf7               ldr	x23, [sp, #208]
+ffffff80082ab9f0  910343fb               add	x27, sp, #0xd0
+ffffff80082ab9f4  b40017d7               cbz	x23, 0xffffff80082abcec
+ffffff80082ab9f8  b940e3e8               ldr	w8, [sp, #224]
+ffffff80082ab9fc  12000508               and	w8, w8, #0x3
+ffffff80082aba00  7100091f               subs	wzr, w8, #0x2
+ffffff80082aba04  54001be1               b.ne	0xffffff80082abd80  // b.any
+ffffff80082aba08  910162e8               add	x8, x23, #0x58
+ffffff80082aba0c  f9800111               prfm	pstl1strm, [x8]
+ffffff80082aba10  885f7d09               ldxr	w9, [x8]
+ffffff80082aba14  51000529               sub	w9, w9, #0x1
+ffffff80082aba18  880afd09               stlxr	w10, w9, [x8]
+ffffff80082aba1c  35ffffaa               cbnz	w10, 0xffffff80082aba10
+ffffff80082aba20  d5033bbf               dmb	ish
+ffffff80082aba24  35001ae9               cbnz	w9, 0xffffff80082abd80
+ffffff80082aba28  aa1703e0               orr	x0, xzr, x23
+ffffff80082aba2c  97fb3c0a               bl	0xffffff800817aa54  ; -> __mmdrop.cfi
+ffffff80082aba30  140000d4               b	0xffffff80082abd80
+ffffff80082aba34  f100611f               subs	xzr, x8, #0x18
+ffffff80082aba38  54fff4c0               b.eq	0xffffff80082ab8d0  // b.none
+ffffff80082aba3c  f9401d16               ldr	x22, [x8, #56]
+ffffff80082aba40  b40051f6               cbz	x22, 0xffffff80082ac47c
+ffffff80082aba44  f9401ac8               ldr	x8, [x22, #48]
+ffffff80082aba48  eb15011f               subs	xzr, x8, x21
+ffffff80082aba4c  54005181               b.ne	0xffffff80082ac47c  // b.any
+ffffff80082aba50  b9403ac8               ldr	w8, [x22, #56]
+ffffff80082aba54  34000208               cbz	w8, 0xffffff80082aba94
+ffffff80082aba58  1100050a               add	w10, w8, #0x1
+ffffff80082aba5c  93407d09               sbfm	x9, x8, #0, #31
+ffffff80082aba60  93407d4a               sbfm	x10, x10, #0, #31
+ffffff80082aba64  9100e2cb               add	x11, x22, #0x38
+ffffff80082aba68  f9800171               prfm	pstl1strm, [x11]
+ffffff80082aba6c  885f7d6d               ldxr	w13, [x11]
+ffffff80082aba70  4a0901ac               eor	w12, w13, w9
+ffffff80082aba74  3500008c               cbnz	w12, 0xffffff80082aba84
+ffffff80082aba78  880cfd6a               stlxr	w12, w10, [x11]
+ffffff80082aba7c  35ffff8c               cbnz	w12, 0xffffff80082aba6c
+ffffff80082aba80  d5033bbf               dmb	ish
+ffffff80082aba84  6b0d011f               subs	wzr, w8, w13
+ffffff80082aba88  2a0d03e8               orr	w8, wzr, w13
+ffffff80082aba8c  54fffe41               b.ne	0xffffff80082aba54  // b.any
+ffffff80082aba90  14000002               b	0xffffff80082aba98
+ffffff80082aba94  d4210000               brk	#0x800
+ffffff80082aba98  d50342df               msr	daifset, #0x2
+ffffff80082aba9c  b9400368               ldr	w8, [x27]
+ffffff80082abaa0  910042cf               add	x15, x22, #0x10
+ffffff80082abaa4  11000508               add	w8, w8, #0x1
+ffffff80082abaa8  b9000368               str	w8, [x27]
+ffffff80082abaac  f98001f1               prfm	pstl1strm, [x15]
+ffffff80082abab0  885ffde8               ldaxr	w8, [x15]
+ffffff80082abab4  11404109               add	w9, w8, #0x10, lsl #12
+ffffff80082abab8  880a7de9               stxr	w10, w9, [x15]
+ffffff80082ababc  35ffffaa               cbnz	w10, 0xffffff80082abab0
+ffffff80082abac0  4ac84109               eor	w9, w8, w8, ror #16
+ffffff80082abac4  340000c9               cbz	w9, 0xffffff80082abadc
+ffffff80082abac8  d50320bf               hint	#0x5
+ffffff80082abacc  d503205f               hint	#0x2
+ffffff80082abad0  485ffdea               ldaxrh	w10, [x15]
+ffffff80082abad4  4a484149               eor	w9, w10, w8, lsr #16
+ffffff80082abad8  35ffffa9               cbnz	w9, 0xffffff80082abacc
+ffffff80082abadc  b81483a9               stur	w9, [x29, #-184]
+ffffff80082abae0  b9005be8               str	w8, [sp, #88]
+ffffff80082abae4  91001008               add	x8, x0, #0x4
+ffffff80082abae8  79400109               ldrh	w9, [x8]
+ffffff80082abaec  11000529               add	w9, w9, #0x1
+ffffff80082abaf0  489ffd09               stlrh	w9, [x8]
+ffffff80082abaf4  b9400368               ldr	w8, [x27]
+ffffff80082abaf8  71000508               subs	w8, w8, #0x1
+ffffff80082abafc  b9000368               str	w8, [x27]
+ffffff80082abb00  54000061               b.ne	0xffffff80082abb0c  // b.any
+ffffff80082abb04  f94002a8               ldr	x8, [x21]
+ffffff80082abb08  370817e8               tbnz	w8, #1, 0xffffff80082abe04
+ffffff80082abb0c  910163e8               add	x8, sp, #0x58
+ffffff80082abb10  f90033e8               str	x8, [sp, #96]
+ffffff80082abb14  320003e8               orr	w8, wzr, #0x1
+ffffff80082abb18  f9002fe8               str	x8, [sp, #88]
+ffffff80082abb1c  b9006bff               str	wzr, [sp, #104]
+ffffff80082abb20  f9400ec8               ldr	x8, [x22, #24]
+ffffff80082abb24  b40008c8               cbz	x8, 0xffffff80082abc3c
+ffffff80082abb28  f94012c8               ldr	x8, [x22, #32]
+ffffff80082abb2c  f9401d09               ldr	x9, [x8, #56]
+ffffff80082abb30  eb0f013f               subs	xzr, x9, x15
+ffffff80082abb34  5400a0a1               b.ne	0xffffff80082acf48  // b.any
+ffffff80082abb38  f9401910               ldr	x16, [x8, #48]
+ffffff80082abb3c  b4000810               cbz	x16, 0xffffff80082abc3c
+ffffff80082abb40  b94492a8               ldr	w8, [x21, #1168]
+ffffff80082abb44  11000508               add	w8, w8, #0x1
+ffffff80082abb48  b90492a8               str	w8, [x21, #1168]
+ffffff80082abb4c  f9433aa8               ldr	x8, [x21, #1648]
+ffffff80082abb50  b4000088               cbz	x8, 0xffffff80082abb60
+ffffff80082abb54  b9400509               ldr	w9, [x8, #4]
+ffffff80082abb58  8b091508               add	x8, x8, x9, lsl #5
+ffffff80082abb5c  f9401d08               ldr	x8, [x8, #56]
+ffffff80082abb60  f9433a09               ldr	x9, [x16, #1648]
+ffffff80082abb64  b4000169               cbz	x9, 0xffffff80082abb90
+ffffff80082abb68  f9433a09               ldr	x9, [x16, #1648]
+ffffff80082abb6c  b4000129               cbz	x9, 0xffffff80082abb90
+ffffff80082abb70  b948310a               ldr	w10, [x8, #2096]
+ffffff80082abb74  b940052b               ldr	w11, [x9, #4]
+ffffff80082abb78  6b0b015f               subs	wzr, w10, w11
+ffffff80082abb7c  540000a8               b.hi	0xffffff80082abb90  // b.pmore
+ffffff80082abb80  8b0a1529               add	x9, x9, x10, lsl #5
+ffffff80082abb84  f9401d2a               ldr	x10, [x9, #56]
+ffffff80082abb88  eb08015f               subs	xzr, x10, x8
+ffffff80082abb8c  540010c0               b.eq	0xffffff80082abda4  // b.none
+ffffff80082abb90  2a1f03ea               orr	w10, wzr, wzr
+ffffff80082abb94  b94492a8               ldr	w8, [x21, #1168]
+ffffff80082abb98  71000508               subs	w8, w8, #0x1
+ffffff80082abb9c  540000c1               b.ne	0xffffff80082abbb4  // b.any
+ffffff80082abba0  320103e8               orr	w8, wzr, #0x80000000
+ffffff80082abba4  b90492a8               str	w8, [x21, #1168]
+ffffff80082abba8  b94496a8               ldr	w8, [x21, #1172]
+ffffff80082abbac  350014e8               cbnz	w8, 0xffffff80082abe48
+ffffff80082abbb0  2a1f03e8               orr	w8, wzr, wzr
+ffffff80082abbb4  b94aaea9               ldr	w9, [x21, #2732]
+ffffff80082abbb8  b90492a8               str	w8, [x21, #1168]
+ffffff80082abbbc  11000528               add	w8, w9, #0x1
+ffffff80082abbc0  b90aaea8               str	w8, [x21, #2732]
+ffffff80082abbc4  f94006a8               ldr	x8, [x21, #8]
+ffffff80082abbc8  aa1303e9               orr	x9, xzr, x19
+ffffff80082abbcc  b1001129               adds	x9, x9, #0x4
+ffffff80082abbd0  9a8883e8               csel	x8, xzr, x8, hi	// hi = pmore
+ffffff80082abbd4  da9f3129               csinv	x9, x9, xzr, cc	// cc = lo, ul, last
+ffffff80082abbd8  fa08013f               sbcs	xzr, x9, x8
+ffffff80082abbdc  9a9f87e9               csinc	x9, xzr, xzr, hi	// hi = pmore
+ffffff80082abbe0  b4000329               cbz	x9, 0xffffff80082abc44
+ffffff80082abbe4  2a1f03f9               orr	w25, wzr, wzr
+ffffff80082abbe8  f94006a8               ldr	x8, [x21, #8]
+ffffff80082abbec  321903eb               orr	w11, wzr, #0x80
+ffffff80082abbf0  32010149               orr	w9, w10, #0x80000000
+ffffff80082abbf4  ea28027f               bics	xzr, x19, x8
+ffffff80082abbf8  9a9f026a               csel	x10, x19, xzr, eq	// eq = none
+ffffff80082abbfc  d503229f               hint	#0x14
+ffffff80082abc00  d503201f               hint	#0x0
+ffffff80082abc04  128001ad               movn	w13, #0xd
+ffffff80082abc08  1280014e               movn	w14, #0xa
+ffffff80082abc0c  f9800151               prfm	pstl1strm, [x10]
+ffffff80082abc10  885f7d48               ldxr	w8, [x10]
+ffffff80082abc14  4b18010c               sub	w12, w8, w24
+ffffff80082abc18  350000ec               cbnz	w12, 0xffffff80082abc34
+ffffff80082abc1c  880cfd49               stlxr	w12, w9, [x10]
+ffffff80082abc20  3400008c               cbz	w12, 0xffffff80082abc30
+ffffff80082abc24  4b0c016b               sub	w11, w11, w12
+ffffff80082abc28  35ffff4b               cbnz	w11, 0xffffff80082abc10
+ffffff80082abc2c  2a0e03f9               orr	w25, wzr, w14
+ffffff80082abc30  d5033bbf               dmb	ish
+ffffff80082abc34  d503201f               hint	#0x0
+ffffff80082abc38  14000004               b	0xffffff80082abc48
+ffffff80082abc3c  d4210000               brk	#0x800
+ffffff80082abc40  1400001d               b	0xffffff80082abcb4
+ffffff80082abc44  128001b9               movn	w25, #0xd
+ffffff80082abc48  b94aaea9               ldr	w9, [x21, #2732]
+ffffff80082abc4c  51000529               sub	w9, w9, #0x1
+ffffff80082abc50  b90aaea9               str	w9, [x21, #2732]
+ffffff80082abc54  34000279               cbz	w25, 0xffffff80082abca0
+ffffff80082abc58  794001e8               ldrh	w8, [x15]
+ffffff80082abc5c  11000508               add	w8, w8, #0x1
+ffffff80082abc60  489ffde8               stlrh	w8, [x15]
+ffffff80082abc64  d50342ff               msr	daifclr, #0x2
+ffffff80082abc68  b9400368               ldr	w8, [x27]
+ffffff80082abc6c  71000508               subs	w8, w8, #0x1
+ffffff80082abc70  b9000368               str	w8, [x27]
+ffffff80082abc74  54000061               b.ne	0xffffff80082abc80  // b.any
+ffffff80082abc78  f94002a8               ldr	x8, [x21]
+ffffff80082abc7c  37081168               tbnz	w8, #1, 0xffffff80082abea8
+ffffff80082abc80  aa1603e0               orr	x0, xzr, x22
+ffffff80082abc84  97fff91f               bl	0xffffff80082aa100  ; -> put_pi_state
+ffffff80082abc88  31003b3f               adds	wzr, w25, #0xe
+ffffff80082abc8c  54000340               b.eq	0xffffff80082abcf4  // b.none
+ffffff80082abc90  31002f3f               adds	wzr, w25, #0xb
+ffffff80082abc94  910343fb               add	x27, sp, #0xd0
+ffffff80082abc98  54ffeae0               b.eq	0xffffff80082ab9f4  // b.none
+ffffff80082abc9c  140001c9               b	0xffffff80082ac3c0
+ffffff80082abca0  6b18011f               subs	wzr, w8, w24
+ffffff80082abca4  54007ca0               b.eq	0xffffff80082acc38  // b.none
+ffffff80082abca8  12007508               and	w8, w8, #0x3fffffff
+ffffff80082abcac  6b18011f               subs	wzr, w8, w24
+ffffff80082abcb0  54008681               b.ne	0xffffff80082acd80  // b.any
+ffffff80082abcb4  794001e8               ldrh	w8, [x15]
+ffffff80082abcb8  11000508               add	w8, w8, #0x1
+ffffff80082abcbc  489ffde8               stlrh	w8, [x15]
+ffffff80082abcc0  d50342ff               msr	daifclr, #0x2
+ffffff80082abcc4  b9400368               ldr	w8, [x27]
+ffffff80082abcc8  71000508               subs	w8, w8, #0x1
+ffffff80082abccc  b9000368               str	w8, [x27]
+ffffff80082abcd0  54000061               b.ne	0xffffff80082abcdc  // b.any
+ffffff80082abcd4  f94002a8               ldr	x8, [x21]
+ffffff80082abcd8  37080ca8               tbnz	w8, #1, 0xffffff80082abe6c
+ffffff80082abcdc  aa1603e0               orr	x0, xzr, x22
+ffffff80082abce0  97fff908               bl	0xffffff80082aa100  ; -> put_pi_state
+ffffff80082abce4  910343fb               add	x27, sp, #0xd0
+ffffff80082abce8  b5ffe897               cbnz	x23, 0xffffff80082ab9f8
+ffffff80082abcec  d4210000               brk	#0x800
+ffffff80082abcf0  14000024               b	0xffffff80082abd80
+ffffff80082abcf4  910343fb               add	x27, sp, #0xd0
+ffffff80082abcf8  b5ffe5d7               cbnz	x23, 0xffffff80082ab9b0
+ffffff80082abcfc  d4210000               brk	#0x800
+ffffff80082abd00  f942a2b7               ldr	x23, [x21, #1344]
+ffffff80082abd04  9101e2f6               add	x22, x23, #0x78
+ffffff80082abd08  f98002d1               prfm	pstl1strm, [x22]
+ffffff80082abd0c  c85ffec8               ldaxr	x8, [x22]
+ffffff80082abd10  91000508               add	x8, x8, #0x1
+ffffff80082abd14  c8097ec8               stxr	w9, x8, [x22]
+ffffff80082abd18  35ffffa9               cbnz	w9, 0xffffff80082abd0c
+ffffff80082abd1c  f100011f               subs	xzr, x8, #0x0
+ffffff80082abd20  5400046d               b.le	0xffffff80082abdac
+ffffff80082abd24  f94042e8               ldr	x8, [x23, #128]
+ffffff80082abd28  f100051f               subs	xzr, x8, #0x1
+ffffff80082abd2c  54000060               b.eq	0xffffff80082abd38  // b.none
+ffffff80082abd30  320003e8               orr	w8, wzr, #0x1
+ffffff80082abd34  f90042e8               str	x8, [x23, #128]
+ffffff80082abd38  320003e3               orr	w3, wzr, #0x1
+ffffff80082abd3c  aa1503e0               orr	x0, xzr, x21
+ffffff80082abd40  aa1703e1               orr	x1, xzr, x23
+ffffff80082abd44  aa1303e2               orr	x2, xzr, x19
+ffffff80082abd48  aa1f03e4               orr	x4, xzr, xzr
+ffffff80082abd4c  94052bca               bl	0xffffff80083f6c74  ; -> fixup_user_fault.cfi
+ffffff80082abd50  9101e2e9               add	x9, x23, #0x78
+ffffff80082abd54  f9800131               prfm	pstl1strm, [x9]
+ffffff80082abd58  c85f7d28               ldxr	x8, [x9]
+ffffff80082abd5c  d1000508               sub	x8, x8, #0x1
+ffffff80082abd60  c80afd28               stlxr	w10, x8, [x9]
+ffffff80082abd64  35ffffaa               cbnz	w10, 0xffffff80082abd58
+ffffff80082abd68  b100091f               adds	xzr, x8, #0x2
+ffffff80082abd6c  2a0003f9               orr	w25, wzr, w0
+ffffff80082abd70  5400006c               b.gt	0xffffff80082abd7c
+ffffff80082abd74  92407d08               and	x8, x8, #0xffffffff
+ffffff80082abd78  b4000208               cbz	x8, 0xffffff80082abdb8
+ffffff80082abd7c  37f833f9               tbnz	w25, #31, 0xffffff80082ac3f8
+ffffff80082abd80  f94006a8               ldr	x8, [x21, #8]
+ffffff80082abd84  aa1303e9               orr	x9, xzr, x19
+ffffff80082abd88  b1001129               adds	x9, x9, #0x4
+ffffff80082abd8c  9a8883e8               csel	x8, xzr, x8, hi	// hi = pmore
+ffffff80082abd90  da9f3129               csinv	x9, x9, xzr, cc	// cc = lo, ul, last
+ffffff80082abd94  fa08013f               sbcs	xzr, x9, x8
+ffffff80082abd98  9a9f87e9               csinc	x9, xzr, xzr, hi	// hi = pmore
+ffffff80082abd9c  b5ffd249               cbnz	x9, 0xffffff80082ab7e4
+ffffff80082abda0  14000093               b	0xffffff80082abfec
+ffffff80082abda4  b940312a               ldr	w10, [x9, #48]
+ffffff80082abda8  17ffff7b               b	0xffffff80082abb94
+ffffff80082abdac  aa1603e0               orr	x0, xzr, x22
+ffffff80082abdb0  948220a5               bl	0xffffff800a334044  ; -> rwsem_down_read_failed.cfi
+ffffff80082abdb4  17ffffdc               b	0xffffff80082abd24
+ffffff80082abdb8  aa1603e0               orr	x0, xzr, x22
+ffffff80082abdbc  97fe6569               bl	0xffffff8008245360  ; -> rwsem_wake.cfi
+ffffff80082abdc0  36fffe19               tbz	w25, #31, 0xffffff80082abd80
+ffffff80082abdc4  1400018d               b	0xffffff80082ac3f8
+ffffff80082abdc8  b9400368               ldr	w8, [x27]
+ffffff80082abdcc  35ffde48               cbnz	w8, 0xffffff80082ab994
+ffffff80082abdd0  d53b4228               mrs	x8, daif
+ffffff80082abdd4  373fde08               tbnz	w8, #7, 0xffffff80082ab994
+ffffff80082abdd8  b94012a8               ldr	w8, [x21, #16]
+ffffff80082abddc  320003e0               orr	w0, wzr, #0x1
+ffffff80082abde0  11000508               add	w8, w8, #0x1
+ffffff80082abde4  b90012a8               str	w8, [x21, #16]
+ffffff80082abde8  948204e2               bl	0xffffff800a32d170  ; -> __schedule
+ffffff80082abdec  b94012a8               ldr	w8, [x21, #16]
+ffffff80082abdf0  51000508               sub	w8, w8, #0x1
+ffffff80082abdf4  b90012a8               str	w8, [x21, #16]
+ffffff80082abdf8  f94002a8               ldr	x8, [x21]
+ffffff80082abdfc  370ffee8               tbnz	w8, #1, 0xffffff80082abdd8
+ffffff80082abe00  17fffee5               b	0xffffff80082ab994
+ffffff80082abe04  b9400368               ldr	w8, [x27]
+ffffff80082abe08  35ffe828               cbnz	w8, 0xffffff80082abb0c
+ffffff80082abe0c  d53b4228               mrs	x8, daif
+ffffff80082abe10  373fe7e8               tbnz	w8, #7, 0xffffff80082abb0c
+ffffff80082abe14  b94012a8               ldr	w8, [x21, #16]
+ffffff80082abe18  320003e0               orr	w0, wzr, #0x1
+ffffff80082abe1c  aa0f03f9               orr	x25, xzr, x15
+ffffff80082abe20  11000508               add	w8, w8, #0x1
+ffffff80082abe24  b90012a8               str	w8, [x21, #16]
+ffffff80082abe28  948204d2               bl	0xffffff800a32d170  ; -> __schedule
+ffffff80082abe2c  b94012a8               ldr	w8, [x21, #16]
+ffffff80082abe30  aa1903ef               orr	x15, xzr, x25
+ffffff80082abe34  51000508               sub	w8, w8, #0x1
+ffffff80082abe38  b90012a8               str	w8, [x21, #16]
+ffffff80082abe3c  f94002a8               ldr	x8, [x21]
+ffffff80082abe40  370ffea8               tbnz	w8, #1, 0xffffff80082abe14
+ffffff80082abe44  17ffff32               b	0xffffff80082abb0c
+ffffff80082abe48  aa1503e0               orr	x0, xzr, x21
+ffffff80082abe4c  f90023ef               str	x15, [sp, #64]
+ffffff80082abe50  aa1003f9               orr	x25, xzr, x16
+ffffff80082abe54  b9003bea               str	w10, [sp, #56]
+ffffff80082abe58  97ff2bb3               bl	0xffffff8008276d24  ; -> rcu_read_unlock_special.cfi
+ffffff80082abe5c  b9403bea               ldr	w10, [sp, #56]
+ffffff80082abe60  f94023ef               ldr	x15, [sp, #64]
+ffffff80082abe64  aa1903f0               orr	x16, xzr, x25
+ffffff80082abe68  17ffff52               b	0xffffff80082abbb0
+ffffff80082abe6c  b9400368               ldr	w8, [x27]
+ffffff80082abe70  35fff368               cbnz	w8, 0xffffff80082abcdc
+ffffff80082abe74  d53b4228               mrs	x8, daif
+ffffff80082abe78  373ff328               tbnz	w8, #7, 0xffffff80082abcdc
+ffffff80082abe7c  b94012a8               ldr	w8, [x21, #16]
+ffffff80082abe80  320003e0               orr	w0, wzr, #0x1
+ffffff80082abe84  11000508               add	w8, w8, #0x1
+ffffff80082abe88  b90012a8               str	w8, [x21, #16]
+ffffff80082abe8c  948204b9               bl	0xffffff800a32d170  ; -> __schedule
+ffffff80082abe90  b94012a8               ldr	w8, [x21, #16]
+ffffff80082abe94  51000508               sub	w8, w8, #0x1
+ffffff80082abe98  b90012a8               str	w8, [x21, #16]
+ffffff80082abe9c  f94002a8               ldr	x8, [x21]
+ffffff80082abea0  370ffee8               tbnz	w8, #1, 0xffffff80082abe7c
+ffffff80082abea4  17ffff8e               b	0xffffff80082abcdc
+ffffff80082abea8  b9400368               ldr	w8, [x27]
+ffffff80082abeac  35ffeea8               cbnz	w8, 0xffffff80082abc80
+ffffff80082abeb0  d53b4228               mrs	x8, daif
+ffffff80082abeb4  373fee68               tbnz	w8, #7, 0xffffff80082abc80
+ffffff80082abeb8  b94012a8               ldr	w8, [x21, #16]
+ffffff80082abebc  320003e0               orr	w0, wzr, #0x1
+ffffff80082abec0  11000508               add	w8, w8, #0x1
+ffffff80082abec4  b90012a8               str	w8, [x21, #16]
+ffffff80082abec8  948204aa               bl	0xffffff800a32d170  ; -> __schedule
+ffffff80082abecc  b94012a8               ldr	w8, [x21, #16]
+ffffff80082abed0  51000508               sub	w8, w8, #0x1
+ffffff80082abed4  b90012a8               str	w8, [x21, #16]
+ffffff80082abed8  f94002a8               ldr	x8, [x21]
+ffffff80082abedc  370ffee8               tbnz	w8, #1, 0xffffff80082abeb8
+ffffff80082abee0  17ffff68               b	0xffffff80082abc80
+ffffff80082abee4  900105a9               adrp	x9, 0xffffff800a35f000
+ffffff80082abee8  12800008               movn	w8, #0x0
+ffffff80082abeec  9117e129               add	x9, x9, #0x5f8
+ffffff80082abef0  a9402d2a               ldp	x10, x11, [x9]
+ffffff80082abef4  b90057e8               str	w8, [sp, #84]
+ffffff80082abef8  a9423128               ldp	x8, x12, [x9, #32]
+ffffff80082abefc  eb18027f               subs	xzr, x19, x24
+ffffff80082abf00  a905afea               stp	x10, x11, [sp, #88]
+ffffff80082abf04  a941352b               ldp	x11, x13, [x9, #16]
+ffffff80082abf08  a907b3e8               stp	x8, x12, [sp, #120]
+ffffff80082abf0c  a9442928               ldp	x8, x10, [x9, #64]
+ffffff80082abf10  a907ff7f               stp	xzr, xzr, [x27, #120]
+ffffff80082abf14  a906b7eb               stp	x11, x13, [sp, #104]
+ffffff80082abf18  a943352c               ldp	x12, x13, [x9, #48]
+ffffff80082abf1c  a909abe8               stp	x8, x10, [sp, #152]
+ffffff80082abf20  a9462928               ldp	x8, x10, [x9, #96]
+ffffff80082abf24  f9003b7f               str	xzr, [x27, #112]
+ffffff80082abf28  a908b7ec               stp	x12, x13, [sp, #136]
+ffffff80082abf2c  a90babe8               stp	x8, x10, [sp, #184]
+ffffff80082abf30  a9452528               ldp	x8, x9, [x9, #80]
+ffffff80082abf34  a90aa7e8               stp	x8, x9, [sp, #168]
+ffffff80082abf38  54000600               b.eq	0xffffff80082abff8  // b.none
+ffffff80082abf3c  b400065a               cbz	x26, 0xffffff80082ac004
+ffffff80082abf40  53017f28               ubfm	w8, w25, #1, #31
+ffffff80082abf44  52000101               eor	w1, w8, #0x1
+ffffff80082abf48  d102e3a0               sub	x0, x29, #0xb8
+ffffff80082abf4c  2a1f03e2               orr	w2, wzr, wzr
+ffffff80082abf50  d102e3b5               sub	x21, x29, #0xb8
+ffffff80082abf54  97ff7104               bl	0xffffff8008288364  ; -> hrtimer_init.cfi
+ffffff80082abf58  b00102e9               adrp	x9, 0xffffff800a308000
+ffffff80082abf5c  91066129               add	x9, x9, #0x198
+ffffff80082abf60  d5384108               mrs	x8, sp_el0
+ffffff80082abf64  f9005b69               str	x9, [x27, #176]
+ffffff80082abf68  f9006f68               str	x8, [x27, #216]
+ffffff80082abf6c  f9400349               ldr	x9, [x26]
+ffffff80082abf70  f9453d08               ldr	x8, [x8, #2680]
+ffffff80082abf74  b240fbea               orr	x10, xzr, #0x7fffffffffffffff
+ffffff80082abf78  8b09010b               add	x11, x8, x9
+ffffff80082abf7c  eb09017f               subs	xzr, x11, x9
+ffffff80082abf80  fa40a968               ccmp	x11, #0x0, #0x8, ge	// ge = tcont
+ffffff80082abf84  fa48a168               ccmp	x11, x8, #0x8, ge	// ge = tcont
+ffffff80082abf88  9a8bb148               csel	x8, x10, x11, lt	// lt = tstop
+ffffff80082abf8c  a90a2768               stp	x8, x9, [x27, #160]
+ffffff80082abf90  1400001e               b	0xffffff80082ac008
+ffffff80082abf94  910153e5               add	x5, sp, #0x54
+ffffff80082abf98  320003e6               orr	w6, wzr, #0x1
+ffffff80082abf9c  aa1303e0               orr	x0, xzr, x19
+ffffff80082abfa0  2a1903e1               orr	w1, wzr, w25
+ffffff80082abfa4  aa1803e2               orr	x2, xzr, x24
+ffffff80082abfa8  2a1703e3               orr	w3, wzr, w23
+ffffff80082abfac  2a1603e4               orr	w4, wzr, w22
+ffffff80082abfb0  940005a9               bl	0xffffff80082ad654  ; -> futex_requeue
+ffffff80082abfb4  93407c00               sbfm	x0, x0, #0, #31
+ffffff80082abfb8  d0018829               adrp	x9, 0xffffff800b3b1000
+ffffff80082abfbc  f9407368               ldr	x8, [x27, #224]
+ffffff80082abfc0  f9456529               ldr	x9, [x9, #2760]
+ffffff80082abfc4  eb08013f               subs	xzr, x9, x8
+ffffff80082abfc8  54007c41               b.ne	0xffffff80082acf50  // b.any
+ffffff80082abfcc  910703ff               add	sp, sp, #0x1c0
+ffffff80082abfd0  a9457bfd               ldp	x29, x30, [sp, #80]
+ffffff80082abfd4  a9444ff4               ldp	x20, x19, [sp, #64]
+ffffff80082abfd8  a94357f6               ldp	x22, x21, [sp, #48]
+ffffff80082abfdc  a9425ff8               ldp	x24, x23, [sp, #32]
+ffffff80082abfe0  a94167fa               ldp	x26, x25, [sp, #16]
+ffffff80082abfe4  a8c66ffc               ldp	x28, x27, [sp], #96
+ffffff80082abfe8  d65f03c0               ret
+ffffff80082abfec  128001b9               movn	w25, #0xd
+ffffff80082abff0  93407f20               sbfm	x0, x25, #0, #31
+ffffff80082abff4  17fffff1               b	0xffffff80082abfb8
+ffffff80082abff8  128002b4               movn	w20, #0x15
+ffffff80082abffc  93407e80               sbfm	x0, x20, #0, #31
+ffffff80082ac000  17ffffee               b	0xffffff80082abfb8
+ffffff80082ac004  aa1f03f5               orr	x21, xzr, xzr
+ffffff80082ac008  910343f6               add	x22, sp, #0xd0
+ffffff80082ac00c  910062c8               add	x8, x22, #0x18
+ffffff80082ac010  d10343a2               sub	x2, x29, #0xd0
+ffffff80082ac014  320003e3               orr	w3, wzr, #0x1
+ffffff80082ac018  aa1803e0               orr	x0, xzr, x24
+ffffff80082ac01c  2a1403e1               orr	w1, wzr, w20
+ffffff80082ac020  f9000f68               str	x8, [x27, #24]
+ffffff80082ac024  f9006bf6               str	x22, [sp, #208]
+ffffff80082ac028  f9001b7f               str	xzr, [x27, #48]
+ffffff80082ac02c  f900237f               str	xzr, [x27, #64]
+ffffff80082ac030  d10343ba               sub	x26, x29, #0xd0
+ffffff80082ac034  97fff9dd               bl	0xffffff80082aa7a8  ; -> get_futex_key
+ffffff80082ac038  35007660               cbnz	w0, 0xffffff80082acf04
+ffffff80082ac03c  12800008               movn	w8, #0x0
+ffffff80082ac040  910163e3               add	x3, sp, #0x58
+ffffff80082ac044  910323e4               add	x4, sp, #0xc8
+ffffff80082ac048  aa1303e0               orr	x0, xzr, x19
+ffffff80082ac04c  2a1703e1               orr	w1, wzr, w23
+ffffff80082ac050  2a1903e2               orr	w2, wzr, w25
+ffffff80082ac054  b900c3e8               str	w8, [sp, #192]
+ffffff80082ac058  a90b6bf6               stp	x22, x26, [sp, #176]
+ffffff80082ac05c  94000e1b               bl	0xffffff80082af8c8  ; -> futex_wait_setup
+ffffff80082ac060  2a0003f4               orr	w20, wzr, w0
+ffffff80082ac064  34000220               cbz	w0, 0xffffff80082ac0a8
+ffffff80082ac068  f9403b60               ldr	x0, [x27, #112]
+ffffff80082ac06c  b4000640               cbz	x0, 0xffffff80082ac134
+ffffff80082ac070  b85403a8               ldur	w8, [x29, #-192]
+ffffff80082ac074  12000508               and	w8, w8, #0x3
+ffffff80082ac078  7100091f               subs	wzr, w8, #0x2
+ffffff80082ac07c  54000121               b.ne	0xffffff80082ac0a0  // b.any
+ffffff80082ac080  91016008               add	x8, x0, #0x58
+ffffff80082ac084  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ac088  885f7d09               ldxr	w9, [x8]
+ffffff80082ac08c  51000529               sub	w9, w9, #0x1
+ffffff80082ac090  880afd09               stlxr	w10, w9, [x8]
+ffffff80082ac094  35ffffaa               cbnz	w10, 0xffffff80082ac088
+ffffff80082ac098  d5033bbf               dmb	ish
+ffffff80082ac09c  34007409               cbz	w9, 0xffffff80082acf1c
+ffffff80082ac0a0  b5007475               cbnz	x21, 0xffffff80082acf2c
+ffffff80082ac0a4  140003a5               b	0xffffff80082acf38
+ffffff80082ac0a8  f9404fe8               ldr	x8, [sp, #152]
+ffffff80082ac0ac  f9403f69               ldr	x9, [x27, #120]
+ffffff80082ac0b0  eb09011f               subs	xzr, x8, x9
+ffffff80082ac0b4  54000461               b.ne	0xffffff80082ac140  // b.any
+ffffff80082ac0b8  f9404be8               ldr	x8, [sp, #144]
+ffffff80082ac0bc  f9403b69               ldr	x9, [x27, #112]
+ffffff80082ac0c0  eb09011f               subs	xzr, x8, x9
+ffffff80082ac0c4  540003e1               b.ne	0xffffff80082ac140  // b.any
+ffffff80082ac0c8  b940a3e8               ldr	w8, [sp, #160]
+ffffff80082ac0cc  b85403a9               ldur	w9, [x29, #-192]
+ffffff80082ac0d0  f94067f4               ldr	x20, [sp, #200]
+ffffff80082ac0d4  6b09011f               subs	wzr, w8, w9
+ffffff80082ac0d8  54000361               b.ne	0xffffff80082ac144  // b.any
+ffffff80082ac0dc  91001288               add	x8, x20, #0x4
+ffffff80082ac0e0  79400109               ldrh	w9, [x8]
+ffffff80082ac0e4  11000529               add	w9, w9, #0x1
+ffffff80082ac0e8  489ffd09               stlrh	w9, [x8]
+ffffff80082ac0ec  d5384113               mrs	x19, sp_el0
+ffffff80082ac0f0  b9401268               ldr	w8, [x19, #16]
+ffffff80082ac0f4  71000508               subs	w8, w8, #0x1
+ffffff80082ac0f8  b9001268               str	w8, [x19, #16]
+ffffff80082ac0fc  54000061               b.ne	0xffffff80082ac108  // b.any
+ffffff80082ac100  f9400268               ldr	x8, [x19]
+ffffff80082ac104  37087648               tbnz	w8, #1, 0xffffff80082acfcc
+ffffff80082ac108  f9800291               prfm	pstl1strm, [x20]
+ffffff80082ac10c  885f7e88               ldxr	w8, [x20]
+ffffff80082ac110  51000508               sub	w8, w8, #0x1
+ffffff80082ac114  88097e88               stxr	w9, w8, [x20]
+ffffff80082ac118  35ffffa9               cbnz	w9, 0xffffff80082ac10c
+ffffff80082ac11c  128002b4               movn	w20, #0x15
+ffffff80082ac120  f9404be0               ldr	x0, [sp, #144]
+ffffff80082ac124  b50055c0               cbnz	x0, 0xffffff80082acbdc
+ffffff80082ac128  d4210000               brk	#0x800
+ffffff80082ac12c  f9403b60               ldr	x0, [x27, #112]
+ffffff80082ac130  b5fffa00               cbnz	x0, 0xffffff80082ac070
+ffffff80082ac134  d4210000               brk	#0x800
+ffffff80082ac138  b5006fb5               cbnz	x21, 0xffffff80082acf2c
+ffffff80082ac13c  1400037f               b	0xffffff80082acf38
+ffffff80082ac140  f94067f4               ldr	x20, [sp, #200]
+ffffff80082ac144  910163e1               add	x1, sp, #0x58
+ffffff80082ac148  aa1403e0               orr	x0, xzr, x20
+ffffff80082ac14c  aa1503e2               orr	x2, xzr, x21
+ffffff80082ac150  94000eae               bl	0xffffff80082afc08  ; -> futex_wait_queue_me
+ffffff80082ac154  d5384113               mrs	x19, sp_el0
+ffffff80082ac158  b9401269               ldr	w9, [x19, #16]
+ffffff80082ac15c  91001288               add	x8, x20, #0x4
+ffffff80082ac160  11000529               add	w9, w9, #0x1
+ffffff80082ac164  b9001269               str	w9, [x19, #16]
+ffffff80082ac168  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ac16c  885ffd09               ldaxr	w9, [x8]
+ffffff80082ac170  1140412a               add	w10, w9, #0x10, lsl #12
+ffffff80082ac174  880b7d0a               stxr	w11, w10, [x8]
+ffffff80082ac178  35ffffab               cbnz	w11, 0xffffff80082ac16c
+ffffff80082ac17c  4ac9412a               eor	w10, w9, w9, ror #16
+ffffff80082ac180  340000ca               cbz	w10, 0xffffff80082ac198
+ffffff80082ac184  d50320bf               hint	#0x5
+ffffff80082ac188  d503205f               hint	#0x2
+ffffff80082ac18c  485ffd0b               ldaxrh	w11, [x8]
+ffffff80082ac190  4a49416a               eor	w10, w11, w9, lsr #16
+ffffff80082ac194  35ffffaa               cbnz	w10, 0xffffff80082ac188
+ffffff80082ac198  f9404feb               ldr	x11, [sp, #152]
+ffffff80082ac19c  f9403f6c               ldr	x12, [x27, #120]
+ffffff80082ac1a0  b81203aa               stur	w10, [x29, #-224]
+ffffff80082ac1a4  b81283a9               stur	w9, [x29, #-216]
+ffffff80082ac1a8  eb0c017f               subs	xzr, x11, x12
+ffffff80082ac1ac  540007a1               b.ne	0xffffff80082ac2a0  // b.any
+ffffff80082ac1b0  f9404be9               ldr	x9, [sp, #144]
+ffffff80082ac1b4  f9403b6a               ldr	x10, [x27, #112]
+ffffff80082ac1b8  eb0a013f               subs	xzr, x9, x10
+ffffff80082ac1bc  54000721               b.ne	0xffffff80082ac2a0  // b.any
+ffffff80082ac1c0  b940a3e9               ldr	w9, [sp, #160]
+ffffff80082ac1c4  b85403aa               ldur	w10, [x29, #-192]
+ffffff80082ac1c8  6b0a013f               subs	wzr, w9, w10
+ffffff80082ac1cc  540006a1               b.ne	0xffffff80082ac2a0  // b.any
+ffffff80082ac1d0  79400109               ldrh	w9, [x8]
+ffffff80082ac1d4  11000529               add	w9, w9, #0x1
+ffffff80082ac1d8  489ffd09               stlrh	w9, [x8]
+ffffff80082ac1dc  b9401268               ldr	w8, [x19, #16]
+ffffff80082ac1e0  71000508               subs	w8, w8, #0x1
+ffffff80082ac1e4  b9001268               str	w8, [x19, #16]
+ffffff80082ac1e8  54000061               b.ne	0xffffff80082ac1f4  // b.any
+ffffff80082ac1ec  f9400268               ldr	x8, [x19]
+ffffff80082ac1f0  370870c8               tbnz	w8, #1, 0xffffff80082ad008
+ffffff80082ac1f4  a94aa7e8               ldp	x8, x9, [sp, #168]
+ffffff80082ac1f8  b4001569               cbz	x9, 0xffffff80082ac4a4
+ffffff80082ac1fc  b4006da8               cbz	x8, 0xffffff80082acfb0
+ffffff80082ac200  91004114               add	x20, x8, #0x10
+ffffff80082ac204  910343e2               add	x2, sp, #0xd0
+ffffff80082ac208  aa1403e0               orr	x0, xzr, x20
+ffffff80082ac20c  aa1503e1               orr	x1, xzr, x21
+ffffff80082ac210  97fe63ad               bl	0xffffff80082450c4  ; -> rt_mutex_wait_proxy_lock.cfi
+ffffff80082ac214  f94047e8               ldr	x8, [sp, #136]
+ffffff80082ac218  b9401269               ldr	w9, [x19, #16]
+ffffff80082ac21c  11000529               add	w9, w9, #0x1
+ffffff80082ac220  b9001269               str	w9, [x19, #16]
+ffffff80082ac224  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ac228  885ffd09               ldaxr	w9, [x8]
+ffffff80082ac22c  1140412a               add	w10, w9, #0x10, lsl #12
+ffffff80082ac230  880b7d0a               stxr	w11, w10, [x8]
+ffffff80082ac234  35ffffab               cbnz	w11, 0xffffff80082ac228
+ffffff80082ac238  4ac9412a               eor	w10, w9, w9, ror #16
+ffffff80082ac23c  340000ca               cbz	w10, 0xffffff80082ac254
+ffffff80082ac240  d50320bf               hint	#0x5
+ffffff80082ac244  d503205f               hint	#0x2
+ffffff80082ac248  485ffd0b               ldaxrh	w11, [x8]
+ffffff80082ac24c  4a49416a               eor	w10, w11, w9, lsr #16
+ffffff80082ac250  35ffffaa               cbnz	w10, 0xffffff80082ac244
+ffffff80082ac254  b81203aa               stur	w10, [x29, #-224]
+ffffff80082ac258  b81283a9               stur	w9, [x29, #-216]
+ffffff80082ac25c  34001140               cbz	w0, 0xffffff80082ac484
+ffffff80082ac260  2a0003f6               orr	w22, wzr, w0
+ffffff80082ac264  910343e1               add	x1, sp, #0xd0
+ffffff80082ac268  aa1403e0               orr	x0, xzr, x20
+ffffff80082ac26c  97fe63e5               bl	0xffffff8008245200  ; -> rt_mutex_cleanup_proxy_lock.cfi
+ffffff80082ac270  360010a0               tbz	w0, #0, 0xffffff80082ac484
+ffffff80082ac274  f94057e8               ldr	x8, [sp, #168]
+ffffff80082ac278  f9401909               ldr	x9, [x8, #48]
+ffffff80082ac27c  eb13013f               subs	xzr, x9, x19
+ffffff80082ac280  540041a0               b.eq	0xffffff80082acab4  // b.none
+ffffff80082ac284  f9401508               ldr	x8, [x8, #40]
+ffffff80082ac288  927ff908               and	x8, x8, #0xfffffffffffffffe
+ffffff80082ac28c  eb13011f               subs	xzr, x8, x19
+ffffff80082ac290  54004241               b.ne	0xffffff80082acad8  // b.any
+ffffff80082ac294  aa1303e2               orr	x2, xzr, x19
+ffffff80082ac298  d4210000               brk	#0x800
+ffffff80082ac29c  14000207               b	0xffffff80082acab8
+ffffff80082ac2a0  f94047e9               ldr	x9, [sp, #136]
+ffffff80082ac2a4  eb09011f               subs	xzr, x8, x9
+ffffff80082ac2a8  54000040               b.eq	0xffffff80082ac2b0  // b.none
+ffffff80082ac2ac  b50064a9               cbnz	x9, 0xffffff80082acf40
+ffffff80082ac2b0  f94033eb               ldr	x11, [sp, #96]
+ffffff80082ac2b4  910163e9               add	x9, sp, #0x58
+ffffff80082ac2b8  9100212a               add	x10, x9, #0x8
+ffffff80082ac2bc  eb0b015f               subs	xzr, x10, x11
+ffffff80082ac2c0  54000240               b.eq	0xffffff80082ac308  // b.none
+ffffff80082ac2c4  f9403bec               ldr	x12, [sp, #112]
+ffffff80082ac2c8  9100228d               add	x13, x20, #0x8
+ffffff80082ac2cc  eb0d019f               subs	xzr, x12, x13
+ffffff80082ac2d0  54000120               b.eq	0xffffff80082ac2f4  // b.none
+ffffff80082ac2d4  f85f0d8d               ldr	x13, [x12, #-16]!
+ffffff80082ac2d8  eb0c01bf               subs	xzr, x13, x12
+ffffff80082ac2dc  540000c1               b.ne	0xffffff80082ac2f4  // b.any
+ffffff80082ac2e0  d100218d               sub	x13, x12, #0x8
+ffffff80082ac2e4  f900056c               str	x12, [x11, #8]
+ffffff80082ac2e8  a900a9ab               stp	x11, x10, [x13, #8]
+ffffff80082ac2ec  aa0c03eb               orr	x11, xzr, x12
+ffffff80082ac2f0  f90033ec               str	x12, [sp, #96]
+ffffff80082ac2f4  f94037ec               ldr	x12, [sp, #104]
+ffffff80082ac2f8  f900056c               str	x12, [x11, #8]
+ffffff80082ac2fc  f900018b               str	x11, [x12]
+ffffff80082ac300  f90033ea               str	x10, [sp, #96]
+ffffff80082ac304  f90037ea               str	x10, [sp, #104]
+ffffff80082ac308  a9472beb               ldp	x11, x10, [sp, #112]
+ffffff80082ac30c  91006129               add	x9, x9, #0x18
+ffffff80082ac310  f900056a               str	x10, [x11, #8]
+ffffff80082ac314  f900014b               str	x11, [x10]
+ffffff80082ac318  f9003be9               str	x9, [sp, #112]
+ffffff80082ac31c  f9003fe9               str	x9, [sp, #120]
+ffffff80082ac320  f9800291               prfm	pstl1strm, [x20]
+ffffff80082ac324  885f7e89               ldxr	w9, [x20]
+ffffff80082ac328  51000529               sub	w9, w9, #0x1
+ffffff80082ac32c  880a7e89               stxr	w10, w9, [x20]
+ffffff80082ac330  35ffffaa               cbnz	w10, 0xffffff80082ac324
+ffffff80082ac334  b4000075               cbz	x21, 0xffffff80082ac340
+ffffff80082ac338  f9402aa9               ldr	x9, [x21, #80]
+ffffff80082ac33c  b40007c9               cbz	x9, 0xffffff80082ac434
+ffffff80082ac340  f9400269               ldr	x9, [x19]
+ffffff80082ac344  32167bea               orr	w10, wzr, #0xfffffdff
+ffffff80082ac348  f240013f               ands	xzr, x9, #0x1
+ffffff80082ac34c  12800149               movn	w9, #0xa
+ffffff80082ac350  1a8a0134               csel	w20, w9, w10, eq	// eq = none
+ffffff80082ac354  14000039               b	0xffffff80082ac438
+ffffff80082ac358  12800019               movn	w25, #0x0
+ffffff80082ac35c  93407f20               sbfm	x0, x25, #0, #31
+ffffff80082ac360  17ffff16               b	0xffffff80082abfb8
+ffffff80082ac364  2a0003f9               orr	w25, wzr, w0
+ffffff80082ac368  93407f20               sbfm	x0, x25, #0, #31
+ffffff80082ac36c  17ffff13               b	0xffffff80082abfb8
+ffffff80082ac370  6b18039f               subs	wzr, w28, w24
+ffffff80082ac374  12800148               movn	w8, #0xa
+ffffff80082ac378  1a8803f9               csel	w25, wzr, w8, eq	// eq = none
+ffffff80082ac37c  91001008               add	x8, x0, #0x4
+ffffff80082ac380  79400109               ldrh	w9, [x8]
+ffffff80082ac384  11000529               add	w9, w9, #0x1
+ffffff80082ac388  489ffd09               stlrh	w9, [x8]
+ffffff80082ac38c  b9400368               ldr	w8, [x27]
+ffffff80082ac390  71000508               subs	w8, w8, #0x1
+ffffff80082ac394  b9000368               str	w8, [x27]
+ffffff80082ac398  54000061               b.ne	0xffffff80082ac3a4  // b.any
+ffffff80082ac39c  f94002a8               ldr	x8, [x21]
+ffffff80082ac3a0  37085e08               tbnz	w8, #1, 0xffffff80082acf60
+ffffff80082ac3a4  910343fb               add	x27, sp, #0xd0
+ffffff80082ac3a8  f9406be0               ldr	x0, [sp, #208]
+ffffff80082ac3ac  b50000e0               cbnz	x0, 0xffffff80082ac3c8
+ffffff80082ac3b0  d4210000               brk	#0x800
+ffffff80082ac3b4  93407f20               sbfm	x0, x25, #0, #31
+ffffff80082ac3b8  17ffff00               b	0xffffff80082abfb8
+ffffff80082ac3bc  d4210000               brk	#0x800
+ffffff80082ac3c0  f9406be0               ldr	x0, [sp, #208]
+ffffff80082ac3c4  b4ffff60               cbz	x0, 0xffffff80082ac3b0
+ffffff80082ac3c8  b940e3e8               ldr	w8, [sp, #224]
+ffffff80082ac3cc  12000508               and	w8, w8, #0x3
+ffffff80082ac3d0  7100091f               subs	wzr, w8, #0x2
+ffffff80082ac3d4  54000121               b.ne	0xffffff80082ac3f8  // b.any
+ffffff80082ac3d8  91016008               add	x8, x0, #0x58
+ffffff80082ac3dc  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ac3e0  885f7d09               ldxr	w9, [x8]
+ffffff80082ac3e4  51000529               sub	w9, w9, #0x1
+ffffff80082ac3e8  880afd09               stlxr	w10, w9, [x8]
+ffffff80082ac3ec  35ffffaa               cbnz	w10, 0xffffff80082ac3e0
+ffffff80082ac3f0  d5033bbf               dmb	ish
+ffffff80082ac3f4  34005b09               cbz	w9, 0xffffff80082acf54
+ffffff80082ac3f8  93407f20               sbfm	x0, x25, #0, #31
+ffffff80082ac3fc  17fffeef               b	0xffffff80082abfb8
+ffffff80082ac400  b940313a               ldr	w26, [x9, #48]
+ffffff80082ac404  17fffce5               b	0xffffff80082ab798
+ffffff80082ac408  f9400fec               ldr	x12, [sp, #24]
+ffffff80082ac40c  900104c8               adrp	x8, 0xffffff800a344000
+ffffff80082ac410  911fd908               add	x8, x8, #0x7f6
+ffffff80082ac414  1000008a               adr	x10, 0xffffff80082ac424
+ffffff80082ac418  386c690b               ldrb	w11, [x8, x12]
+ffffff80082ac41c  8b0b094a               add	x10, x10, x11, lsl #2
+ffffff80082ac420  d61f0140               br	x10
+ffffff80082ac424  530c2f88               ubfm	w8, w28, #12, #11
+ffffff80082ac428  6b88513f               subs	wzr, w9, w8, asr #20
+ffffff80082ac42c  1a9f17fb               csinc	w27, wzr, wzr, ne	// ne = any
+ffffff80082ac430  1400005d               b	0xffffff80082ac5a4
+ffffff80082ac434  12800db4               movn	w20, #0x6d
+ffffff80082ac438  79400109               ldrh	w9, [x8]
+ffffff80082ac43c  11000529               add	w9, w9, #0x1
+ffffff80082ac440  489ffd09               stlrh	w9, [x8]
+ffffff80082ac444  b9401268               ldr	w8, [x19, #16]
+ffffff80082ac448  71000508               subs	w8, w8, #0x1
+ffffff80082ac44c  b9001268               str	w8, [x19, #16]
+ffffff80082ac450  54003c21               b.ne	0xffffff80082acbd4  // b.any
+ffffff80082ac454  f9400268               ldr	x8, [x19]
+ffffff80082ac458  36083be8               tbz	w8, #1, 0xffffff80082acbd4
+ffffff80082ac45c  b9401268               ldr	w8, [x19, #16]
+ffffff80082ac460  35000068               cbnz	w8, 0xffffff80082ac46c
+ffffff80082ac464  d53b4228               mrs	x8, daif
+ffffff80082ac468  363867c8               tbz	w8, #7, 0xffffff80082ad160
+ffffff80082ac46c  910343fb               add	x27, sp, #0xd0
+ffffff80082ac470  f9404be0               ldr	x0, [sp, #144]
+ffffff80082ac474  b5003b40               cbnz	x0, 0xffffff80082acbdc
+ffffff80082ac478  17ffff2c               b	0xffffff80082ac128
+ffffff80082ac47c  128002b9               movn	w25, #0x15
+ffffff80082ac480  17ffffbf               b	0xffffff80082ac37c
+ffffff80082ac484  f94057e8               ldr	x8, [sp, #168]
+ffffff80082ac488  2a1f03f6               orr	w22, wzr, wzr
+ffffff80082ac48c  2a1f03f4               orr	w20, wzr, wzr
+ffffff80082ac490  aa1303e2               orr	x2, xzr, x19
+ffffff80082ac494  f9401908               ldr	x8, [x8, #48]
+ffffff80082ac498  eb13011f               subs	xzr, x8, x19
+ffffff80082ac49c  540030e1               b.ne	0xffffff80082acab8  // b.any
+ffffff80082ac4a0  1400018f               b	0xffffff80082acadc
+ffffff80082ac4a4  b4000528               cbz	x8, 0xffffff80082ac548
+ffffff80082ac4a8  f9401908               ldr	x8, [x8, #48]
+ffffff80082ac4ac  eb13011f               subs	xzr, x8, x19
+ffffff80082ac4b0  540004c0               b.eq	0xffffff80082ac548  // b.none
+ffffff80082ac4b4  f94047e8               ldr	x8, [sp, #136]
+ffffff80082ac4b8  b9401269               ldr	w9, [x19, #16]
+ffffff80082ac4bc  910163e1               add	x1, sp, #0x58
+ffffff80082ac4c0  aa1803e0               orr	x0, xzr, x24
+ffffff80082ac4c4  aa1303e2               orr	x2, xzr, x19
+ffffff80082ac4c8  11000529               add	w9, w9, #0x1
+ffffff80082ac4cc  b9001269               str	w9, [x19, #16]
+ffffff80082ac4d0  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ac4d4  885ffd09               ldaxr	w9, [x8]
+ffffff80082ac4d8  1140412a               add	w10, w9, #0x10, lsl #12
+ffffff80082ac4dc  880b7d0a               stxr	w11, w10, [x8]
+ffffff80082ac4e0  35ffffab               cbnz	w11, 0xffffff80082ac4d4
+ffffff80082ac4e4  4ac9412a               eor	w10, w9, w9, ror #16
+ffffff80082ac4e8  340000ca               cbz	w10, 0xffffff80082ac500
+ffffff80082ac4ec  d50320bf               hint	#0x5
+ffffff80082ac4f0  d503205f               hint	#0x2
+ffffff80082ac4f4  485ffd0b               ldaxrh	w11, [x8]
+ffffff80082ac4f8  4a49416a               eor	w10, w11, w9, lsr #16
+ffffff80082ac4fc  35ffffaa               cbnz	w10, 0xffffff80082ac4f0
+ffffff80082ac500  b81203aa               stur	w10, [x29, #-224]
+ffffff80082ac504  b81283a9               stur	w9, [x29, #-216]
+ffffff80082ac508  94000e80               bl	0xffffff80082aff08  ; -> fixup_pi_state_owner
+ffffff80082ac50c  f94057e8               ldr	x8, [sp, #168]
+ffffff80082ac510  2a0003f4               orr	w20, wzr, w0
+ffffff80082ac514  aa0803e0               orr	x0, xzr, x8
+ffffff80082ac518  97fff6fa               bl	0xffffff80082aa100  ; -> put_pi_state
+ffffff80082ac51c  f94047e8               ldr	x8, [sp, #136]
+ffffff80082ac520  79400109               ldrh	w9, [x8]
+ffffff80082ac524  11000529               add	w9, w9, #0x1
+ffffff80082ac528  489ffd09               stlrh	w9, [x8]
+ffffff80082ac52c  b9401268               ldr	w8, [x19, #16]
+ffffff80082ac530  71000508               subs	w8, w8, #0x1
+ffffff80082ac534  b9001268               str	w8, [x19, #16]
+ffffff80082ac538  54000061               b.ne	0xffffff80082ac544  // b.any
+ffffff80082ac53c  f9400268               ldr	x8, [x19]
+ffffff80082ac540  37085928               tbnz	w8, #1, 0xffffff80082ad064
+ffffff80082ac544  37f83434               tbnz	w20, #31, 0xffffff80082acbc8
+ffffff80082ac548  2a1f03f4               orr	w20, wzr, wzr
+ffffff80082ac54c  f9404be0               ldr	x0, [sp, #144]
+ffffff80082ac550  b5003460               cbnz	x0, 0xffffff80082acbdc
+ffffff80082ac554  17fffef5               b	0xffffff80082ac128
+ffffff80082ac558  530c2f88               ubfm	w8, w28, #12, #11
+ffffff80082ac55c  6b88513f               subs	wzr, w9, w8, asr #20
+ffffff80082ac560  1a9f07fb               csinc	w27, wzr, wzr, eq	// eq = none
+ffffff80082ac564  14000010               b	0xffffff80082ac5a4
+ffffff80082ac568  530c2f88               ubfm	w8, w28, #12, #11
+ffffff80082ac56c  6b88513f               subs	wzr, w9, w8, asr #20
+ffffff80082ac570  1a9fa7fb               csinc	w27, wzr, wzr, ge	// ge = tcont
+ffffff80082ac574  1400000c               b	0xffffff80082ac5a4
+ffffff80082ac578  530c2f88               ubfm	w8, w28, #12, #11
+ffffff80082ac57c  6b88513f               subs	wzr, w9, w8, asr #20
+ffffff80082ac580  1a9fc7fb               csinc	w27, wzr, wzr, gt
+ffffff80082ac584  14000008               b	0xffffff80082ac5a4
+ffffff80082ac588  530c2f88               ubfm	w8, w28, #12, #11
+ffffff80082ac58c  6b88513f               subs	wzr, w9, w8, asr #20
+ffffff80082ac590  1a9fd7fb               csinc	w27, wzr, wzr, le
+ffffff80082ac594  14000004               b	0xffffff80082ac5a4
+ffffff80082ac598  530c2f88               ubfm	w8, w28, #12, #11
+ffffff80082ac59c  6b88513f               subs	wzr, w9, w8, asr #20
+ffffff80082ac5a0  1a9fb7fb               csinc	w27, wzr, wzr, lt	// lt = tstop
+ffffff80082ac5a4  f90023f9               str	x25, [sp, #64]
+ffffff80082ac5a8  aa1903f4               orr	x20, xzr, x25
+ffffff80082ac5ac  f8408e88               ldr	x8, [x20, #8]!
+ffffff80082ac5b0  eb08029f               subs	xzr, x20, x8
+ffffff80082ac5b4  540000c0               b.eq	0xffffff80082ac5cc  // b.none
+ffffff80082ac5b8  a945e3fa               ldp	x26, x24, [sp, #88]
+ffffff80082ac5bc  b9406bfc               ldr	w28, [sp, #104]
+ffffff80082ac5c0  2a1f03f3               orr	w19, wzr, wzr
+ffffff80082ac5c4  320003ef               orr	w15, wzr, #0x1
+ffffff80082ac5c8  1400000a               b	0xffffff80082ac5f0
+ffffff80082ac5cc  2a1f03f3               orr	w19, wzr, wzr
+ffffff80082ac5d0  7100077f               subs	wzr, w27, #0x1
+ffffff80082ac5d4  54000e6a               b.ge	0xffffff80082ac7a0  // b.tcont
+ffffff80082ac5d8  2a1303fb               orr	w27, wzr, w19
+ffffff80082ac5dc  140000ee               b	0xffffff80082ac994
+ffffff80082ac5e0  d4210000               brk	#0x800
+ffffff80082ac5e4  14000043               b	0xffffff80082ac6f0
+ffffff80082ac5e8  d4210000               brk	#0x800
+ffffff80082ac5ec  14000041               b	0xffffff80082ac6f0
+ffffff80082ac5f0  f9401509               ldr	x9, [x8, #40]
+ffffff80082ac5f4  f9400119               ldr	x25, [x8]
+ffffff80082ac5f8  eb18013f               subs	xzr, x9, x24
+ffffff80082ac5fc  54000c81               b.ne	0xffffff80082ac78c  // b.any
+ffffff80082ac600  f9401109               ldr	x9, [x8, #32]
+ffffff80082ac604  eb1a013f               subs	xzr, x9, x26
+ffffff80082ac608  54000c21               b.ne	0xffffff80082ac78c  // b.any
+ffffff80082ac60c  b9403109               ldr	w9, [x8, #48]
+ffffff80082ac610  6b1c013f               subs	wzr, w9, w28
+ffffff80082ac614  54000bc1               b.ne	0xffffff80082ac78c  // b.any
+ffffff80082ac618  f9401d09               ldr	x9, [x8, #56]
+ffffff80082ac61c  b5001ba9               cbnz	x9, 0xffffff80082ac990
+ffffff80082ac620  f9402109               ldr	x9, [x8, #64]
+ffffff80082ac624  b5001b69               cbnz	x9, 0xffffff80082ac990
+ffffff80082ac628  f9400900               ldr	x0, [x8, #16]
+ffffff80082ac62c  9100a009               add	x9, x0, #0x28
+ffffff80082ac630  f9800131               prfm	pstl1strm, [x9]
+ffffff80082ac634  885f7d2a               ldxr	w10, [x9]
+ffffff80082ac638  1100054a               add	w10, w10, #0x1
+ffffff80082ac63c  880b7d2a               stxr	w11, w10, [x9]
+ffffff80082ac640  35ffffab               cbnz	w11, 0xffffff80082ac634
+ffffff80082ac644  f9400d09               ldr	x9, [x8, #24]
+ffffff80082ac648  b4fffcc9               cbz	x9, 0xffffff80082ac5e0
+ffffff80082ac64c  d5033bbf               dmb	ish
+ffffff80082ac650  b9400129               ldr	w9, [x9]
+ffffff80082ac654  12003d2a               and	w10, w9, #0xffff
+ffffff80082ac658  6b49415f               subs	wzr, w10, w9, lsr #16
+ffffff80082ac65c  54fffc20               b.eq	0xffffff80082ac5e0  // b.none
+ffffff80082ac660  f940010a               ldr	x10, [x8]
+ffffff80082ac664  eb0a011f               subs	xzr, x8, x10
+ffffff80082ac668  54fffc00               b.eq	0xffffff80082ac5e8  // b.none
+ffffff80082ac66c  aa0803eb               orr	x11, xzr, x8
+ffffff80082ac670  f85f0d6c               ldr	x12, [x11, #-16]!
+ffffff80082ac674  f9401569               ldr	x9, [x11, #40]
+ffffff80082ac678  eb0c017f               subs	xzr, x11, x12
+ffffff80082ac67c  54000240               b.eq	0xffffff80082ac6c4  // b.none
+ffffff80082ac680  9100112d               add	x13, x9, #0x4
+ffffff80082ac684  eb0d015f               subs	xzr, x10, x13
+ffffff80082ac688  54000120               b.eq	0xffffff80082ac6ac  // b.none
+ffffff80082ac68c  f85f0d4d               ldr	x13, [x10, #-16]!
+ffffff80082ac690  eb0a01bf               subs	xzr, x13, x10
+ffffff80082ac694  540000c1               b.ne	0xffffff80082ac6ac  // b.any
+ffffff80082ac698  d100214d               sub	x13, x10, #0x8
+ffffff80082ac69c  f900058a               str	x10, [x12, #8]
+ffffff80082ac6a0  a900adac               stp	x12, x11, [x13, #8]
+ffffff80082ac6a4  aa0a03ec               orr	x12, xzr, x10
+ffffff80082ac6a8  f900016a               str	x10, [x11]
+ffffff80082ac6ac  f85f810a               ldur	x10, [x8, #-8]
+ffffff80082ac6b0  f900058a               str	x10, [x12, #8]
+ffffff80082ac6b4  f900014c               str	x12, [x10]
+ffffff80082ac6b8  f81f010b               stur	x11, [x8, #-16]
+ffffff80082ac6bc  f940010a               ldr	x10, [x8]
+ffffff80082ac6c0  f81f810b               stur	x11, [x8, #-8]
+ffffff80082ac6c4  f940050b               ldr	x11, [x8, #8]
+ffffff80082ac6c8  d1001129               sub	x9, x9, #0x4
+ffffff80082ac6cc  f900054b               str	x11, [x10, #8]
+ffffff80082ac6d0  f900016a               str	x10, [x11]
+ffffff80082ac6d4  f9000108               str	x8, [x8]
+ffffff80082ac6d8  f9000508               str	x8, [x8, #8]
+ffffff80082ac6dc  f9800131               prfm	pstl1strm, [x9]
+ffffff80082ac6e0  885f7d2a               ldxr	w10, [x9]
+ffffff80082ac6e4  5100054a               sub	w10, w10, #0x1
+ffffff80082ac6e8  880b7d2a               stxr	w11, w10, [x9]
+ffffff80082ac6ec  35ffffab               cbnz	w11, 0xffffff80082ac6e0
+ffffff80082ac6f0  aa1f03e9               orr	x9, xzr, xzr
+ffffff80082ac6f4  91006108               add	x8, x8, #0x18
+ffffff80082ac6f8  c89ffd09               stlr	x9, [x8]
+ffffff80082ac6fc  d5033bbf               dmb	ish
+ffffff80082ac700  91220008               add	x8, x0, #0x880
+ffffff80082ac704  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ac708  c85f7d0b               ldxr	x11, [x8]
+ffffff80082ac70c  ca09016a               eor	x10, x11, x9
+ffffff80082ac710  b500006a               cbnz	x10, 0xffffff80082ac71c
+ffffff80082ac714  c80a7d0f               stxr	w10, x15, [x8]
+ffffff80082ac718  35ffff8a               cbnz	w10, 0xffffff80082ac708
+ffffff80082ac71c  b50001cb               cbnz	x11, 0xffffff80082ac754
+ffffff80082ac720  b85583a9               ldur	w9, [x29, #-168]
+ffffff80082ac724  9100a00a               add	x10, x0, #0x28
+ffffff80082ac728  11000529               add	w9, w9, #0x1
+ffffff80082ac72c  b81583a9               stur	w9, [x29, #-168]
+ffffff80082ac730  f9800151               prfm	pstl1strm, [x10]
+ffffff80082ac734  885f7d49               ldxr	w9, [x10]
+ffffff80082ac738  11000529               add	w9, w9, #0x1
+ffffff80082ac73c  880b7d49               stxr	w11, w9, [x10]
+ffffff80082ac740  35ffffab               cbnz	w11, 0xffffff80082ac734
+ffffff80082ac744  910343ea               add	x10, sp, #0xd0
+ffffff80082ac748  f9404949               ldr	x9, [x10, #144]
+ffffff80082ac74c  f9000128               str	x8, [x9]
+ffffff80082ac750  f9004948               str	x8, [x10, #144]
+ffffff80082ac754  9100a008               add	x8, x0, #0x28
+ffffff80082ac758  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ac75c  885f7d09               ldxr	w9, [x8]
+ffffff80082ac760  51000529               sub	w9, w9, #0x1
+ffffff80082ac764  880afd09               stlxr	w10, w9, [x8]
+ffffff80082ac768  35ffffaa               cbnz	w10, 0xffffff80082ac75c
+ffffff80082ac76c  d5033bbf               dmb	ish
+ffffff80082ac770  35000089               cbnz	w9, 0xffffff80082ac780
+ffffff80082ac774  97fb39ff               bl	0xffffff800817af70  ; -> __put_task_struct.cfi
+ffffff80082ac778  f9401bee               ldr	x14, [sp, #48]
+ffffff80082ac77c  320003ef               orr	w15, wzr, #0x1
+ffffff80082ac780  11000673               add	w19, w19, #0x1
+ffffff80082ac784  6b17027f               subs	wzr, w19, w23
+ffffff80082ac788  5400008a               b.ge	0xffffff80082ac798  // b.tcont
+ffffff80082ac78c  eb19029f               subs	xzr, x20, x25
+ffffff80082ac790  aa1903e8               orr	x8, xzr, x25
+ffffff80082ac794  54fff2e1               b.ne	0xffffff80082ac5f0  // b.any
+ffffff80082ac798  7100077f               subs	wzr, w27, #0x1
+ffffff80082ac79c  54fff1eb               b.lt	0xffffff80082ac5d8  // b.tstop
+ffffff80082ac7a0  aa0e03f4               orr	x20, xzr, x14
+ffffff80082ac7a4  f8408e88               ldr	x8, [x20, #8]!
+ffffff80082ac7a8  eb08029f               subs	xzr, x20, x8
+ffffff80082ac7ac  54000100               b.eq	0xffffff80082ac7cc  // b.none
+ffffff80082ac7b0  910343e9               add	x9, sp, #0xd0
+ffffff80082ac7b4  f9400538               ldr	x24, [x9, #8]
+ffffff80082ac7b8  f9406bfa               ldr	x26, [sp, #208]
+ffffff80082ac7bc  b940e3fb               ldr	w27, [sp, #224]
+ffffff80082ac7c0  2a1f03f7               orr	w23, wzr, wzr
+ffffff80082ac7c4  320003fc               orr	w28, wzr, #0x1
+ffffff80082ac7c8  14000007               b	0xffffff80082ac7e4
+ffffff80082ac7cc  2a1f03f7               orr	w23, wzr, wzr
+ffffff80082ac7d0  1400006e               b	0xffffff80082ac988
+ffffff80082ac7d4  d4210000               brk	#0x800
+ffffff80082ac7d8  14000043               b	0xffffff80082ac8e4
+ffffff80082ac7dc  d4210000               brk	#0x800
+ffffff80082ac7e0  14000041               b	0xffffff80082ac8e4
+ffffff80082ac7e4  f9401509               ldr	x9, [x8, #40]
+ffffff80082ac7e8  f9400119               ldr	x25, [x8]
+ffffff80082ac7ec  eb18013f               subs	xzr, x9, x24
+ffffff80082ac7f0  54000c61               b.ne	0xffffff80082ac97c  // b.any
+ffffff80082ac7f4  f9401109               ldr	x9, [x8, #32]
+ffffff80082ac7f8  eb1a013f               subs	xzr, x9, x26
+ffffff80082ac7fc  54000c01               b.ne	0xffffff80082ac97c  // b.any
+ffffff80082ac800  b9403109               ldr	w9, [x8, #48]
+ffffff80082ac804  6b1b013f               subs	wzr, w9, w27
+ffffff80082ac808  54000ba1               b.ne	0xffffff80082ac97c  // b.any
+ffffff80082ac80c  f9401d09               ldr	x9, [x8, #56]
+ffffff80082ac810  b5000c09               cbnz	x9, 0xffffff80082ac990
+ffffff80082ac814  f9402109               ldr	x9, [x8, #64]
+ffffff80082ac818  b5000bc9               cbnz	x9, 0xffffff80082ac990
+ffffff80082ac81c  f9400900               ldr	x0, [x8, #16]
+ffffff80082ac820  9100a009               add	x9, x0, #0x28
+ffffff80082ac824  f9800131               prfm	pstl1strm, [x9]
+ffffff80082ac828  885f7d2a               ldxr	w10, [x9]
+ffffff80082ac82c  1100054a               add	w10, w10, #0x1
+ffffff80082ac830  880b7d2a               stxr	w11, w10, [x9]
+ffffff80082ac834  35ffffab               cbnz	w11, 0xffffff80082ac828
+ffffff80082ac838  f9400d09               ldr	x9, [x8, #24]
+ffffff80082ac83c  b4fffcc9               cbz	x9, 0xffffff80082ac7d4
+ffffff80082ac840  d5033bbf               dmb	ish
+ffffff80082ac844  b9400129               ldr	w9, [x9]
+ffffff80082ac848  12003d2a               and	w10, w9, #0xffff
+ffffff80082ac84c  6b49415f               subs	wzr, w10, w9, lsr #16
+ffffff80082ac850  54fffc20               b.eq	0xffffff80082ac7d4  // b.none
+ffffff80082ac854  f940010a               ldr	x10, [x8]
+ffffff80082ac858  eb0a011f               subs	xzr, x8, x10
+ffffff80082ac85c  54fffc00               b.eq	0xffffff80082ac7dc  // b.none
+ffffff80082ac860  aa0803eb               orr	x11, xzr, x8
+ffffff80082ac864  f85f0d6c               ldr	x12, [x11, #-16]!
+ffffff80082ac868  f9401569               ldr	x9, [x11, #40]
+ffffff80082ac86c  eb0c017f               subs	xzr, x11, x12
+ffffff80082ac870  54000240               b.eq	0xffffff80082ac8b8  // b.none
+ffffff80082ac874  9100112d               add	x13, x9, #0x4
+ffffff80082ac878  eb0d015f               subs	xzr, x10, x13
+ffffff80082ac87c  54000120               b.eq	0xffffff80082ac8a0  // b.none
+ffffff80082ac880  f85f0d4d               ldr	x13, [x10, #-16]!
+ffffff80082ac884  eb0a01bf               subs	xzr, x13, x10
+ffffff80082ac888  540000c1               b.ne	0xffffff80082ac8a0  // b.any
+ffffff80082ac88c  d100214d               sub	x13, x10, #0x8
+ffffff80082ac890  f900058a               str	x10, [x12, #8]
+ffffff80082ac894  a900adac               stp	x12, x11, [x13, #8]
+ffffff80082ac898  aa0a03ec               orr	x12, xzr, x10
+ffffff80082ac89c  f900016a               str	x10, [x11]
+ffffff80082ac8a0  f85f810a               ldur	x10, [x8, #-8]
+ffffff80082ac8a4  f900058a               str	x10, [x12, #8]
+ffffff80082ac8a8  f900014c               str	x12, [x10]
+ffffff80082ac8ac  f81f010b               stur	x11, [x8, #-16]
+ffffff80082ac8b0  f940010a               ldr	x10, [x8]
+ffffff80082ac8b4  f81f810b               stur	x11, [x8, #-8]
+ffffff80082ac8b8  f940050b               ldr	x11, [x8, #8]
+ffffff80082ac8bc  d1001129               sub	x9, x9, #0x4
+ffffff80082ac8c0  f900054b               str	x11, [x10, #8]
+ffffff80082ac8c4  f900016a               str	x10, [x11]
+ffffff80082ac8c8  f9000108               str	x8, [x8]
+ffffff80082ac8cc  f9000508               str	x8, [x8, #8]
+ffffff80082ac8d0  f9800131               prfm	pstl1strm, [x9]
+ffffff80082ac8d4  885f7d2a               ldxr	w10, [x9]
+ffffff80082ac8d8  5100054a               sub	w10, w10, #0x1
+ffffff80082ac8dc  880b7d2a               stxr	w11, w10, [x9]
+ffffff80082ac8e0  35ffffab               cbnz	w11, 0xffffff80082ac8d4
+ffffff80082ac8e4  aa1f03e9               orr	x9, xzr, xzr
+ffffff80082ac8e8  91006108               add	x8, x8, #0x18
+ffffff80082ac8ec  c89ffd09               stlr	x9, [x8]
+ffffff80082ac8f0  d5033bbf               dmb	ish
+ffffff80082ac8f4  91220008               add	x8, x0, #0x880
+ffffff80082ac8f8  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ac8fc  c85f7d0b               ldxr	x11, [x8]
+ffffff80082ac900  ca09016a               eor	x10, x11, x9
+ffffff80082ac904  b500006a               cbnz	x10, 0xffffff80082ac910
+ffffff80082ac908  c80a7d1c               stxr	w10, x28, [x8]
+ffffff80082ac90c  35ffff8a               cbnz	w10, 0xffffff80082ac8fc
+ffffff80082ac910  b50001cb               cbnz	x11, 0xffffff80082ac948
+ffffff80082ac914  b85583a9               ldur	w9, [x29, #-168]
+ffffff80082ac918  9100a00a               add	x10, x0, #0x28
+ffffff80082ac91c  11000529               add	w9, w9, #0x1
+ffffff80082ac920  b81583a9               stur	w9, [x29, #-168]
+ffffff80082ac924  f9800151               prfm	pstl1strm, [x10]
+ffffff80082ac928  885f7d49               ldxr	w9, [x10]
+ffffff80082ac92c  11000529               add	w9, w9, #0x1
+ffffff80082ac930  880b7d49               stxr	w11, w9, [x10]
+ffffff80082ac934  35ffffab               cbnz	w11, 0xffffff80082ac928
+ffffff80082ac938  910343ea               add	x10, sp, #0xd0
+ffffff80082ac93c  f9404949               ldr	x9, [x10, #144]
+ffffff80082ac940  f9000128               str	x8, [x9]
+ffffff80082ac944  f9004948               str	x8, [x10, #144]
+ffffff80082ac948  9100a008               add	x8, x0, #0x28
+ffffff80082ac94c  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ac950  885f7d09               ldxr	w9, [x8]
+ffffff80082ac954  51000529               sub	w9, w9, #0x1
+ffffff80082ac958  880afd09               stlxr	w10, w9, [x8]
+ffffff80082ac95c  35ffffaa               cbnz	w10, 0xffffff80082ac950
+ffffff80082ac960  d5033bbf               dmb	ish
+ffffff80082ac964  35000069               cbnz	w9, 0xffffff80082ac970
+ffffff80082ac968  97fb3982               bl	0xffffff800817af70  ; -> __put_task_struct.cfi
+ffffff80082ac96c  f9401bee               ldr	x14, [sp, #48]
+ffffff80082ac970  110006f7               add	w23, w23, #0x1
+ffffff80082ac974  6b1602ff               subs	wzr, w23, w22
+ffffff80082ac978  5400008a               b.ge	0xffffff80082ac988  // b.tcont
+ffffff80082ac97c  eb19029f               subs	xzr, x20, x25
+ffffff80082ac980  aa1903e8               orr	x8, xzr, x25
+ffffff80082ac984  54fff301               b.ne	0xffffff80082ac7e4  // b.any
+ffffff80082ac988  0b1302fb               add	w27, w23, w19
+ffffff80082ac98c  14000002               b	0xffffff80082ac994
+ffffff80082ac990  128002bb               movn	w27, #0x15
+ffffff80082ac994  f94023f3               ldr	x19, [sp, #64]
+ffffff80082ac998  91001268               add	x8, x19, #0x4
+ffffff80082ac99c  79400109               ldrh	w9, [x8]
+ffffff80082ac9a0  11000529               add	w9, w9, #0x1
+ffffff80082ac9a4  489ffd09               stlrh	w9, [x8]
+ffffff80082ac9a8  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ac9ac  71000508               subs	w8, w8, #0x1
+ffffff80082ac9b0  b90012a8               str	w8, [x21, #16]
+ffffff80082ac9b4  54000061               b.ne	0xffffff80082ac9c0  // b.any
+ffffff80082ac9b8  f94002a8               ldr	x8, [x21]
+ffffff80082ac9bc  37082628               tbnz	w8, #1, 0xffffff80082ace80
+ffffff80082ac9c0  eb0e027f               subs	xzr, x19, x14
+ffffff80082ac9c4  54000160               b.eq	0xffffff80082ac9f0  // b.none
+ffffff80082ac9c8  910011c8               add	x8, x14, #0x4
+ffffff80082ac9cc  79400109               ldrh	w9, [x8]
+ffffff80082ac9d0  11000529               add	w9, w9, #0x1
+ffffff80082ac9d4  489ffd09               stlrh	w9, [x8]
+ffffff80082ac9d8  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ac9dc  71000508               subs	w8, w8, #0x1
+ffffff80082ac9e0  b90012a8               str	w8, [x21, #16]
+ffffff80082ac9e4  54000061               b.ne	0xffffff80082ac9f0  // b.any
+ffffff80082ac9e8  f94002a8               ldr	x8, [x21]
+ffffff80082ac9ec  370826e8               tbnz	w8, #1, 0xffffff80082acec8
+ffffff80082ac9f0  910343e8               add	x8, sp, #0xd0
+ffffff80082ac9f4  f9404514               ldr	x20, [x8, #136]
+ffffff80082ac9f8  f100069f               subs	xzr, x20, #0x1
+ffffff80082ac9fc  540002e0               b.eq	0xffffff80082aca58  // b.none
+ffffff80082aca00  f1220293               subs	x19, x20, #0x880
+ffffff80082aca04  54000540               b.eq	0xffffff80082acaac  // b.none
+ffffff80082aca08  f9400296               ldr	x22, [x20]
+ffffff80082aca0c  f900029f               str	xzr, [x20]
+ffffff80082aca10  b85583a3               ldur	w3, [x29, #-168]
+ffffff80082aca14  320007e1               orr	w1, wzr, #0x3
+ffffff80082aca18  aa1303e0               orr	x0, xzr, x19
+ffffff80082aca1c  2a1f03e2               orr	w2, wzr, wzr
+ffffff80082aca20  97fca546               bl	0xffffff80081d5f38  ; -> try_to_wake_up
+ffffff80082aca24  d1216288               sub	x8, x20, #0x858
+ffffff80082aca28  f9800111               prfm	pstl1strm, [x8]
+ffffff80082aca2c  885f7d09               ldxr	w9, [x8]
+ffffff80082aca30  51000529               sub	w9, w9, #0x1
+ffffff80082aca34  880afd09               stlxr	w10, w9, [x8]
+ffffff80082aca38  35ffffaa               cbnz	w10, 0xffffff80082aca2c
+ffffff80082aca3c  d5033bbf               dmb	ish
+ffffff80082aca40  35000069               cbnz	w9, 0xffffff80082aca4c
+ffffff80082aca44  aa1303e0               orr	x0, xzr, x19
+ffffff80082aca48  97fb394a               bl	0xffffff800817af70  ; -> __put_task_struct.cfi
+ffffff80082aca4c  f10006df               subs	xzr, x22, #0x1
+ffffff80082aca50  aa1603f4               orr	x20, xzr, x22
+ffffff80082aca54  54fffd61               b.ne	0xffffff80082aca00  // b.any
+ffffff80082aca58  396b42a8               ldrb	w8, [x21, #2768]
+ffffff80082aca5c  7100051f               subs	wzr, w8, #0x1
+ffffff80082aca60  54001ac0               b.eq	0xffffff80082acdb8  // b.none
+ffffff80082aca64  f9406be0               ldr	x0, [sp, #208]
+ffffff80082aca68  b4001c20               cbz	x0, 0xffffff80082acdec
+ffffff80082aca6c  b940e3e8               ldr	w8, [sp, #224]
+ffffff80082aca70  12000508               and	w8, w8, #0x3
+ffffff80082aca74  7100091f               subs	wzr, w8, #0x2
+ffffff80082aca78  54001bc1               b.ne	0xffffff80082acdf0  // b.any
+ffffff80082aca7c  91016008               add	x8, x0, #0x58
+ffffff80082aca80  f9800111               prfm	pstl1strm, [x8]
+ffffff80082aca84  885f7d09               ldxr	w9, [x8]
+ffffff80082aca88  51000529               sub	w9, w9, #0x1
+ffffff80082aca8c  880afd09               stlxr	w10, w9, [x8]
+ffffff80082aca90  35ffffaa               cbnz	w10, 0xffffff80082aca84
+ffffff80082aca94  d5033bbf               dmb	ish
+ffffff80082aca98  35001ac9               cbnz	w9, 0xffffff80082acdf0
+ffffff80082aca9c  97fb37ee               bl	0xffffff800817aa54  ; -> __mmdrop.cfi
+ffffff80082acaa0  f9402fe0               ldr	x0, [sp, #88]
+ffffff80082acaa4  b5001aa0               cbnz	x0, 0xffffff80082acdf8
+ffffff80082acaa8  14000062               b	0xffffff80082acc30
+ffffff80082acaac  d4210000               brk	#0x800
+ffffff80082acab0  14000000               b	0xffffff80082acab0
+ffffff80082acab4  aa1f03e2               orr	x2, xzr, xzr
+ffffff80082acab8  910163e1               add	x1, sp, #0x58
+ffffff80082acabc  aa1803e0               orr	x0, xzr, x24
+ffffff80082acac0  94000d12               bl	0xffffff80082aff08  ; -> fixup_pi_state_owner
+ffffff80082acac4  340000a0               cbz	w0, 0xffffff80082acad8
+ffffff80082acac8  0a807c14               and	w20, w0, w0, asr #31
+ffffff80082acacc  f94047e8               ldr	x8, [sp, #136]
+ffffff80082acad0  b50000a8               cbnz	x8, 0xffffff80082acae4
+ffffff80082acad4  14000132               b	0xffffff80082acf9c
+ffffff80082acad8  2a1603f4               orr	w20, wzr, w22
+ffffff80082acadc  f94047e8               ldr	x8, [sp, #136]
+ffffff80082acae0  b40025e8               cbz	x8, 0xffffff80082acf9c
+ffffff80082acae4  d5033bbf               dmb	ish
+ffffff80082acae8  b9400108               ldr	w8, [x8]
+ffffff80082acaec  12003d09               and	w9, w8, #0xffff
+ffffff80082acaf0  6b48413f               subs	wzr, w9, w8, lsr #16
+ffffff80082acaf4  54002540               b.eq	0xffffff80082acf9c  // b.none
+ffffff80082acaf8  f9403bea               ldr	x10, [sp, #112]
+ffffff80082acafc  910163eb               add	x11, sp, #0x58
+ffffff80082acb00  91006168               add	x8, x11, #0x18
+ffffff80082acb04  eb0a011f               subs	xzr, x8, x10
+ffffff80082acb08  540025a0               b.eq	0xffffff80082acfbc  // b.none
+ffffff80082acb0c  f94047e9               ldr	x9, [sp, #136]
+ffffff80082acb10  f94033ec               ldr	x12, [sp, #96]
+ffffff80082acb14  9100216b               add	x11, x11, #0x8
+ffffff80082acb18  eb0c017f               subs	xzr, x11, x12
+ffffff80082acb1c  54000240               b.eq	0xffffff80082acb64  // b.none
+ffffff80082acb20  9100112d               add	x13, x9, #0x4
+ffffff80082acb24  eb0d015f               subs	xzr, x10, x13
+ffffff80082acb28  54000120               b.eq	0xffffff80082acb4c  // b.none
+ffffff80082acb2c  f85f0d4d               ldr	x13, [x10, #-16]!
+ffffff80082acb30  eb0a01bf               subs	xzr, x13, x10
+ffffff80082acb34  540000c1               b.ne	0xffffff80082acb4c  // b.any
+ffffff80082acb38  d100214d               sub	x13, x10, #0x8
+ffffff80082acb3c  f900058a               str	x10, [x12, #8]
+ffffff80082acb40  a900adac               stp	x12, x11, [x13, #8]
+ffffff80082acb44  aa0a03ec               orr	x12, xzr, x10
+ffffff80082acb48  f90033ea               str	x10, [sp, #96]
+ffffff80082acb4c  f94037ea               ldr	x10, [sp, #104]
+ffffff80082acb50  f900058a               str	x10, [x12, #8]
+ffffff80082acb54  f900014c               str	x12, [x10]
+ffffff80082acb58  f90033eb               str	x11, [sp, #96]
+ffffff80082acb5c  f9403bea               ldr	x10, [sp, #112]
+ffffff80082acb60  f90037eb               str	x11, [sp, #104]
+ffffff80082acb64  f9403feb               ldr	x11, [sp, #120]
+ffffff80082acb68  f900054b               str	x11, [x10, #8]
+ffffff80082acb6c  f900016a               str	x10, [x11]
+ffffff80082acb70  f9003be8               str	x8, [sp, #112]
+ffffff80082acb74  f9003fe8               str	x8, [sp, #120]
+ffffff80082acb78  d1001128               sub	x8, x9, #0x4
+ffffff80082acb7c  f9800111               prfm	pstl1strm, [x8]
+ffffff80082acb80  885f7d09               ldxr	w9, [x8]
+ffffff80082acb84  51000529               sub	w9, w9, #0x1
+ffffff80082acb88  880a7d09               stxr	w10, w9, [x8]
+ffffff80082acb8c  35ffffaa               cbnz	w10, 0xffffff80082acb80
+ffffff80082acb90  f94057e0               ldr	x0, [sp, #168]
+ffffff80082acb94  b40020a0               cbz	x0, 0xffffff80082acfa8
+ffffff80082acb98  97fff55a               bl	0xffffff80082aa100  ; -> put_pi_state
+ffffff80082acb9c  f90057ff               str	xzr, [sp, #168]
+ffffff80082acba0  f94047e8               ldr	x8, [sp, #136]
+ffffff80082acba4  79400109               ldrh	w9, [x8]
+ffffff80082acba8  11000529               add	w9, w9, #0x1
+ffffff80082acbac  489ffd09               stlrh	w9, [x8]
+ffffff80082acbb0  b9401268               ldr	w8, [x19, #16]
+ffffff80082acbb4  71000508               subs	w8, w8, #0x1
+ffffff80082acbb8  b9001268               str	w8, [x19, #16]
+ffffff80082acbbc  54000061               b.ne	0xffffff80082acbc8  // b.any
+ffffff80082acbc0  f9400268               ldr	x8, [x19]
+ffffff80082acbc4  37082408               tbnz	w8, #1, 0xffffff80082ad044
+ffffff80082acbc8  3100129f               adds	wzr, w20, #0x4
+ffffff80082acbcc  12800148               movn	w8, #0xa
+ffffff80082acbd0  1a940114               csel	w20, w8, w20, eq	// eq = none
+ffffff80082acbd4  f9404be0               ldr	x0, [sp, #144]
+ffffff80082acbd8  b4ffaa80               cbz	x0, 0xffffff80082ac128
+ffffff80082acbdc  b940a3e8               ldr	w8, [sp, #160]
+ffffff80082acbe0  12000508               and	w8, w8, #0x3
+ffffff80082acbe4  7100091f               subs	wzr, w8, #0x2
+ffffff80082acbe8  54ffa401               b.ne	0xffffff80082ac068  // b.any
+ffffff80082acbec  91016008               add	x8, x0, #0x58
+ffffff80082acbf0  f9800111               prfm	pstl1strm, [x8]
+ffffff80082acbf4  885f7d09               ldxr	w9, [x8]
+ffffff80082acbf8  51000529               sub	w9, w9, #0x1
+ffffff80082acbfc  880afd09               stlxr	w10, w9, [x8]
+ffffff80082acc00  35ffffaa               cbnz	w10, 0xffffff80082acbf4
+ffffff80082acc04  d5033bbf               dmb	ish
+ffffff80082acc08  35ffa309               cbnz	w9, 0xffffff80082ac068
+ffffff80082acc0c  97fb3792               bl	0xffffff800817aa54  ; -> __mmdrop.cfi
+ffffff80082acc10  f9403b60               ldr	x0, [x27, #112]
+ffffff80082acc14  b5ffa2e0               cbnz	x0, 0xffffff80082ac070
+ffffff80082acc18  17fffd47               b	0xffffff80082ac134
+ffffff80082acc1c  2a0003fb               orr	w27, wzr, w0
+ffffff80082acc20  14000082               b	0xffffff80082ace28
+ffffff80082acc24  2a0003fb               orr	w27, wzr, w0
+ffffff80082acc28  f9402fe0               ldr	x0, [sp, #88]
+ffffff80082acc2c  b5000e60               cbnz	x0, 0xffffff80082acdf8
+ffffff80082acc30  d4210000               brk	#0x800
+ffffff80082acc34  1400007d               b	0xffffff80082ace28
+ffffff80082acc38  f9401ac8               ldr	x8, [x22, #48]
+ffffff80082acc3c  aa1003f3               orr	x19, xzr, x16
+ffffff80082acc40  aa0f03f4               orr	x20, xzr, x15
+ffffff80082acc44  b4000488               cbz	x8, 0xffffff80082accd4
+ffffff80082acc48  b9400369               ldr	w9, [x27]
+ffffff80082acc4c  9121f108               add	x8, x8, #0x87c
+ffffff80082acc50  11000529               add	w9, w9, #0x1
+ffffff80082acc54  b9000369               str	w9, [x27]
+ffffff80082acc58  f9800111               prfm	pstl1strm, [x8]
+ffffff80082acc5c  885ffd09               ldaxr	w9, [x8]
+ffffff80082acc60  1140412a               add	w10, w9, #0x10, lsl #12
+ffffff80082acc64  880b7d0a               stxr	w11, w10, [x8]
+ffffff80082acc68  35ffffab               cbnz	w11, 0xffffff80082acc5c
+ffffff80082acc6c  4ac9412a               eor	w10, w9, w9, ror #16
+ffffff80082acc70  340000ca               cbz	w10, 0xffffff80082acc88
+ffffff80082acc74  d50320bf               hint	#0x5
+ffffff80082acc78  d503205f               hint	#0x2
+ffffff80082acc7c  485ffd0b               ldaxrh	w11, [x8]
+ffffff80082acc80  4a49416a               eor	w10, w11, w9, lsr #16
+ffffff80082acc84  35ffffaa               cbnz	w10, 0xffffff80082acc78
+ffffff80082acc88  b81303aa               stur	w10, [x29, #-208]
+ffffff80082acc8c  b81483a9               stur	w9, [x29, #-184]
+ffffff80082acc90  f94002c9               ldr	x9, [x22]
+ffffff80082acc94  eb0902df               subs	xzr, x22, x9
+ffffff80082acc98  54002040               b.eq	0xffffff80082ad0a0  // b.none
+ffffff80082acc9c  f94006ca               ldr	x10, [x22, #8]
+ffffff80082acca0  f900052a               str	x10, [x9, #8]
+ffffff80082acca4  f9000149               str	x9, [x10]
+ffffff80082acca8  f90002d6               str	x22, [x22]
+ffffff80082accac  f90006d6               str	x22, [x22, #8]
+ffffff80082accb0  79400109               ldrh	w9, [x8]
+ffffff80082accb4  11000529               add	w9, w9, #0x1
+ffffff80082accb8  489ffd09               stlrh	w9, [x8]
+ffffff80082accbc  b9400368               ldr	w8, [x27]
+ffffff80082accc0  71000508               subs	w8, w8, #0x1
+ffffff80082accc4  b9000368               str	w8, [x27]
+ffffff80082accc8  54000061               b.ne	0xffffff80082accd4  // b.any
+ffffff80082acccc  f94002a8               ldr	x8, [x21]
+ffffff80082accd0  370825e8               tbnz	w8, #1, 0xffffff80082ad18c
+ffffff80082accd4  b9400369               ldr	w9, [x27]
+ffffff80082accd8  9121f268               add	x8, x19, #0x87c
+ffffff80082accdc  11000529               add	w9, w9, #0x1
+ffffff80082acce0  b9000369               str	w9, [x27]
+ffffff80082acce4  f9800111               prfm	pstl1strm, [x8]
+ffffff80082acce8  885ffd09               ldaxr	w9, [x8]
+ffffff80082accec  1140412a               add	w10, w9, #0x10, lsl #12
+ffffff80082accf0  880b7d0a               stxr	w11, w10, [x8]
+ffffff80082accf4  35ffffab               cbnz	w11, 0xffffff80082acce8
+ffffff80082accf8  4ac9412a               eor	w10, w9, w9, ror #16
+ffffff80082accfc  340000ca               cbz	w10, 0xffffff80082acd14
+ffffff80082acd00  d50320bf               hint	#0x5
+ffffff80082acd04  d503205f               hint	#0x2
+ffffff80082acd08  485ffd0b               ldaxrh	w11, [x8]
+ffffff80082acd0c  4a49416a               eor	w10, w11, w9, lsr #16
+ffffff80082acd10  35ffffaa               cbnz	w10, 0xffffff80082acd04
+ffffff80082acd14  b81303aa               stur	w10, [x29, #-208]
+ffffff80082acd18  b81483a9               stur	w9, [x29, #-184]
+ffffff80082acd1c  f94002c9               ldr	x9, [x22]
+ffffff80082acd20  eb0902df               subs	xzr, x22, x9
+ffffff80082acd24  540019c1               b.ne	0xffffff80082ad05c  // b.any
+ffffff80082acd28  f944da69               ldr	x9, [x19, #2480]
+ffffff80082acd2c  9126c26a               add	x10, x19, #0x9b0
+ffffff80082acd30  f9000536               str	x22, [x9, #8]
+ffffff80082acd34  a9002ac9               stp	x9, x10, [x22]
+ffffff80082acd38  f904da76               str	x22, [x19, #2480]
+ffffff80082acd3c  f9001ad3               str	x19, [x22, #48]
+ffffff80082acd40  79400109               ldrh	w9, [x8]
+ffffff80082acd44  11000529               add	w9, w9, #0x1
+ffffff80082acd48  489ffd09               stlrh	w9, [x8]
+ffffff80082acd4c  b9400368               ldr	w8, [x27]
+ffffff80082acd50  71000508               subs	w8, w8, #0x1
+ffffff80082acd54  b9000368               str	w8, [x27]
+ffffff80082acd58  54000061               b.ne	0xffffff80082acd64  // b.any
+ffffff80082acd5c  f94002a8               ldr	x8, [x21]
+ffffff80082acd60  37081a68               tbnz	w8, #1, 0xffffff80082ad0ac
+ffffff80082acd64  f9400ec8               ldr	x8, [x22, #24]
+ffffff80082acd68  b4000668               cbz	x8, 0xffffff80082ace34
+ffffff80082acd6c  910163e0               add	x0, sp, #0x58
+ffffff80082acd70  aa1403e1               orr	x1, xzr, x20
+ffffff80082acd74  97fe5872               bl	0xffffff8008242f3c  ; -> mark_wakeup_next_waiter
+ffffff80082acd78  320003f3               orr	w19, wzr, #0x1
+ffffff80082acd7c  14000030               b	0xffffff80082ace3c
+ffffff80082acd80  794001e8               ldrh	w8, [x15]
+ffffff80082acd84  11000508               add	w8, w8, #0x1
+ffffff80082acd88  489ffde8               stlrh	w8, [x15]
+ffffff80082acd8c  d50342ff               msr	daifclr, #0x2
+ffffff80082acd90  b9400368               ldr	w8, [x27]
+ffffff80082acd94  71000508               subs	w8, w8, #0x1
+ffffff80082acd98  b9000368               str	w8, [x27]
+ffffff80082acd9c  54000061               b.ne	0xffffff80082acda8  // b.any
+ffffff80082acda0  f94002a8               ldr	x8, [x21]
+ffffff80082acda4  37081c08               tbnz	w8, #1, 0xffffff80082ad124
+ffffff80082acda8  aa1603e0               orr	x0, xzr, x22
+ffffff80082acdac  97fff4d5               bl	0xffffff80082aa100  ; -> put_pi_state
+ffffff80082acdb0  128002b9               movn	w25, #0x15
+ffffff80082acdb4  17fffd7c               b	0xffffff80082ac3a4
+ffffff80082acdb8  900104a8               adrp	x8, 0xffffff800a340000
+ffffff80082acdbc  f941e908               ldr	x8, [x8, #976]
+ffffff80082acdc0  b4ffe528               cbz	x8, 0xffffff80082aca64
+ffffff80082acdc4  39400109               ldrb	w9, [x8]
+ffffff80082acdc8  34ffe4e9               cbz	w9, 0xffffff80082aca64
+ffffff80082acdcc  b9400d08               ldr	w8, [x8, #12]
+ffffff80082acdd0  34ffe4a8               cbz	w8, 0xffffff80082aca64
+ffffff80082acdd4  6b1b011f               subs	wzr, w8, w27
+ffffff80082acdd8  54ffe46c               b.gt	0xffffff80082aca64
+ffffff80082acddc  5280fac0               movz	w0, #0x7d6
+ffffff80082acde0  94153731               bl	0xffffff80087faaa4  ; -> kshield_chk_suspect.cfi
+ffffff80082acde4  f9406be0               ldr	x0, [sp, #208]
+ffffff80082acde8  b5ffe420               cbnz	x0, 0xffffff80082aca6c
+ffffff80082acdec  d4210000               brk	#0x800
+ffffff80082acdf0  f9402fe0               ldr	x0, [sp, #88]
+ffffff80082acdf4  b4fff1e0               cbz	x0, 0xffffff80082acc30
+ffffff80082acdf8  b9406be8               ldr	w8, [sp, #104]
+ffffff80082acdfc  12000508               and	w8, w8, #0x3
+ffffff80082ace00  7100091f               subs	wzr, w8, #0x2
+ffffff80082ace04  54000121               b.ne	0xffffff80082ace28  // b.any
+ffffff80082ace08  91016008               add	x8, x0, #0x58
+ffffff80082ace0c  f9800111               prfm	pstl1strm, [x8]
+ffffff80082ace10  885f7d09               ldxr	w9, [x8]
+ffffff80082ace14  51000529               sub	w9, w9, #0x1
+ffffff80082ace18  880afd09               stlxr	w10, w9, [x8]
+ffffff80082ace1c  35ffffaa               cbnz	w10, 0xffffff80082ace10
+ffffff80082ace20  d5033bbf               dmb	ish
+ffffff80082ace24  340004e9               cbz	w9, 0xffffff80082acec0
+ffffff80082ace28  93407f60               sbfm	x0, x27, #0, #31
+ffffff80082ace2c  910343fb               add	x27, sp, #0xd0
+ffffff80082ace30  17fffc62               b	0xffffff80082abfb8
+ffffff80082ace34  2a1f03f3               orr	w19, wzr, wzr
+ffffff80082ace38  f90016df               str	xzr, [x22, #40]
+ffffff80082ace3c  79400288               ldrh	w8, [x20]
+ffffff80082ace40  11000508               add	w8, w8, #0x1
+ffffff80082ace44  489ffe88               stlrh	w8, [x20]
+ffffff80082ace48  d50342ff               msr	daifclr, #0x2
+ffffff80082ace4c  b9400368               ldr	w8, [x27]
+ffffff80082ace50  71000508               subs	w8, w8, #0x1
+ffffff80082ace54  b9000368               str	w8, [x27]
+ffffff80082ace58  54000061               b.ne	0xffffff80082ace64  // b.any
+ffffff80082ace5c  f94002a8               ldr	x8, [x21]
+ffffff80082ace60  37081448               tbnz	w8, #1, 0xffffff80082ad0e8
+ffffff80082ace64  34000073               cbz	w19, 0xffffff80082ace70
+ffffff80082ace68  910163e0               add	x0, sp, #0x58
+ffffff80082ace6c  97fe5fca               bl	0xffffff8008244d94  ; -> rt_mutex_postunlock.cfi
+ffffff80082ace70  aa1603e0               orr	x0, xzr, x22
+ffffff80082ace74  97fff4a3               bl	0xffffff80082aa100  ; -> put_pi_state
+ffffff80082ace78  2a1f03f9               orr	w25, wzr, wzr
+ffffff80082ace7c  17fffd4a               b	0xffffff80082ac3a4
+ffffff80082ace80  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ace84  35ffd9e8               cbnz	w8, 0xffffff80082ac9c0
+ffffff80082ace88  d53b4228               mrs	x8, daif
+ffffff80082ace8c  373fd9a8               tbnz	w8, #7, 0xffffff80082ac9c0
+ffffff80082ace90  b94012a8               ldr	w8, [x21, #16]
+ffffff80082ace94  320003e0               orr	w0, wzr, #0x1
+ffffff80082ace98  11000508               add	w8, w8, #0x1
+ffffff80082ace9c  b90012a8               str	w8, [x21, #16]
+ffffff80082acea0  948200b4               bl	0xffffff800a32d170  ; -> __schedule
+ffffff80082acea4  f9401bee               ldr	x14, [sp, #48]
+ffffff80082acea8  b94012a8               ldr	w8, [x21, #16]
+ffffff80082aceac  51000508               sub	w8, w8, #0x1
+ffffff80082aceb0  b90012a8               str	w8, [x21, #16]
+ffffff80082aceb4  f94002a8               ldr	x8, [x21]
+ffffff80082aceb8  370ffec8               tbnz	w8, #1, 0xffffff80082ace90
+ffffff80082acebc  17fffec1               b	0xffffff80082ac9c0
+ffffff80082acec0  97fb36e5               bl	0xffffff800817aa54  ; -> __mmdrop.cfi
+ffffff80082acec4  17ffffd9               b	0xffffff80082ace28
+ffffff80082acec8  b94012a8               ldr	w8, [x21, #16]
+ffffff80082acecc  35ffd928               cbnz	w8, 0xffffff80082ac9f0
+ffffff80082aced0  d53b4228               mrs	x8, daif
+ffffff80082aced4  373fd8e8               tbnz	w8, #7, 0xffffff80082ac9f0
+ffffff80082aced8  b94012a8               ldr	w8, [x21, #16]
+ffffff80082acedc  320003e0               orr	w0, wzr, #0x1
+ffffff80082acee0  11000508               add	w8, w8, #0x1
+ffffff80082acee4  b90012a8               str	w8, [x21, #16]
+ffffff80082acee8  948200a2               bl	0xffffff800a32d170  ; -> __schedule
+ffffff80082aceec  b94012a8               ldr	w8, [x21, #16]
+ffffff80082acef0  51000508               sub	w8, w8, #0x1
+ffffff80082acef4  b90012a8               str	w8, [x21, #16]
+ffffff80082acef8  f94002a8               ldr	x8, [x21]
+ffffff80082acefc  370ffee8               tbnz	w8, #1, 0xffffff80082aced8
+ffffff80082acf00  17fffebc               b	0xffffff80082ac9f0
+ffffff80082acf04  2a0003f4               orr	w20, wzr, w0
+ffffff80082acf08  b5000135               cbnz	x21, 0xffffff80082acf2c
+ffffff80082acf0c  1400000b               b	0xffffff80082acf38
+ffffff80082acf10  aa1503e0               orr	x0, xzr, x21
+ffffff80082acf14  97ff2784               bl	0xffffff8008276d24  ; -> rcu_read_unlock_special.cfi
+ffffff80082acf18  17fffa27               b	0xffffff80082ab7b4
+ffffff80082acf1c  97fb36ce               bl	0xffffff800817aa54  ; -> __mmdrop.cfi
+ffffff80082acf20  b5000075               cbnz	x21, 0xffffff80082acf2c
+ffffff80082acf24  14000005               b	0xffffff80082acf38
+ffffff80082acf28  d503203f               hint	#0x1
+ffffff80082acf2c  aa1503e0               orr	x0, xzr, x21
+ffffff80082acf30  97ff6f6c               bl	0xffffff8008288ce0  ; -> hrtimer_try_to_cancel.cfi
+ffffff80082acf34  37ffffa0               tbnz	w0, #31, 0xffffff80082acf28
+ffffff80082acf38  93407e80               sbfm	x0, x20, #0, #31
+ffffff80082acf3c  17fffc1f               b	0xffffff80082abfb8
+ffffff80082acf40  d4210000               brk	#0x800
+ffffff80082acf44  17fffcdb               b	0xffffff80082ac2b0
+ffffff80082acf48  d4210000               brk	#0x800
+ffffff80082acf4c  14000000               b	0xffffff80082acf4c
+ffffff80082acf50  9481b5e0               bl	0xffffff800a31a6d0  ; -> __stack_chk_fail
+ffffff80082acf54  97fb36c0               bl	0xffffff800817aa54  ; -> __mmdrop.cfi
+ffffff80082acf58  93407f20               sbfm	x0, x25, #0, #31
+ffffff80082acf5c  17fffc17               b	0xffffff80082abfb8
+ffffff80082acf60  b9400368               ldr	w8, [x27]
+ffffff80082acf64  35ffa208               cbnz	w8, 0xffffff80082ac3a4
+ffffff80082acf68  d53b4228               mrs	x8, daif
+ffffff80082acf6c  373fa1c8               tbnz	w8, #7, 0xffffff80082ac3a4
+ffffff80082acf70  b94012a8               ldr	w8, [x21, #16]
+ffffff80082acf74  320003e0               orr	w0, wzr, #0x1
+ffffff80082acf78  11000508               add	w8, w8, #0x1

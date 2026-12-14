@@ -1,0 +1,6 @@
+cpu_do_idle () at /home/fangqiyu/projects/mate20-root/build/Code_Opensource/kernel/arch/arm64/mm/proc.S:60
+60		ret
+Breakpoint 1 at 0xffffff80095886c0
+Cannot execute this command while the target is running.
+Use the "interrupt" command to stop the target
+and then try again.

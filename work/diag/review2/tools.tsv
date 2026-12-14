@@ -1,0 +1,142 @@
+file	class	reason	risk
+devwhere.c	device-unsafe	靠 mknod(2) 在 /dev 或 /tmp 造 0666 misc 节点再以 uid2000 打开（devwhere.c:20 / devwhite.c:36 / ion_probe.c:36 / perfctrl_*.c:30-40）；需 CAP_MKNOD，真机 shell 域无此权限，且碰的正是 hisi_perf_ctrl 这类厂商驱动	medium
+devwhite.c	device-unsafe	靠 mknod(2) 在 /dev 或 /tmp 造 0666 misc 节点再以 uid2000 打开（devwhere.c:20 / devwhite.c:36 / ion_probe.c:36 / perfctrl_*.c:30-40）；需 CAP_MKNOD，真机 shell 域无此权限，且碰的正是 hisi_perf_ctrl 这类厂商驱动	medium
+ion_probe.c	device-unsafe	靠 mknod(2) 在 /dev 或 /tmp 造 0666 misc 节点再以 uid2000 打开（devwhere.c:20 / devwhite.c:36 / ion_probe.c:36 / perfctrl_*.c:30-40）；需 CAP_MKNOD，真机 shell 域无此权限，且碰的正是 hisi_perf_ctrl 这类厂商驱动	medium
+perfctrl_exact.c	device-unsafe	靠 mknod(2) 在 /dev 或 /tmp 造 0666 misc 节点再以 uid2000 打开（devwhere.c:20 / devwhite.c:36 / ion_probe.c:36 / perfctrl_*.c:30-40）；需 CAP_MKNOD，真机 shell 域无此权限，且碰的正是 hisi_perf_ctrl 这类厂商驱动	medium
+perfctrl_live.c	device-unsafe	靠 mknod(2) 在 /dev 或 /tmp 造 0666 misc 节点再以 uid2000 打开（devwhere.c:20 / devwhite.c:36 / ion_probe.c:36 / perfctrl_*.c:30-40）；需 CAP_MKNOD，真机 shell 域无此权限，且碰的正是 hisi_perf_ctrl 这类厂商驱动	medium
+perfctrl_probe.c	device-unsafe	靠 mknod(2) 在 /dev 或 /tmp 造 0666 misc 节点再以 uid2000 打开（devwhere.c:20 / devwhite.c:36 / ion_probe.c:36 / perfctrl_*.c:30-40）；需 CAP_MKNOD，真机 shell 域无此权限，且碰的正是 hisi_perf_ctrl 这类厂商驱动	medium
+perfctrl_ro.c	device-unsafe	靠 mknod(2) 在 /dev 或 /tmp 造 0666 misc 节点再以 uid2000 打开（devwhere.c:20 / devwhite.c:36 / ion_probe.c:36 / perfctrl_*.c:30-40）；需 CAP_MKNOD，真机 shell 域无此权限，且碰的正是 hisi_perf_ctrl 这类厂商驱动	medium
+perfctrl_ro2.c	device-unsafe	靠 mknod(2) 在 /dev 或 /tmp 造 0666 misc 节点再以 uid2000 打开（devwhere.c:20 / devwhite.c:36 / ion_probe.c:36 / perfctrl_*.c:30-40）；需 CAP_MKNOD，真机 shell 域无此权限，且碰的正是 hisi_perf_ctrl 这类厂商驱动	medium
+perfctrl_vip.c	device-unsafe	靠 mknod(2) 在 /dev 或 /tmp 造 0666 misc 节点再以 uid2000 打开（devwhere.c:20 / devwhite.c:36 / ion_probe.c:36 / perfctrl_*.c:30-40）；需 CAP_MKNOD，真机 shell 域无此权限，且碰的正是 hisi_perf_ctrl 这类厂商驱动	medium
+erec_carrier.c	device-unsafe	erec_carrier.c:40 WAITER_OFF=0x380、:110 mknod 0666 载体节点、:87 用 ioctl 0xad01 把 fake waiter 拷进内核栈；真机载体深度实测 0x650（work/diag/GEOMETRY-DEVICE-2026-12-14.md），0x380 覆盖不到 waiter 而是别的栈帧	high
+credpwn.c	device-unsafe	credpwn.c:88-90 采用 include/target_hma_al00.h 的 TASK_CRED_OFF=0x8a8 / TASK_REAL_CRED_OFF=0x8a0 / TASK_PID_OFF=0x6f0（重建内核值），真机为 0x7B0/0x7A8/0x5F8，照此写命中的是 comm 等字段而不是 cred	high
+stamp_chain.c	device-unsafe	stamp_chain.c:127 g_lockval=0xdead0000dead0000 是默认值（只有 argv[2]=="safe" 才换成真锁），且全文不写 panic_on_oops；任何 PANIC_ON_OOPS=y 的内核（含 work/baseline/kernel.config:6496）用默认参数即 panic	critical
+direct_reuse.c	device-unsafe	写 print-fatal-signals=1 后靠故意 SIGSEGV/内核 fault 换 OOPS banner 里的 task.stack；真机该 sysctl 是 root-only，失败后 OOPS 直接 panic（stack_reuse.c:12、pth_reuse.c:12 还硬编码 0x3870）	high
+inproc_reuse.c	device-unsafe	写 print-fatal-signals=1 后靠故意 SIGSEGV/内核 fault 换 OOPS banner 里的 task.stack；真机该 sysctl 是 root-only，失败后 OOPS 直接 panic（stack_reuse.c:12、pth_reuse.c:12 还硬编码 0x3870）	high
+kslab_reuse.c	device-unsafe	写 print-fatal-signals=1 后靠故意 SIGSEGV/内核 fault 换 OOPS banner 里的 task.stack；真机该 sysctl 是 root-only，失败后 OOPS 直接 panic（stack_reuse.c:12、pth_reuse.c:12 还硬编码 0x3870）	high
+pth_delta.c	device-unsafe	写 print-fatal-signals=1 后靠故意 SIGSEGV/内核 fault 换 OOPS banner 里的 task.stack；真机该 sysctl 是 root-only，失败后 OOPS 直接 panic（stack_reuse.c:12、pth_reuse.c:12 还硬编码 0x3870）	high
+pth_reuse.c	device-unsafe	写 print-fatal-signals=1 后靠故意 SIGSEGV/内核 fault 换 OOPS banner 里的 task.stack；真机该 sysctl 是 root-only，失败后 OOPS 直接 panic（stack_reuse.c:12、pth_reuse.c:12 还硬编码 0x3870）	high
+slot_align.c	device-unsafe	写 print-fatal-signals=1 后靠故意 SIGSEGV/内核 fault 换 OOPS banner 里的 task.stack；真机该 sysctl 是 root-only，失败后 OOPS 直接 panic（stack_reuse.c:12、pth_reuse.c:12 还硬编码 0x3870）	high
+stack_leak.c	device-unsafe	写 print-fatal-signals=1 后靠故意 SIGSEGV/内核 fault 换 OOPS banner 里的 task.stack；真机该 sysctl 是 root-only，失败后 OOPS 直接 panic（stack_reuse.c:12、pth_reuse.c:12 还硬编码 0x3870）	high
+stack_reuse.c	device-unsafe	写 print-fatal-signals=1 后靠故意 SIGSEGV/内核 fault 换 OOPS banner 里的 task.stack；真机该 sysctl 是 root-only，失败后 OOPS 直接 panic（stack_reuse.c:12、pth_reuse.c:12 还硬编码 0x3870）	high
+cap_audit.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+console_read.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+console_read2.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+dev_audit.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+devcgroup.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+dumpable_fix.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+exctrace.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+kres_test.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+ksym_test.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+leak_probe.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+more_probe.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+pfn_final.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+probe_bad_el0_sync.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+segv_leak.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+snitch_probe.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+sysctl_audit.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+syslog_probe.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+sysrq_test.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+uid_test.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+unlock_audit.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+vip_rw.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+writable_audit.c	device-unsafe	以 setuid(2000) 自我降权后探测 root-only 接口（panic_on_oops/print-fatal-signals/sysrq/kmsg/pagemap）并真实 write；自身不改内核，但属"以 root 运行才有意义"的权限探针，误当只读工具分发等于把 root shell 当前提	medium
+probe_core.c	device-unsafe	probe_core.c:229 写 core_pattern、:241 写 core_pipe_limit；probe_modprobe.c:144 写 /proc/sys/kernel/modprobe；真机 root-only，uid2000 直接失败，以 root 跑则改变内核全局状态	high
+probe_modprobe.c	device-unsafe	probe_core.c:229 写 core_pattern、:241 写 core_pipe_limit；probe_modprobe.c:144 写 /proc/sys/kernel/modprobe；真机 root-only，uid2000 直接失败，以 root 跑则改变内核全局状态	high
+stack_A_v10.c	device-unsafe	0x3870 缓冲区 + 0x380 waiter 硬编码；先写 panic_on_oops=0（真机 uid2000 失败）再 sched_setattr 触发 walk，stale pi_blocked_on 被解引用必 OOPS，CONFIG_PANIC_ON_OOPS=y 即重启	critical
+stack_A_v2.c	device-unsafe	0x3870 缓冲区 + 0x380 waiter 硬编码；先写 panic_on_oops=0（真机 uid2000 失败）再 sched_setattr 触发 walk，stale pi_blocked_on 被解引用必 OOPS，CONFIG_PANIC_ON_OOPS=y 即重启	critical
+stack_A_v3.c	device-unsafe	0x3870 缓冲区 + 0x380 waiter 硬编码；先写 panic_on_oops=0（真机 uid2000 失败）再 sched_setattr 触发 walk，stale pi_blocked_on 被解引用必 OOPS，CONFIG_PANIC_ON_OOPS=y 即重启	critical
+stack_A_v4.c	device-unsafe	0x3870 缓冲区 + 0x380 waiter 硬编码；先写 panic_on_oops=0（真机 uid2000 失败）再 sched_setattr 触发 walk，stale pi_blocked_on 被解引用必 OOPS，CONFIG_PANIC_ON_OOPS=y 即重启	critical
+stack_A_v5.c	device-unsafe	0x3870 缓冲区 + 0x380 waiter 硬编码；先写 panic_on_oops=0（真机 uid2000 失败）再 sched_setattr 触发 walk，stale pi_blocked_on 被解引用必 OOPS，CONFIG_PANIC_ON_OOPS=y 即重启	critical
+stack_A_v6.c	device-unsafe	0x3870 缓冲区 + 0x380 waiter 硬编码；先写 panic_on_oops=0（真机 uid2000 失败）再 sched_setattr 触发 walk，stale pi_blocked_on 被解引用必 OOPS，CONFIG_PANIC_ON_OOPS=y 即重启	critical
+stack_A_v7.c	device-unsafe	0x3870 缓冲区 + 0x380 waiter 硬编码；先写 panic_on_oops=0（真机 uid2000 失败）再 sched_setattr 触发 walk，stale pi_blocked_on 被解引用必 OOPS，CONFIG_PANIC_ON_OOPS=y 即重启	critical
+stack_A_v8.c	device-unsafe	0x3870 缓冲区 + 0x380 waiter 硬编码；先写 panic_on_oops=0（真机 uid2000 失败）再 sched_setattr 触发 walk，stale pi_blocked_on 被解引用必 OOPS，CONFIG_PANIC_ON_OOPS=y 即重启	critical
+stack_A_v9.c	device-unsafe	0x3870 缓冲区 + 0x380 waiter 硬编码；先写 panic_on_oops=0（真机 uid2000 失败）再 sched_setattr 触发 walk，stale pi_blocked_on 被解引用必 OOPS，CONFIG_PANIC_ON_OOPS=y 即重启	critical
+stack_A_write.c	device-unsafe	0x3870 缓冲区 + 0x380 waiter 硬编码；先写 panic_on_oops=0（真机 uid2000 失败）再 sched_setattr 触发 walk，stale pi_blocked_on 被解引用必 OOPS，CONFIG_PANIC_ON_OOPS=y 即重启	critical
+stamp_scan.c	device-unsafe	stamp_scan:105 / stamp_v2:92 / trigger_test:121 把 poison 0xdead0000dead0000 写进 waiter->lock 并主动触发 walk；stamp_scan.c:6-8 自注"索引错会 panic，每个候选单独开机"	critical
+stamp_v2.c	device-unsafe	stamp_scan:105 / stamp_v2:92 / trigger_test:121 把 poison 0xdead0000dead0000 写进 waiter->lock 并主动触发 walk；stamp_scan.c:6-8 自注"索引错会 panic，每个候选单独开机"	critical
+trigger_test.c	device-unsafe	stamp_scan:105 / stamp_v2:92 / trigger_test:121 把 poison 0xdead0000dead0000 写进 waiter->lock 并主动触发 walk；stamp_scan.c:6-8 自注"索引错会 panic，每个候选单独开机"	critical
+warn_hunt.c	device-unsafe	warn_hunt.c:62 写 /proc/self/clear_refs，并穷举可致 WARN 的非特权系统调用（:44 SCHED_DEADLINE 的 sched_setattr）；目的是逼出带裸 %p 的 WARN banner，真机上部分 WARN 触发路径无保证	medium
+poll_aligned.c	device-unsafe	poll_aligned.c:5-11 用 QEMU 实测栈偏移 0x3b28/0x3bf0 选 fds 下标，向 waiter 各槽位写不同 marker 再配合 walk；真机帧深不同，marker 落到别的栈帧但仍会触发 stale pi_blocked_on 解引用	high
+multi_oops.c	device-unsafe	multi_oops.c:145/:159 fault_once(0xdead0000dead0000)、:38 WAITER_OFF=0x380、:90 mknod、:150 写 panic_on_oops=0；工具本身就是连续制造多次 OOPS，真机第一次即重启	critical
+privup.c	device-unsafe	privup.c:59 OFF_TASK_CRED=0x8a8 是重建内核偏移（真机 0x7B0）；privup.c:213 默认 poison 0xdead0000dead0000，:217 写 panic_on_oops=0 -> 真机写错字段且 panic	critical
+oops_probe.c	device-unsafe	oops_probe.c:29 / oops_survive.c:34 / oops_then_work.c:38 / oops_multi.c:68 先写 panic_on_oops=0 再故意制造内核 fault；真机写不进去，后续 fault 即重启	high
+oops_survive.c	device-unsafe	oops_probe.c:29 / oops_survive.c:34 / oops_then_work.c:38 / oops_multi.c:68 先写 panic_on_oops=0 再故意制造内核 fault；真机写不进去，后续 fault 即重启	high
+oops_then_work.c	device-unsafe	oops_probe.c:29 / oops_survive.c:34 / oops_then_work.c:38 / oops_multi.c:68 先写 panic_on_oops=0 再故意制造内核 fault；真机写不进去，后续 fault 即重启	high
+erec_read.c	device-unsafe	erec_read.c:48 以 O_RDWR 打开 /dev/hwlog_exception、:45 setuid(2000) 后发 ioctl 0xad02 读 1288 字节 vmalloc 环形缓冲，试图把内核堆残留读回用户态，属越界读探测	medium
+full_chain.c	device-unsafe	full_chain.c:44 BUF_BASE_OFF=0x3870、:109 写 panic_on_oops=0、:112 写 print-fatal-signals；真机两个 sysctl 均不可写，之后仍按 QEMU 栈几何触发 walk	critical
+neighbor_stamp.c	device-unsafe	poll_stamp.c:83 / neighbor_stamp.c:98 / window_stamp.c:119 的 poison 0xdead0000dead0000 是默认参数，配合 sched_setattr walk，真机 panic	critical
+poll_stamp.c	device-unsafe	poll_stamp.c:83 / neighbor_stamp.c:98 / window_stamp.c:119 的 poison 0xdead0000dead0000 是默认参数，配合 sched_setattr walk，真机 panic	critical
+rb_probe.c	device-unsafe	rb_probe.c:89 / rb_probe2.c:97 默认 parent=0xdead0000dead0000、right=0xbeef0000beef0000 交给 rb_erase_cached 解引用；真机必 OOPS->panic	critical
+rb_probe2.c	device-unsafe	rb_probe.c:89 / rb_probe2.c:97 默认 parent=0xdead0000dead0000、right=0xbeef0000beef0000 交给 rb_erase_cached 解引用；真机必 OOPS->panic	critical
+window_stamp.c	device-unsafe	poll_stamp.c:83 / neighbor_stamp.c:98 / window_stamp.c:119 的 poison 0xdead0000dead0000 是默认参数，配合 sched_setattr walk，真机 panic	critical
+wr_proof.c	device-unsafe	wr_proof.c:38 WAITER_OFF=0x380、:163 waiter->lock=线性别名、:173 mknod 载体节点、:283 写 panic_on_oops=0；写目标是 panic_timeout，真机写错即 panic	critical
+self_stack_A.c	device-unsafe	自带 ioctl 0xad01 载体 + 0x3870/0x380 的 QEMU geometry + sched_setattr walk；panic_on_oops=0 在真机写不进去，walk 落到伪造 rt_mutex 立即 panic	critical
+selfmutex.c	device-unsafe	自带 ioctl 0xad01 载体 + 0x3870/0x380 的 QEMU geometry + sched_setattr walk；panic_on_oops=0 在真机写不进去，walk 落到伪造 rt_mutex 立即 panic	critical
+selfref_test.c	device-unsafe	自带 ioctl 0xad01 载体 + 0x3870/0x380 的 QEMU geometry + sched_setattr walk；panic_on_oops=0 在真机写不进去，walk 落到伪造 rt_mutex 立即 panic	critical
+stack_stride.c	device-unsafe	stack_stride.c:156 fault_once(0xdead0000dead0000)、:41 WAITER_OFF=0x380、:97 mknod、:150 写 panic_on_oops=0；真机 poison 直接 panic	critical
+alias_test.c	device-unsafe	alias_test.c:143 写 panic_on_oops=0、:258 mknod、:75 用 pagemap PFN 构造线性别名再写内核；真机 pagemap PFN 恒 0（notes/EVIDENCE.md），:143 亦失败	critical
+rb_write.c	device-unsafe	tree_erase.c:94 把 sysctl_bootid（兜底 0xffffff8008080000）当地址喂给 rb_erase；rb_write 走同一条 erase 写路径并显式使用线性别名，真机 KASLR 不同直接写飞	critical
+tree_erase.c	device-unsafe	tree_erase.c:94 把 sysctl_bootid（兜底 0xffffff8008080000）当地址喂给 rb_erase；rb_write 走同一条 erase 写路径并显式使用线性别名，真机 KASLR 不同直接写飞	critical
+kread.c	device-unsafe	kread.c:45 WAITER_OFF=0x380、:164 mknod hwlog 节点、:154 写 panic_on_oops=0；读原语靠故意 fault，真机关不掉 panic_on_oops，每次读都重启	critical
+oops_console.c	device-unsafe	oops_console.c:96 无条件把 waiter->lock 设成 0xdead0000dead0000，:129 写 panic_on_oops=0、:90 mknod；真机 100% OOPS->panic	critical
+dangling_proof.c	device-unsafe	先构造 -EDEADLK 回滚，再对 stale pi_blocked_on 做 sched_setattr 观察；QEMU 上显得"安全"只因 panic_on_oops 已被关，真机同一路径可能 panic	high
+lock_forward.c	device-unsafe	先构造 -EDEADLK 回滚，再对 stale pi_blocked_on 做 sched_setattr 观察；QEMU 上显得"安全"只因 panic_on_oops 已被关，真机同一路径可能 panic	high
+pi_state.c	device-unsafe	先构造 -EDEADLK 回滚，再对 stale pi_blocked_on 做 sched_setattr 观察；QEMU 上显得"安全"只因 panic_on_oops 已被关，真机同一路径可能 panic	high
+pan_test.c	device-unsafe	pan_test.c:37 WAITER_OFF=0x380、:101 写 panic_on_oops=0、:115 mknod 载体；目的就是让内核解引用用户地址，真机必 panic	critical
+ghostlock.c	QEMU-only	主链路本体（Makefile 有 12 个 ghostlock-* 目标分别对应 QEMU/device 配置）；默认 GL_OFF_CRED=0x8A8 / GL_TASK_PID_OFF=0x6F0 / GL_OFF_MM_OWNER=0x318 是重建内核值（ghostlock.c:78-92），只有显式 -D 覆盖为 0x7B0/0x5F8/0x328 才是设备值；裸默认二进制按本清单口径归 QEMU-only	high
+mm_reclaim_probe.c	QEMU-only	mm_reclaim_probe.c:283 读 /proc/slabinfo、:1506 写 /sys/kernel/slab/mm_struct/shrink（root-only）、:1421 写 cpu online；groom 走 setxattr kmalloc-8k，与 ghostlock 的 order-3 AF_UNIX 路线不同源	high
+align_probe.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+fork_stress.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+kpf_probe.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+min_release.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+mm_ref_test.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+mm_ref_test2.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+mm_ref_test3.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+mm_self.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+mm_slab_count.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+mm_slab_probe.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+order3_reclaim.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+order4_probe.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+pfn_scan.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+shrink_probe.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+slab_align.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+slab_all.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+slab_class_probe.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+slab_orders.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+xattr_probe.c	QEMU-only	以 /proc/slabinfo 或 /proc/kpageflags / pagemap 为唯一观测手段（mm_slab_probe.c:8、shrink_probe.c:35、pfn_scan.c:37 等），真机对 uid2000 关闭或 PFN 恒 0，测出的数是 QEMU 的	low
+ksnitch.c	QEMU-only	ksnitch.c:84 fopen /proc/slabinfo 取 mm 几何、:425 打印 getuid；真机 slabinfo 为 0600 读不到（notes/EVIDENCE.md:807），ghostlock 已改走 /sys/kernel/slab	high
+geo_probe.c	QEMU-only	用 CAR_*/0x3870 等 QEMU 帧几何去量"载体能否打到 waiter"（stamp_reach.c:57 CAR_MCAST_PRIO_OFF、mcarr_probe.c:9 stack+0x3870）；真机载体深度实测 0x650，这些常量全部失效	medium
+geo_probe2.c	QEMU-only	用 CAR_*/0x3870 等 QEMU 帧几何去量"载体能否打到 waiter"（stamp_reach.c:57 CAR_MCAST_PRIO_OFF、mcarr_probe.c:9 stack+0x3870）；真机载体深度实测 0x650，这些常量全部失效	medium
+geo_probe3.c	QEMU-only	用 CAR_*/0x3870 等 QEMU 帧几何去量"载体能否打到 waiter"（stamp_reach.c:57 CAR_MCAST_PRIO_OFF、mcarr_probe.c:9 stack+0x3870）；真机载体深度实测 0x650，这些常量全部失效	medium
+mcarr_probe.c	QEMU-only	用 CAR_*/0x3870 等 QEMU 帧几何去量"载体能否打到 waiter"（stamp_reach.c:57 CAR_MCAST_PRIO_OFF、mcarr_probe.c:9 stack+0x3870）；真机载体深度实测 0x650，这些常量全部失效	medium
+mcast_reach.c	QEMU-only	用 CAR_*/0x3870 等 QEMU 帧几何去量"载体能否打到 waiter"（stamp_reach.c:57 CAR_MCAST_PRIO_OFF、mcarr_probe.c:9 stack+0x3870）；真机载体深度实测 0x650，这些常量全部失效	medium
+stamp_proof.c	QEMU-only	用 CAR_*/0x3870 等 QEMU 帧几何去量"载体能否打到 waiter"（stamp_reach.c:57 CAR_MCAST_PRIO_OFF、mcarr_probe.c:9 stack+0x3870）；真机载体深度实测 0x650，这些常量全部失效	medium
+stamp_reach.c	QEMU-only	用 CAR_*/0x3870 等 QEMU 帧几何去量"载体能否打到 waiter"（stamp_reach.c:57 CAR_MCAST_PRIO_OFF、mcarr_probe.c:9 stack+0x3870）；真机载体深度实测 0x650，这些常量全部失效	medium
+stamp_same_thread.c	QEMU-only	用 CAR_*/0x3870 等 QEMU 帧几何去量"载体能否打到 waiter"（stamp_reach.c:57 CAR_MCAST_PRIO_OFF、mcarr_probe.c:9 stack+0x3870）；真机载体深度实测 0x650，这些常量全部失效	medium
+kmsg_probe.c	QEMU-only	kmsg_probe.c:29 往 /dev/kmsg 写大量数据强制 __log_buf 环绕，企图"已知地址写受控字节"；真机 EPERM（notes/EVIDENCE.md:198），且该写入本身污染内核日志	medium
+geomtest.c	QEMU-only	geometry/线程能力冒烟（geomtest.c:21 geom_open 直连 QEMU 校准器；stack_layout.c:44 读 /proc/self/task 数线程）；只对重建内核有意义	low
+stack_layout.c	QEMU-only	geometry/线程能力冒烟（geomtest.c:21 geom_open 直连 QEMU 校准器；stack_layout.c:44 读 /proc/self/task 数线程）；只对重建内核有意义	low
+thr_test.c	QEMU-only	geometry/线程能力冒烟（geomtest.c:21 geom_open 直连 QEMU 校准器；stack_layout.c:44 读 /proc/self/task 数线程）；只对重建内核有意义	low
+control_nostamp.c	QEMU-only	只做 requeue/超时/信号解锁等挂起实验，不触发 walk，但会留下永久阻塞在 FUTEX_WAIT_REQUEUE_PI 的线程，且靠 QEMU 帧深度解释结果；真机上无结论且会挂住 shell	medium
+control_poll.c	QEMU-only	只做 requeue/超时/信号解锁等挂起实验，不触发 walk，但会留下永久阻塞在 FUTEX_WAIT_REQUEUE_PI 的线程，且靠 QEMU 帧深度解释结果；真机上无结论且会挂住 shell	medium
+deadlock_test.c	QEMU-only	只做 requeue/超时/信号解锁等挂起实验，不触发 walk，但会留下永久阻塞在 FUTEX_WAIT_REQUEUE_PI 的线程，且靠 QEMU 帧深度解释结果；真机上无结论且会挂住 shell	medium
+futextest.c	QEMU-only	只做 requeue/超时/信号解锁等挂起实验，不触发 walk，但会留下永久阻塞在 FUTEX_WAIT_REQUEUE_PI 的线程，且靠 QEMU 帧深度解释结果；真机上无结论且会挂住 shell	medium
+requeue_test.c	QEMU-only	只做 requeue/超时/信号解锁等挂起实验，不触发 walk，但会留下永久阻塞在 FUTEX_WAIT_REQUEUE_PI 的线程，且靠 QEMU 帧深度解释结果；真机上无结论且会挂住 shell	medium
+selftest.c	QEMU-only	只做 requeue/超时/信号解锁等挂起实验，不触发 walk，但会留下永久阻塞在 FUTEX_WAIT_REQUEUE_PI 的线程，且靠 QEMU 帧深度解释结果；真机上无结论且会挂住 shell	medium
+sig_unblock.c	QEMU-only	只做 requeue/超时/信号解锁等挂起实验，不触发 walk，但会留下永久阻塞在 FUTEX_WAIT_REQUEUE_PI 的线程，且靠 QEMU 帧深度解释结果；真机上无结论且会挂住 shell	medium
+sp_check.c	QEMU-only	只做 requeue/超时/信号解锁等挂起实验，不触发 walk，但会留下永久阻塞在 FUTEX_WAIT_REQUEUE_PI 的线程，且靠 QEMU 帧深度解释结果；真机上无结论且会挂住 shell	medium
+stack_observe.c	QEMU-only	只做 requeue/超时/信号解锁等挂起实验，不触发 walk，但会留下永久阻塞在 FUTEX_WAIT_REQUEUE_PI 的线程，且靠 QEMU 帧深度解释结果；真机上无结论且会挂住 shell	medium
+timeout_unblock.c	QEMU-only	只做 requeue/超时/信号解锁等挂起实验，不触发 walk，但会留下永久阻塞在 FUTEX_WAIT_REQUEUE_PI 的线程，且靠 QEMU 帧深度解释结果；真机上无结论且会挂住 shell	medium
+groom_probe.c	QEMU-only	groom_probe.c:2 / groom_probe2.c:41 依赖 /proc/slabinfo（真机 0600）才能判定空 slab 是否被 discard；结论只在重建内核成立	medium
+groom_probe2.c	QEMU-only	groom_probe.c:2 / groom_probe2.c:41 依赖 /proc/slabinfo（真机 0600）才能判定空 slab 是否被 discard；结论只在重建内核成立	medium
+buddy_probe.c	device-safe-ro	只读探测（open O_RDONLY / fopen "r"），无 write、无 ioctl、无 mknod、无 fault；真机最多因权限失败	none
+ksym_check.c	device-safe-ro	只读探测（open O_RDONLY / fopen "r"），无 write、无 ioctl、无 mknod、无 fault；真机最多因权限失败	none
+miscmode.c	device-safe-ro	只读探测（open O_RDONLY / fopen "r"），无 write、无 ioctl、无 mknod、无 fault；真机最多因权限失败	none
+pagetype_probe.c	device-safe-ro	只读探测（open O_RDONLY / fopen "r"），无 write、无 ioctl、无 mknod、无 fault；真机最多因权限失败	none
+procmisc.c	device-safe-ro	只读探测（open O_RDONLY / fopen "r"），无 write、无 ioctl、无 mknod、无 fault；真机最多因权限失败	none
+stack_read.c	device-safe-ro	只读探测（open O_RDONLY / fopen "r"），无 write、无 ioctl、无 mknod、无 fault；真机最多因权限失败	none
+sysfs_dump.c	device-safe-ro	只读探测（open O_RDONLY / fopen "r"），无 write、无 ioctl、无 mknod、无 fault；真机最多因权限失败	none
+oops_multi.c	archive	被后继版本取代（warn_hunt2->warn_hunt；oops_multi->multi_oops；stride2->stack_stride），留存的旧逻辑仍带 panic_on_oops=0 或 kmsg 依赖，继续留着只会被误用	low
+stride2.c	archive	被后继版本取代（warn_hunt2->warn_hunt；oops_multi->multi_oops；stride2->stack_stride），留存的旧逻辑仍带 panic_on_oops=0 或 kmsg 依赖，继续留着只会被误用	low
+warn_hunt2.c	archive	被后继版本取代（warn_hunt2->warn_hunt；oops_multi->multi_oops；stride2->stack_stride），留存的旧逻辑仍带 panic_on_oops=0 或 kmsg 依赖，继续留着只会被误用	low

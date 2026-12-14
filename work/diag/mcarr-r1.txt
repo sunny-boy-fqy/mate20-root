@@ -1,0 +1,5 @@
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0xffffff8008ab74f0 in ?? ()
+MARKER NOT FOUND
+[Inferior 1 (process 1) detached]
