@@ -173,11 +173,13 @@ D_W=0x1f0，margin = L − 0x60 − off）：
 | **tc_client_session_ioctl.cfi** | /dev/tc | tc_client_ioctl **0x180** | 0xf0 | **0x378** | **0x188** | **负** | ✗ **不可行**（此前判断错误） |
 | **mtdchar_blkpg_ioctl** | /dev/mtd* | mtdchar_ioctl **0x180** | 0x110 | **0x398** | **0x1a8** | **负** | ✗ **不可行** |
 
-⇒ 真机节点探测的优先级改为：**/dev/fb0（余量 0x28）> dubai（0x10，同 mcast）**；
-`/dev/tc`、`/dev/mtd*` 即使能打开也**不要**用（几何上 off 远超 0xa8，必失败）。
-`/dev/fb0` 若可 open，则首次真机尝试应换用 do_fb_ioctl 载体
-（`GL_WAITER_OFF = D_c − 0x1f0 = 0x18`，`GL_CARRIER_LEN = 0xa0`，
-调用 `ioctl(fd, FBIOPUT_VSCREENINFO, buf)`；copy 后按整数校验 var，无效走 EINVAL）。
+⇒ **设备载体已定为 mcast**（`D_c=0x248`、`off=0x58`、向上余量 0x50），
+当前所有设备二进制只实现了 `GL_CARRIER_MCAST`/erec，**没有实现 fb 载体**。
+
+`/dev/fb0`（`do_fb_ioctl`，`D_c=0x208`、`off=0x18`、余量 0x28）只是**几何上的备选**：
+若将来真机只读探测发现 `/dev/fb0` 对 uid 2000 可 open，可以考虑换它以获得更大余量，
+但那需要先实现该载体并重跑全部验证——**不是**当前首次真机尝试的方案。
+`/dev/tc`、`/dev/mtd*` 即使能打开也**不要**用（`off` 远超 0xa8，几何必失败）。
 
 ## 12. S2 原型：第一个里程碑通过（QEMU，`work/logs/s2proto-r2.log`）
 

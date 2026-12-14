@@ -272,7 +272,9 @@ QEMU `hhee_enable=false` 使 HKIP 绕过只能在真机证明。第三次踩坑�
 - 重建（0 error）后的当前 sha（R2/R5 门禁后，全部重新生成）：
   `ghostlock-dev-unix-nosym` = `18ce18d0696c9faa9f71afb109b4f034edb130cac1dd7efeb8bbd469eba8bf67`；`ghostlock-scapq-full` = `da910cf0a23e142e639f598c178dc7c899aecd055b6ac86bb0917e24b92b442c`；
   `ghostlock-scapq-s2v` = `dc2de7967975ba0977d88c4198d8a283139ba4800597a63001898a696e84fe0b`；`ghostlock-dev-nosym` = `db8a081585daebcf26a204e55ce7647fd2b9ee21343bc05949c57b46fca1f25d`（旧 `334a2658…` 已删除重建）。
-  设备二进制 `strings|grep -cE '^/proc/kallsyms|^/syms.txt'` = 0。
+  **零符号口径**：`dev-unix-nosym`/`dev-nosym`/`dsym`/`devprobe` 四个的
+  `strings|grep -cE '^/proc/kallsyms|^/syms.txt'` 均为 0；`ghostlock-dev` 是
+  带 kallsyms 符号源的调试变体（recipe 未定义 `GL_NO_KALLSYMS`，计数为 1），不计入。
 - M5（设备 pipe-max-size 只读探测）**未做**：真机零操作。
 
 ## M2 新判据的实测 PASS 日志（2026-12-14 22:4x）

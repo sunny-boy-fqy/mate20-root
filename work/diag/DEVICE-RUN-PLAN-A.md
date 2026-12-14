@@ -245,4 +245,4 @@ adb shell 'cd /data/local/tmp && ./gl 0xffffffc000000000 0xffffffc080000000'
 
 > **零符号设备二进制的口径**：`dev-unix-nosym` / `dev-nosym` / `dsym` / `devprobe`
 > 四个的 `strings|grep -cE '^/proc/kallsyms|^/syms.txt'` 均为 0；`ghostlock-dev` 是
-> 带符号表调试变体（recipe 未定义 `-DGL_NO_KALLSYMS`），**不计入零符号口径**。
+> 带 kallsyms 符号源的调试变体（recipe 未定义 `-DGL_NO_KALLSYMS`），**不计入零符号口径**。
