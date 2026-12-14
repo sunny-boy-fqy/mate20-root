@@ -190,7 +190,17 @@ def main():
         if fails:
             print("RESULT: MISMATCH")
         else:
-            print("RESULT: all critical layouts verified against device values")
+            # NOTE: this script parses build/kout-arm64/vmlinux, i.e. OUR rebuilt
+            # kernel.  The device image (work/ota/Image-hma) has a DIFFERENT
+            # layout: every task_struct field after 0x150 is 0xF8 smaller and
+            # mm_struct fields are 0x10 smaller (verified by disassembling
+            # exit_creds / hkip_check_uid_root / mm_update_next_owner).
+            # Never quote this result as "device values".
+            print("RESULT: rebuilt-kernel (QEMU) layout matches build/layouts.json")
+            print("NOTE: device offsets differ — task_struct after 0x150 is 0xF8 "
+                  "smaller (pid 0x5F8, real_cred 0x7A8, cred 0x7B0, pi_lock 0x87C, "
+                  "pi_blocked_on 0x8A0), mm_struct is 0x10 smaller (owner 0x328).")
+            print("      See notes/REFERENCE-TABLE.md §6.0 for the disassembly evidence.")
     return 1 if fails else 0
 
 

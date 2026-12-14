@@ -43,11 +43,13 @@ cat <<'TXT'
       KernelSnitch recovers an mm_struct address         21/21, 19/19, 17/17
       core_pattern turns a normal-user crash into uid 0  work/logs/cp-probe-r2.log
       write primitive = pointer write, one BUG_ON        notes/EVIDENCE.md section 4
-    -- the single blocker --
-      the leaked mm_struct is never released
-        (mm_users=0 but mm_count=8 -> one active_mm grab per vCPU;
-         the churn lowers it to 1, the last reference does not go away)
-        see notes/OPEN-PROBLEMS.md section 1
-    -- not done --
-      reclaim of the order-3 slab, fake page, pointer write, end to end
+    -- current state (2026-12-14) --
+      QEMU: zero-symbol uid 0 DONE (no /syms.txt, no kallsyms)
+        slide from the fake-task sched_class capture, 6/6 derived addresses
+        verified: work/logs/scapq-nosym-r2.log, scap-drain-r3.log
+      -- the remaining blocker is DEVICE side --
+      G1 carrier: erec payload is 0x30 short of the waiter on the device;
+        mcast carrier integrated (GL_WAITER_OFF=0x98, margin only 0x10)
+      B: two-groom S2 placement + bytezero integration still in flight
+        see work/diag/DEVICE-RUN-PLAN-A.md
 TXT

@@ -218,7 +218,10 @@ int main(void)
     grep_prefixed("/proc/cpuinfo", "processor");
 
     printf("\n--- GhostLock prerequisites (from built-in config) ---\n");
-    cat("/proc/config.gz");
+    /* /proc/config.gz is a gzip blob; dumping it into the serial log floods
+     * the log with binary noise (the kernel config is already extracted to
+     * work/dev/device-info/config.txt).  Only note its presence. */
+    printf("[init] /proc/config.gz present=%d\n", access("/proc/config.gz", R_OK) == 0);
 
     printf("\n--- hw_futex_pi_enabled ---\n");
     cat("/proc/sys/kernel/hw_futex_pi_enabled");

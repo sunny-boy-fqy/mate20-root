@@ -34,7 +34,7 @@ timeout "$TIMEOUT" "$QEMU" \
     -m 2048 \
     -kernel "$KERNEL" \
     -initrd "$INITRD" \
-    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=1" \
+    -append "console=ttyAMA0 earlycon=pl011,0x9000000 panic=1 hhee_enable=false" \
     -nographic \
     -no-reboot \
     "${@:2}"

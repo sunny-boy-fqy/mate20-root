@@ -99,9 +99,6 @@ def try_parse_tokens(d, start, limit):
 
 def find_markers(d, before):
     """kallsyms_markers: u64 (this build) or u32, non-decreasing, first is 0."""
-    for width, fmt in ((8, "<Q"), (4, "<I")):
-        for start in range(0, before, ALIGN):
-            pass
     # scan backwards in a bounded window: markers sit just below the token table
     best = None
     for start in range(max(0, before - 0x800000), before, ALIGN):

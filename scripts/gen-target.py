@@ -58,6 +58,18 @@ def main():
         print("missing symbols:", " ".join(missing), file=sys.stderr)
         return 1
 
+    # SAFETY: HEADER is the DEVICE header (exploit/include/target_hma_al00.h).
+    # The symbol values below come from build/System.map, i.e. our REBUILT
+    # kernel — writing them into the device header silently turns QEMU addresses
+    # into "device facts" (the project already shipped that mistake once).
+    if "hma" in HEADER.name and "--allow-overwrite-device" not in sys.argv:
+        print(f"refusing to overwrite device header {HEADER} with values derived "
+              f"from {SYSMAP} (rebuilt kernel).",
+              file=sys.stderr)
+        print("pass --allow-overwrite-device only if you really mean it.",
+              file=sys.stderr)
+        return 2
+
     text = HEADER.read_text()
     for macro, sym in SYMS.items():
         val = f"0x{smap[sym] - BASE:x}ULL"
