@@ -254,7 +254,7 @@ R6 下不再调用两次 `gl_build_page`，改为调用一次 `gl_build_page_com
 记（全部页，PAGE=4096，sysconf 校验 4096，否则 abort）：
 - 单单 populated zone（要求 name==DMA；否则 abort）解析：
   `free_p = pages free`、`low_p = low`、`min_p = min`、`high_p = high`、
-  `hh_p = nr_highatomic`、`reserve_p = protection 第一个数`（设备 0）、
+  `hh_p = nr_highatomic`、`reserve_p = max(protection 元组)`（设备 (0,0,0)）、
   `pcp_high_max = max(各 cpu high)`、`vmthr_max = max(各 cpu vm stats threshold)`；
   `pcp_count_sum = Σ 各 cpu count`（仅报告，不入 A）。
 - meminfo：`CmaFree_kB`（必须存在；否则 abort）；`cma_p = CmaFree_kB / 4`。
@@ -345,6 +345,17 @@ NEED_C=19916，PAD≈1550，C_des=21466，F_a_target=13740，A0_req=56928。）
   order≥3/order-1 分配可能先取走 S；rev4 无法消除，按原纪律通过“computed M 足够贴紧 +
   无 syscall 间隔 + 预暖”将窗口最小化，并在 QEMU 用后台压力测试评估。若后台 wins，可能
   walk 踩非 payload（残余风险，与 R5 同级，非 rev4 证明变量）。
+- pageblock 动态类型残余风险：上述证明假设 S 被释放时其 pageblock migratetype ∈
+  {UNMOVABLE, MOVABLE, RECLAIMABLE}（QEMU v12 GDB 实测 S pageblock=UNMOVABLE）。
+  理论上的例外：(a) 在 A 的 mm slab 存活的长窗口（ksnitch 泄漏 ~数分钟）内，
+  `reserve_highatomic_pageblock()` 因某次 order>0 + ALLOC_HARDER 原子分配恰好从 S
+  所在 pageblock 取页而把整块转成 HIGHATOMIC（要求该 pageblock 当时有 order≥1 空闲块
+  且 nr_highatomic<managed/100+1024；设备当前 hh=11264/上限15392）；(b) 主动/直接
+  compaction 把该 pageblock 置为 ISOLATE（CONFIG_COMPACTION_PROACTIVE=y）。两者都会让
+  S 释放后进入 HIGHATOMIC/ISOLATE 链表而不被我们的 normal 分配取走。rev4 无法在设备
+  侧读 pagetypeinfo 预检或 fail-closed，只能靠 QEMU D1 在 burst/discard 两点用 GDB
+  实测 pageblock 类型并记录该残余概率；审查时请明确是否要求额外缓解（例如 QEMU
+  强制 HIGHATOMIC/ISOLATE 注入测试以量化，或换更短窗口的方案）。
 
 ### 3.2 精确 M 计算（close 前完成，纯算术）
 
@@ -500,6 +511,11 @@ T(128) tight；均设 SO_SNDBUF=8MiB；全部在第一次 `A0` 测量前创建�
 - per-sock quota 发送算法：q=M/T_pairs, rem=M%T_pairs；socket i quota=q+(i<rem)；
   for each socket send sendmmsg chunks of ≤16 with exact iovec指向 g_xattr_payload；
   quota 校验防 EAGAIN；遇到 ENOMEM 按 §4.2 step10 处理。
+  **短包 errno 处理**：sendmmsg 返回 `0<got<want` 时 errno 不可靠（syscall 返回正数），
+  对剩余 quota 改为逐条 `send(pair[0], payload, SPRAY_BYTES, MSG_DONTWAIT)`：返回
+  `<0 && errno==ENOMEM/ENOBUFS` → `tight_alloc_fail=1` 停止（S 已取走）；`errno==
+  EAGAIN/EWOULDBLOCK` 或其他 → `ABORT-TIGHT-SPRAY` exit(6)；单条成功则 sent++ 继续。
+  `got<=0` 直接看 errno 做同样分流。整个 tight 期间不做任何 printf/malloc/文件操作。
 - P/R/T 都使用独立 socket，capture_unix_drain 只扫 T；P/R 永不 recv/close 直到进程结束
   （P 只 recv 14 做预暖，留 2 live；R 满载至 walk 之后，不进 readback 扫描）。
 - 实现期需显式处理的所有旧 socket 触点（R6 下 `#ifdef GL_R6_CAPTURE_PREP` 分支，避免
@@ -603,7 +619,8 @@ T(128) tight；均设 SO_SNDBUF=8MiB；全部在第一次 `A0` 测量前创建�
    - D1：诊断构建（`GL_R6_DIAG_HOLD`，仅 QEMU，不用于 device）在 close(A) 后 tight 前
      hold；GDB/pagetypeinfo 检查：S 的 pageblock 类型、S 落在哪个 free_area 链/order、
      madvise 后 M 垫片 order 分布（0/1 占比，新增 order≥3 计数须为 0）、A_pre/A_post
-     与 M 计算值。
+     与 M 计算值、close 前 free_area order0/1 总页数（验证真实池中 order≥2 页数足以让
+     head 在 M 条报文内保持 fastpath；若 order0/1 偏大则记录并评估 RCU_EXTRA/慢路径）。
    - D2：**强制 migratetype**：在 preclose 用 GDB 改写 S 页 pageblock bitmap 为
      MIGRATE_MOVABLE、MIGRATE_RECLAIMABLE（两次 run），继续 close/tight/walk，验证仍
      SUCCESS 且 hit_copy/peeks 在 M 内。
