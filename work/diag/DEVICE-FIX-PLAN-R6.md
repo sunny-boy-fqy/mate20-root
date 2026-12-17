@@ -449,14 +449,16 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
 
 ### 4.3 捕获 readback（替换 capture_unix_drain 的 R6 分支）
 
-`capture_r6_stream_peek(int cap_fd, const uint8_t *sent, size_t len)`：
-- `recv(cap_fd, buf, 36544, MSG_PEEK|MSG_DONTWAIT)`；要求返回36544（短/错 → valid=0）。
+`capture_r6_stream_peek(int cap_fd, const uint8_t *sent, uint8_t *peek_buf, size_t len)`：
+- `recv(cap_fd, peek_buf, 36544, MSG_PEEK|MSG_DONTWAIT)`；要求返回36544（短/错 → valid=0）。
+  `peek_buf` 必须是**独立于 sent 的缓冲**（不能用 `r6_cap_payload` 自身作读出缓冲，
+  否则比较 `buf[off]` vs `sent[off]` 恒等 → valid=0）。
 - 候选仅一个：`off = 3776 + 0x150`（S 页的 sched_class）。
-  读 `v=buf[off]`, `s=sent[off]`；合法条件：`v>=0xffff000000000000 && v!=s &&
+  读 `v=peek_buf[off]`, `s=sent[off]`；合法条件：`v>=0xffff000000000000 && v!=s &&
   ((v - GL_LINK_RT_SCHED_CLASS) & 0x1fffff)==0`；
   要求 valid==1 才设置 `g_cap_slide = v - GL_LINK_RT_SCHED_CLASS`；否则
   `g_cap_slide=0`（现有 SLIDE-CHAIN fail-closed 逻辑会 park，不再写）。
-- 差异打印：对 changed 8B word 计算 `koff = k>=3776 ? k-3776 : k`（frag 页内偏移）。
+- 差异打印：对 changed 8B word（比较 peek_buf vs sent）计算 `koff = k>=3776 ? k-3776 : k`（frag 页内偏移）。
 - **不 recv 实际数据、不 close cap socket**；S 页由该 skb frag 持有，后续写链复用。
 - stream 的 MSG_PEEK 会推进 `sk_peek_off`（`af_unix.c:2477`）：R6 只允许一次
   `recv(MSG_PEEK)`；实施时在调用前用 `setsockopt(SO_PEEK_OFF,0)` 复位（setsockopt
@@ -536,21 +538,30 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
     recv 会永久阻塞。
   * 读 slabinfo 校验 `skbuff free = num_objs-active_objs ≥ target_skb`；若不足 →
     abort exit(5)（不进入 scratch）。（可见 free 不含 CPU-partial/current slab 隐藏对象；
-    上述 +4096 消息裕量覆盖 ~38 hidden 与 background。）
+    上述 +4096 消息裕量≈3584 discard frees 覆盖 hidden ≤~330 与 background。）
   * 预暖后重新读 zoneinfo 得 `F_after/A0/cma/hh/managed`，重算 `A_FLOOR/C_des/A0_req`；
     要求 `A0 ≥ A0_req` 且 `skbuff free ≥ max(0, F_after - 2*C_des + 2048) + 8192`
     （F_after 已扣预暖内存；若不满足 abort）。注意每次 pool/mem 计算使用同一时刻读数。
 - **dma4k seed 对象（保证 capture head 的4k空闲对象来自非空 slab）**：
   * **在 prewarm 之前**（此时 UMR order≥3 来自 boot/scratch 前最充足；prewarm 的
-    13–15k 页 order1/2 slab 可能消耗大量 order3 块，不能放在 seed 之后），分配 8 组
-    3776B dgram，每组 **先向 `r6_seeddummy[0]` 连发8条 dummy，再向 `r6_seed[0]`
-    发1条 seed，再向 dummy 连发7条**（每组16条，seed 位于组内第9条）；全部保持 live。
+    13–15k 页 order1/2 slab 可能消耗大量 order3 块，不能放在 seed 之后）：
+    1) **前导 pad**：读 slabinfo 得 `initial_dma4k_num_objs`，计算
+       `pad = round_up(max(256, initial_dma4k_num_objs + 64), 8)`，向
+       `r6_seeddummy[0]` 连发 `pad` 条 3776B dummy（全部永久 live；耗尽/填满设备
+       初态 partial/free dma4k slab，确保之后 seed 落在 fresh order-3 slab；容量
+       `(pad+120)*4608B < sk_sndbuf` 校验；发送数记日志）。
+    2) 再分配 8 组 3776B dgram，每组 **先向 `r6_seeddummy[0]` 连发8条 dummy，
+       再向 `r6_seed[0]` 发1条 seed，再向 dummy 连发7条**（每组16条，seed 位于组内
+       第9条）；全部保持 live。
     因为一个 dma4k slab 共8个对象，seed 前最多7个槽，前8条 dummy 保证同 slab 的前置
     槽都是我们的 live dummy；后7条 dummy 填满其后槽；因此每个 seed 所在 slab 的另
     7个对象必为永久 live 的 dummy（除非 background 在 CPU2 同一 cache 插入分配；
     以 F4k/slab 校验和 QEMU 测试验证）。8 组连续16条分配使 8 个 seed 的分配序位相差
-    16（=2 个 slab），分属 8 个不同 slab；所有 dummy 全程 live 直到进程结束；
-    step11 释放 8 条 seed 时每个 slab 仍留7个 dummy live。
+    16（=2 个 slab），分属 8 个不同 slab；前导 pad 保证这些 slab 来自 fresh order-3
+    slab（不依赖 preexisting partial 的 foreign 对象）；所有 pad/dummy 全程 live 直到
+    进程结束；
+    step11 释放 8 条 seed 时每个 slab 仍留7个永久 live 的 dummy（若 background 在
+    CPU2 同 cache 插入分配导致不成立，step11 slab Δ 检查与 post-send Δ 检查 abort）。
   * 每发完/全部发完后校验 `dma-kmalloc-4k F4k=(8*ns-nobj)/7 == 0`（仍无 fallback slab）。
   * 校验 `dma-kmalloc-4k` 初始/预暖后 `F4k = (8*ns-nobj)/7 == 0`（seed/dummy 使用
     order3 slab，不产生 fallback slab）；R6 排空只使用 dma-kmalloc-4k。
@@ -572,15 +583,17 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
    `GL_GROOM_CPU`(CPU2) 并 `sched_getcpu()` 复核（后续所有 close/madvise/send/
    PCP 读数必须在其上；失败 abort exit(5)）。
    - **缓冲预触/锁页**：`r6_cap_payload` 在泄漏得到 S 后即由 `gl_build_page_compact`
-     写入模板（此后 step0 **不再 memset**，避免擦除模板）；step0 只对其调用
-     `mlock(r6_cap_payload,36544)` 并检查返回0（mlock 自身会 fault 页面但不改内容）。
-     `r6_drain_payload`(3776) 也预填并 `mlock`（长 scratch/drain 阶段可能被 swap，
-     Phase1/2 的 copy_from_user 缺页会扰动 PCP/A）；`r6_cap_payload` 同时复用为
-     probe 后 MSG_PEEK 的读取缓冲（已 mlock；不再另设 `r6_peek_buf`）。模板在 leak
-     后已由 `gl_build_page_compact` 写入 `r6_cap_payload`（resident），step0 的 mlock
-     不改内容；precheck 读取/上调 RLIMIT_MEMLOCK，要求 `cur/hard ≥ 64KiB`
-     （36544+3776≈10页≈40KiB mlocked），失败 abort；QEMU/设备记录 VmLck 覆盖
-     ≥40960B。
+     写入模板（此后 step0 **不再 memset**，避免擦除模板）；模板写入使其 resident；
+     step0 对其调用 `mlock(r6_cap_payload,36544)` 并检查返回0（mlock 仅置 VM_LOCKED，
+     不修改内容；模板写入在前保证 resident）。`r6_drain_payload`(3776) 预填后也
+     `mlock`（长 scratch/drain 阶段可能 swap，Phase1/2 copy_from_user 缺页会扰动
+     PCP/A）。**另外保留独立的 `r6_peek_buf[36544]`**（与 `r6_cap_payload` 不 alias；
+     在 fixed window 前写入/预触页面但**不 mlock**；probe 后 S 已被 skb frag 持有，
+     peek 的 copy_to_user 缺页即使分配 order0 也抢不走 S，且后续无 PCP baseline 检查）。
+     `r6_cap_payload`/`r6_drain_payload` 用 `__attribute__((aligned(4096)))`；precheck
+     读取/上调 RLIMIT_MEMLOCK，要求 `cur/hard ≥ 64KiB`；两数组 mlocked 页数上限
+     10页(40960B)（若链接布局使 cap 跨10页+drain1页=45056B，仍<65536）；检查两个
+     mlock 返回0，并要求 post `VmLck ≥ 36864`（保守下界），QEMU/设备记录实际值。
    - **warm r6_cap**：在 seed/prewarm 基线之前用 `r6_cap` 做一次 **≤1KiB** 小 stream
      send+recv 并清空队列（避免 alloc 4k/seed slab），预热 SELinux
      `security_socket_sendmsg` AVC 缓存/文件/socket 路径；本进程不发送
@@ -634,7 +647,9 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
       `dma-kmalloc-4k` 初态 `F4k=(8*ns-nobj)/7 == 0`（无 fallback slab，否则 abort）、
       `hh_p == hh0`、CPU2 `pagesets.batch>8`（§2.3 mod-B 证明前提；否则 abort）、
       每个 `pagesets.high` 已知（解析具体 CPU2 的 high，不是 zone watermark high）。
-   b. 按 §5.2 **先做 dma4k seed/dummy 8 组发送**（校验 F4k==0/无 fallback），
+   b. 按 §5.2 **先做 dma4k 前导 pad（`pad=round_up(max(256, initial_dma4k_num_objs
+      +64),8)` 条永久 live dummy）**，再做 8 组（8 dummy + seed + 7 dummy）发送
+      （校验 F4k==0/无 fallback；记录 pad/seed 数、slabinfo 与 wmem 占用），
       再做 skbuff 一次性大批量预暖（send N → MSG_DONTWAIT recv discard；keep 不 recv）；
       记录 target/N/keep/discard/freed 与内存占用。
       完成后再读 zoneinfo/slabinfo：得精确 `F_after/A0/cma/hh/managed`，按实测 hh0
@@ -723,7 +738,7 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
     `ABORT-CAPTURE-VERIFY` exit(6)（不 walk）。
 16. **probe walk**：`gl_write(s1_pair(GL_PAIR_PROBE), g_gl_page.task,
     g_gl_mm_b + GL_OFF_MM_TOTAL_VM, target_page, hwfd, 1)`；成功后
-    `capture_r6_stream_peek(r6_cap[1], r6_cap_payload, 36544)` 取 slide；
+    `capture_r6_stream_peek(r6_cap[1], r6_cap_payload, r6_peek_buf, 36544)` 取 slide；
     valid!=1 走现有 SLIDE-CHAIN pause fail-closed。
 17. **禁用/替换所有旧代码触点（R6 编译门控逐一列出）**：
    - `setup_sockets()` 的旧 `spray_sockets[2][512]` 2048-fd 分配在 R6 不编译，改为
@@ -877,7 +892,7 @@ QEMU（glmatch + `glshape=1` 内存塑形，把 free_p 控制在设备量级 ~11
    * `setrlimit(RLIMIT_NOFILE,8192)`、`setrlimit(RLIMIT_MEMLOCK,1MiB)`（或硬上限）；
    * 写 `/proc/sys/net/core/wmem_max`/`rmem_max`=8388608；
    * 写 `/proc/sys/vm/min_free_kbytes`=9078、`extra_free_kbytes`=27852；若这些
-     sysctl 文件不存在/写失败则 abort 该 run（不静默继续）。随后读 /proc/zoneinfo
+     sysctl 文件（含 `extra_free_kbytes`）不存在/写失败则 abort 该 run（不静默继续）。随后读 /proc/zoneinfo
      得 managed/min/low，按 low 与目标10668 的差动态计算并写
      `watermark_scale_factor`（允许范围1..1000，迭代直到 |low-10668|≤128；按
      managed*scale/10000 步进，记录每次值；QEMU managed 与设备不同，只要求
@@ -917,7 +932,12 @@ QEMU（glmatch + `glshape=1` 内存塑形，把 free_p 控制在设备量级 ~11
    - **PCP high 门限**：GDB/harness 把 CPU2 pageset.count 推到 ≥pageset.high-1（或
      near high）；预期最终 baseline 检查 abort exit(5)，不 close/send。
    - **prewarm/seed 构造**：记录并断言 one-shot 预暖达到 target（节点 partial free），
-     seed R=8 后 visible free≥2 且 slabs 不变；若某 slab 被 discard 必须 abort。
+     prewarm 前 pad 数 ≥max(256,initial_dma4k_num_objs+64) 且 F4k==0，seed R=8 后
+     visible free≥2 且 slabs 不变；若某 slab 被 discard 必须 abort。
+   - **step3b reset 强制测试**：GDB/harness 让一个 reset child 持有 lingering
+     active_mm borrow/额外 mm_count（使其 kill 不触发 mm slab push），验证 step3b
+     不误停（重试后续 child 至检测 drop≥8）或在 ≤16 pushes 内无法检测时 abort exit(5)；
+     另测正常串行 kill 的 drop 日志与 reset 后 mm (ns,nobj) 不变。
    - **Phase2 background alias 注入**：QEMU 在 final confirmation 窗口并发做
      dma-kmalloc-4k 的 order-0 分配/释放，记录是否出现 Δ 歧义 abort 或 alias；
      量化 §11.3 风险。
@@ -1091,7 +1111,7 @@ QEMU（glmatch + `glshape=1` 内存塑形，把 free_p 控制在设备量级 ~11
 | Kernel P1-1：prewarm 依赖无 foreign CPU2 分配且可见 free 裕量小 | N slack 从 +512 改为 +4096（keep_count/discard_count 精确整数），明确 CPU-partial hidden~38 计算与 background；说明 foreign 分配可能造成 false abort/丢 free，后续 free 校验 fail-closed；recv 必须 MSG_DONTWAIT |
 | Kernel P1-2/3：seed dummy 断言不严；seed/dummy 在 prewarm 后可能缺 order3 | seed 组改为 8 dummy+seed+7 dummy，并加前导 pad `max(256, dma4k_num_objs+64)` 消耗 preexisting partial/free slab，使 seed 全落在我们 live dummy 组成的新 slab；SO_SNDBUF=8MiB+getsockopt≥16MiB on seed/dummy；顺序 **先 seed/dummy（F4k==0 校验）→ 再 prewarm** |
 | Kernel P1-4：D clamp 与数值矛盾 | `D=clamp(ceil((maxmsgs+4096)/per_sock_cap),16,128)` + `D*cap≥maxmsgs+4096` + `ceil((maxmsgs+4096)/cap)≤128`；§7 算 D=16（51471/3268=15.75 ceil16） |
-| Exec rev5.2 P0/P1：D 容量公式自相矛盾；seed sender buffer 未设；drain payload 未锁；pcp0 high；QEMU/proactive/预检细节 | 已修：D 公式；seed/dummy SO_SNDBUF 验证；mlock drain payload（总40KiB<64KiB）；pcp0 high 安全 abort 记录/有限重试 policy；unix_gc 全局列为 §11.8；O_PATH inode 限制 §11.7；warm cap ≤1KiB；glmatch scale 动态迭代/缺 sysctl abort；-m headroom 记录；设备 SO_SNDBUF 校验≥16MiB；step3b QEMU 强制测试 |
+| Exec rev5.2 P0/P1：D 容量公式自相矛盾；seed sender buffer 未设；drain payload 未锁；pcp0 high；QEMU/proactive/预检细节 | 已修：D 公式；seed/dummy SO_SNDBUF 验证；mlock cap+drain payload（~40KiB<64KiB）；保留独立 r6_peek_buf（prefault不mlock，避免 alias 自比较）；pcp0 high 安全 abort 记录/有限重试 policy；unix_gc 全局列为 §11.8；O_PATH inode 限制 §11.7；warm cap ≤1KiB；glmatch scale 动态迭代/缺 sysctl abort；-m headroom 记录；设备 SO_SNDBUF 校验≥16MiB；step3b QEMU 强制测试 |
 | Kernel P1-5：mlock 预算/未 precheck；模板被 memset 擦除 | step0 改为只 `mlock(r6_cap_payload)` 不 memset（模板在 leak 后已建）；其他缓冲仅 prefault；precheck RLIMIT_MEMLOCK≥64KiB、记录 VmLck；设备硬门加入 |
 | Kernel P1-6：proactive sysctl 未 precheck | /proc/sys/vm 全 EACCES（本次 adb 只读验证），无法读取；在 §0.2/§11 记录源码默认值/触发条件与不可验证性，并列为上真机残余接受项 |
 | Kernel/Exec P1：step3b reset 假死/靠运气；未说明 disjoint | 明确 K2-a memfd 为 s=13..28，step3b 用 s=0..12,29..31 不重叠；要求 active drop≥8 且 mm `(ns,nobj)` 不变才停，≤16 次未检测即 abort；说明同步/额外引用情形 fail-closed |
