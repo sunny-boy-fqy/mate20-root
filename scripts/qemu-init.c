@@ -15,6 +15,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/mount.h>
+#include <sys/resource.h>
+#include <sys/mman.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -162,6 +164,268 @@ done:
     return argc;
 }
 
+
+static int q_write_str(const char *path, const char *val)
+{
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    size_t len = strlen(val);
+    ssize_t w = write(fd, val, len);
+    int e = errno;
+    close(fd);
+    if (w != (ssize_t)len) {
+        errno = e;
+        return -1;
+    }
+    return 0;
+}
+
+static long q_read_long(const char *path)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    char buf[128];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0)
+        return -1;
+    buf[n] = 0;
+    char *end = NULL;
+    long v = strtol(buf, &end, 10);
+    if (end == buf)
+        return -1;
+    return v;
+}
+
+struct q_zone {
+    long free_p, min, low, high, managed;
+    int ok;
+};
+
+static char *q_trim(char *p)
+{
+    while (*p == ' ' || *p == '\t')
+        p++;
+    return p;
+}
+
+static int q_read_zoneinfo(struct q_zone *out)
+{
+    memset(out, 0, sizeof(*out));
+    FILE *f = fopen("/proc/zoneinfo", "r");
+    if (!f)
+        return -1;
+    char line[256];
+    int in_zone = 0, pop = 0;
+    long free_p = -1, min = -1, low = -1, high = -1, managed = -1;
+    while (fgets(line, sizeof(line), f)) {
+        char *ln = q_trim(line);
+        if (!strncmp(ln, "Node ", 5)) {
+            if (in_zone && managed > 0) {
+                pop++;
+                out->free_p = free_p;
+                out->min = min;
+                out->low = low;
+                out->high = high;
+                out->managed = managed;
+            }
+            in_zone = 1;
+            free_p = min = low = high = managed = -1;
+            continue;
+        }
+        if (!in_zone)
+            continue;
+        if (!strncmp(ln, "pages free", 10)) {
+            sscanf(ln + 10, "%ld", &free_p);
+        } else if (!strncmp(ln, "min", 3) &&
+                   (ln[3] == ' ' || ln[3] == '\t')) {
+            sscanf(ln + 3, "%ld", &min);
+        } else if (!strncmp(ln, "low", 3) &&
+                   (ln[3] == ' ' || ln[3] == '\t')) {
+            sscanf(ln + 3, "%ld", &low);
+        } else if (!strncmp(ln, "high", 4) &&
+                   (ln[4] == ' ' || ln[4] == '\t')) {
+            sscanf(ln + 4, "%ld", &high);
+        } else if (!strncmp(ln, "managed", 7)) {
+            sscanf(ln + 7, "%ld", &managed);
+        }
+    }
+    if (in_zone && managed > 0) {
+        pop++;
+        out->free_p = free_p;
+        out->min = min;
+        out->low = low;
+        out->high = high;
+        out->managed = managed;
+    }
+    fclose(f);
+    if (pop != 1 || out->free_p < 0 || out->min < 0 || out->low < 0 ||
+        out->high < 0 || out->managed <= 0)
+        return -1;
+    out->ok = 1;
+    return 0;
+}
+
+static int q_glmatch_setup(void)
+{
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) != 0)
+        return -1;
+    rl.rlim_cur = 8192;
+    if (rl.rlim_max != RLIM_INFINITY && rl.rlim_max < 8192)
+        rl.rlim_max = 8192;
+    if (setrlimit(RLIMIT_NOFILE, &rl) != 0)
+        return -1;
+    if (getrlimit(RLIMIT_MEMLOCK, &rl) != 0)
+        return -1;
+    rl.rlim_cur = 1u << 20;
+    if (rl.rlim_max != RLIM_INFINITY && rl.rlim_max < (1u << 20))
+        rl.rlim_max = 1u << 20;
+    if (setrlimit(RLIMIT_MEMLOCK, &rl) != 0)
+        return -1;
+
+    const char *wm = "8388608", *rm = "8388608";
+    if (q_write_str("/proc/sys/net/core/wmem_max", wm) != 0 ||
+        q_write_str("/proc/sys/net/core/rmem_max", rm) != 0) {
+        printf("[qemu-init] glmatch: ABORT wmem/rmem_max write failed: %s\n",
+               strerror(errno));
+        return -1;
+    }
+    if (q_write_str("/proc/sys/vm/min_free_kbytes", "9078") != 0 ||
+        q_write_str("/proc/sys/vm/extra_free_kbytes", "27852") != 0) {
+        printf("[qemu-init] glmatch: ABORT min/extra_free_kbytes write failed: %s\n",
+               strerror(errno));
+        return -1;
+    }
+    long scale = q_read_long("/proc/sys/vm/watermark_scale_factor");
+    if (scale < 0) {
+        printf("[qemu-init] glmatch: ABORT watermark_scale_factor unreadable\n");
+        return -1;
+    }
+    struct q_zone z;
+    if (q_read_zoneinfo(&z) != 0) {
+        printf("[qemu-init] glmatch: ABORT zoneinfo unreadable after sysctls\n");
+        return -1;
+    }
+    for (int iter = 0; iter < 32; iter++) {
+        printf("[qemu-init] glmatch iter=%d scale=%ld low=%ld high=%ld "
+               "min=%ld managed=%ld free=%ld\n",
+               iter, scale, z.low, z.high, z.min, z.managed, z.free_p);
+        fflush(stdout);
+        if (z.low >= 10668 - 128 && z.low <= 10668 + 128)
+            break;
+        long delta = 10668 - z.low;
+        long step = delta * 10000 / z.managed;
+        if (step == 0)
+            step = delta > 0 ? 1 : -1;
+        long ns = scale + step;
+        if (ns == scale)
+            ns += delta > 0 ? 1 : -1;
+        if (ns < 1)
+            ns = 1;
+        if (ns > 1000)
+            ns = 1000;
+        if (ns == scale) {
+            printf("[qemu-init] glmatch: ABORT cannot adjust scale (low=%ld)\n",
+                   z.low);
+            return -1;
+        }
+        char sb[32];
+        snprintf(sb, sizeof sb, "%ld", ns);
+        if (q_write_str("/proc/sys/vm/watermark_scale_factor", sb) != 0) {
+            printf("[qemu-init] glmatch: ABORT scale write %s failed: %s\n",
+                   sb, strerror(errno));
+            return -1;
+        }
+        scale = q_read_long("/proc/sys/vm/watermark_scale_factor");
+        if (q_read_zoneinfo(&z) != 0) {
+            printf("[qemu-init] glmatch: ABORT zoneinfo unreadable\n");
+            return -1;
+        }
+    }
+    if (z.low < 10668 - 128 || z.low > 10668 + 128) {
+        printf("[qemu-init] glmatch: ABORT low=%ld outside 10668+-128\n",
+               z.low);
+        return -1;
+    }
+    long wm_rd = q_read_long("/proc/sys/net/core/wmem_max");
+    long rm_rd = q_read_long("/proc/sys/net/core/rmem_max");
+    long min_rd = q_read_long("/proc/sys/vm/min_free_kbytes");
+    long ex_rd = q_read_long("/proc/sys/vm/extra_free_kbytes");
+    printf("[qemu-init] glmatch: wmem=%ld rmem=%ld min_free=%ld extra=%ld "
+           "scale=%ld low=%ld high=%ld managed=%ld\n",
+           wm_rd, rm_rd, min_rd, ex_rd, scale, z.low, z.high, z.managed);
+    fflush(stdout);
+    return 0;
+}
+
+/* Fork a helper that consumes anonymous memory until zone free_p is near the
+ * device level (~117k pages), then pauses for ever holding it.  The helper is
+ * OOM-protected and the parent aborts the run if it disappears. */
+static pid_t q_glshape_start(int *status_out)
+{
+    int pr[2];
+    if (pipe(pr) != 0)
+        return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pr[0]);
+        if (q_write_str("/proc/self/oom_score_adj", "-1000") != 0)
+            _exit(2);
+        const long target = 117000;
+        for (int iter = 0; iter < 2048; iter++) {
+            struct q_zone z;
+            if (q_read_zoneinfo(&z) != 0)
+                _exit(3);
+            if (z.free_p <= target + 1024) {
+                long out[2] = {z.free_p, z.managed};
+                if (write(pr[1], out, sizeof(out)) != (ssize_t)sizeof(out))
+                    _exit(4);
+                close(pr[1]);
+                for (;;)
+                    pause();
+            }
+            long diff = z.free_p - target;
+            long pages = diff > 8192 ? 8192 : diff;
+            if (pages < 16)
+                pages = 16;
+            size_t len = (size_t)pages * 4096;
+            volatile unsigned char *p = mmap(NULL, len,
+                                             PROT_READ | PROT_WRITE,
+                                             MAP_PRIVATE | MAP_ANONYMOUS,
+                                             -1, 0);
+            if (p == MAP_FAILED)
+                _exit(5);
+            for (long i = 0; i < pages; i++)
+                p[(size_t)i * 4096] = 0x5a;
+        }
+        _exit(6);
+    }
+    close(pr[1]);
+    if (pid < 0) {
+        close(pr[0]);
+        return -1;
+    }
+    long vals[2] = {-1, -1};
+    ssize_t n = read(pr[0], vals, sizeof(vals));
+    close(pr[0]);
+    if (n != (ssize_t)sizeof(vals)) {
+        int st = 0;
+        waitpid(pid, &st, 0);
+        printf("[qemu-init] glshape: ABORT helper failed before ready "
+               "status=%d\n", st);
+        fflush(stdout);
+        return -1;
+    }
+    if (status_out)
+        *status_out = 0;
+    printf("[qemu-init] glshape: free=%ld managed=%ld\n", vals[0], vals[1]);
+    fflush(stdout);
+    return pid;
+}
+
 int main(void)
 {
     attach_console();
@@ -208,6 +472,24 @@ int main(void)
     }
     mount("tmpfs", "/tmp", "tmpfs", 0, NULL);
 
+    int glmatch_fail = 0;
+    pid_t glshape_pid = -1;
+    if (cmdline_has("glmatch=1")) {
+        if (q_glmatch_setup() != 0) {
+            printf("[qemu-init] glmatch: ABORT setup failed\n");
+            fflush(stdout);
+            glmatch_fail = 1;
+        }
+    }
+    if (!glmatch_fail && cmdline_has("glshape=1")) {
+        glshape_pid = q_glshape_start(NULL);
+        if (glshape_pid < 0) {
+            printf("[qemu-init] glshape: ABORT start failed\n");
+            fflush(stdout);
+            glmatch_fail = 1;
+        }
+    }
+
     printf("\n\n");
     banner("HMA-AL00 vendor kernel under QEMU");
     cat("/proc/version");
@@ -236,7 +518,9 @@ int main(void)
      * exits non-zero on failure; we report the status either way so the host
      * harness can distinguish "kernel panic" from "exploit said no".
      */
-    if (access("/exploit", X_OK) == 0) {
+    if (glmatch_fail) {
+        printf("  [qemu-init] harness setup failed; NOT running /exploit\n");
+    } else if (access("/exploit", X_OK) == 0) {
         pid_t p = fork();
         if (p == 0) {
             {
@@ -258,7 +542,31 @@ int main(void)
             _exit(127);
         }
         int st = 0;
-        waitpid(p, &st, 0);
+        if (glshape_pid > 0) {
+            for (;;) {
+                pid_t r = waitpid(p, &st, WNOHANG);
+                if (r == p)
+                    break;
+                if (r < 0) {
+                    if (errno == EINTR)
+                        continue;
+                    break;
+                }
+                int hs = 0;
+                pid_t hr = waitpid(glshape_pid, &hs, WNOHANG);
+                if (hr == glshape_pid) {
+                    printf("[qemu-init] glshape: ABORT helper died status=%d\n",
+                           hs);
+                    fflush(stdout);
+                    kill(p, SIGKILL);
+                    waitpid(p, &st, 0);
+                    break;
+                }
+                usleep(100000);
+            }
+        } else {
+            waitpid(p, &st, 0);
+        }
         printf("\n===== exploit exited: status=%d %s =====\n", st,
                WIFEXITED(st) ? "exited" : (WIFSIGNALED(st) ? "signaled" : "?"));
         if (WIFSIGNALED(st))

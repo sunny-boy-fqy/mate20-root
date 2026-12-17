@@ -61,8 +61,14 @@ EXPECT = [
     ("cred", "user_ns", 0x88),
     ("cred", "group_info", 0x90),
 
+    ("task_struct", "state", 0x18),
     ("task_struct", "stack", 0x20),
+    ("task_struct", "usage", 0x28),
+    ("task_struct", "vip_prio", 0x6c),
+    ("task_struct", "cpu", 0x11c),
+    ("task_struct", "on_rq", 0x13c),
     ("task_struct", "prio", 0x140),
+    ("task_struct", "normal_prio", 0x148),
     ("task_struct", "sched_class", 0x150),
     ("task_struct", "tasks", 0x5f0),
     ("task_struct", "pid", 0x6f0),          # <- HKIP pid==0 bypass
@@ -94,6 +100,11 @@ EXPECT = [
     ("rt_mutex", "wait_lock", 0x00),
     ("rt_mutex", "waiters", 0x08),
     ("rt_mutex", "owner", 0x18),
+    ("rb_root_cached", "rb_root", 0x00),
+    ("rb_root_cached", "rb_leftmost", 0x08),
+    ("rb_node", "rb_right", 0x08),
+    ("rb_node", "rb_left", 0x10),
+    ("sched_class", "switched_from", 0x90),
 ]
 
 SIZES = [
