@@ -28,12 +28,17 @@ def main():
     cmd = r"""
 id; date; cat /proc/uptime; cat /proc/sys/kernel/random/boot_id;
 uname -a; cat /proc/sys/kernel/pid_max;
-grep -E 'MemFree|MemAvailable|MemTotal' /proc/meminfo;
+grep -E 'MemFree|MemAvailable|MemTotal|SwapTotal|SwapFree' /proc/meminfo;
+cat /proc/swaps 2>&1;
 cat /proc/self/limits;
 echo CGROUP_BEGIN; cat /proc/self/cgroup; echo CGROUP_END;
 echo WMEM_BEGIN; cat /proc/sys/net/core/wmem_max 2>&1; cat /proc/sys/net/core/rmem_max 2>&1; echo WMEM_END;
 echo SLAB_BEGIN; cat /proc/slabinfo; echo SLAB_END;
 echo ZONE_BEGIN; cat /proc/zoneinfo; echo ZONE_END;
+echo STREAM_BEGIN; cat /data/local/tmp/streamtest-r6.log 2>&1; echo STREAM_END;
+echo MEMHOLD_BEGIN; cat /data/local/tmp/memhold-r6.log 2>&1; echo MEMHOLD_END;
+echo MEMHOLD_SHA; sha256sum /data/local/tmp/memhold 2>&1; echo MEMHOLD_SHA_END;
+echo PS_BEGIN; ps -A 2>/dev/null | grep -E '[m]emhold|[s]treamtest|[o]pathtest'; echo PS_END;
 echo GL_BEGIN; sha256sum /data/local/tmp/gl 2>&1; ls -l /data/local/tmp/gl 2>&1;
 ls -l /data/local/tmp/.gl-boot-once /tmp/.gl-boot-once /tmp/proof-uid0.txt /proof-uid0.txt 2>&1;
 ps -A 2>/dev/null | grep -E ' gl$| order3_probe' | grep -v grep | head -5; echo GL_END;
@@ -69,6 +74,88 @@ getprop persist.sys.boot.reason.history 2>&1
     else:
         fails.append("wmem/rmem output missing")
 
+    # streamtest observed sndbuf
+    sndbuf_obs = None
+    m = re.search(r"STREAM_BEGIN\n(.*?)STREAM_END", out, re.S)
+    if m:
+        sm = re.search(r"sndbuf=(\d+)", m.group(1))
+        if sm:
+            sndbuf_obs = int(sm.group(1))
+        print("[precheck] streamtest log:", m.group(1).strip().splitlines()[:4])
+    if sndbuf_obs is None:
+        fails.append("streamtest-r6.log missing/unparseable sndbuf (run RUNBOOK 0.2 first)")
+    elif sndbuf_obs < 16 * 1024 * 1024:
+        fails.append(f"streamtest observed sndbuf={sndbuf_obs} < 16MiB")
+
+    # memhold log + live pid checks
+    memhold = None
+    m = re.search(r"MEMHOLD_BEGIN\n(.*?)MEMHOLD_END", out, re.S)
+    if m:
+        lines = [ln for ln in m.group(1).splitlines() if ln.strip()]
+        for ln in reversed(lines):
+            mm = re.search(r"MEMHOLD pid=(\d+) free=(\d+) target=(\d+) "
+                           r"held=(\d+) zone=DMA", ln)
+            if mm:
+                memhold = tuple(int(x) for x in mm.groups())
+                break
+        print("[precheck] memhold block:", lines[-4:])
+    if memhold is None:
+        fails.append("memhold-r6.log missing successful MEMHOLD line (RUNBOOK 0.4)")
+    else:
+        mpid, mfree, mtgt, mheld = memhold
+        if not (130000 <= mtgt <= 210000):
+            fails.append(f"memhold target={mtgt} outside [130000,210000]")
+        if not (150000 <= mheld <= 230000):
+            fails.append(f"memhold held={mheld} outside expected [150000,230000]")
+        print(f"[precheck] memhold pid={mpid} logged_free={mfree} "
+              f"target={mtgt} held={mheld}")
+        rc2, out2, err2 = run_shell(
+            f"kill -0 {mpid} 2>/dev/null && echo MH_ALIVE || echo MH_DEAD; "
+            f"cat /proc/{mpid}/oom_score_adj 2>&1; "
+            f"grep VmRSS /proc/{mpid}/status 2>&1")
+        print("[precheck] memhold runtime:\n" + out2.strip())
+        if "MH_ALIVE" not in out2:
+            fails.append(f"memhold pid {mpid} not alive before launch")
+        adj = re.search(r"(-?\d+)\s*$", out2.splitlines()[1] if len(out2.splitlines()) > 1 else "")
+        if not adj or int(adj.group(1)) != -1000:
+            fails.append(f"memhold oom_score_adj != -1000 ({out2.strip()})")
+        rss = re.search(r"VmRSS:\s+(\d+)\s+kB", out2)
+        if not rss:
+            fails.append("memhold VmRSS unreadable")
+        else:
+            rss_kb = int(rss.group(1))
+            need_rss = 4 * mheld - 4096
+            print(f"[precheck] memhold VmRSS={rss_kb} kB (require >= {need_rss} kB)")
+            if rss_kb < need_rss:
+                fails.append(f"memhold VmRSS={rss_kb} kB < 4*held-4096={need_rss} kB")
+    m = re.search(r"PS_BEGIN\n(.*?)PS_END", out, re.S)
+    if m:
+        pids = re.findall(r"^\S+\s+(\d+)\b.*memhold", m.group(1), re.M)
+        print("[precheck] ps memhold lines:", m.group(1).strip().splitlines())
+        if memhold is not None:
+            other = [x for x in pids if int(x) != memhold[0]]
+            if other:
+                fails.append(f"duplicate/old memhold instances: {other}")
+
+    # swap info (record; /proc/swaps may be EACCES)
+    swt = re.search(r"SwapTotal:\s+(\d+)", out)
+    swf = re.search(r"SwapFree:\s+(\d+)", out)
+    if swt and swf:
+        print(f"[precheck] swap: SwapTotal={swt.group(1)} kB "
+              f"SwapFree={swf.group(1)} kB")
+    else:
+        fails.append("SwapTotal/SwapFree missing from /proc/meminfo")
+
+    # memhold sha
+    m = re.search(r"MEMHOLD_SHA\n(.*?)MEMHOLD_SHA_END", out, re.S)
+    if m:
+        sm = re.search(r"\b([0-9a-f]{64})\b", m.group(1))
+        print("[precheck] memhold sha:", sm.group(1) if sm else m.group(1).strip())
+        if not sm or sm.group(1) != "e2a28d82151008e27b7b1fe785bd7d0909d267a27893e79c870a4a065eefa6ec":
+            fails.append("memhold sha256 mismatch / unreadable")
+    else:
+        fails.append("memhold sha block missing")
+
     # limits
     nofile = re.search(r"Max open files\s+(\S+)\s+(\S+)", out)
     memlock = re.search(r"Max locked memory\s+(\d+)\s+(\d+)", out)
@@ -97,7 +184,8 @@ getprop persist.sys.boot.reason.history 2>&1
         for line in m.group(1).splitlines():
             p = line.split()
             if len(p) >= 8 and p[0] in ("mm_struct", "skbuff_head_cache",
-                                        "dma-kmalloc-4k", "dma-kmalloc-8k"):
+                                        "dma-kmalloc-4k", "dma-kmalloc-8k",
+                                        "dma-kmalloc-512"):
                 try:
                     active, num = int(p[1]), int(p[2])
                     objsize, objper, pagesper = int(p[3]), int(p[4]), int(p[5])
@@ -124,6 +212,16 @@ getprop persist.sys.boot.reason.history 2>&1
                 print("[precheck] dma-kmalloc-4k F4k=0 OK")
             if d["objper"] != 8 or d["pagesper"] != 8:
                 fails.append(f"dma-kmalloc-4k geometry {d}")
+        for name in ("skbuff_head_cache", "dma-kmalloc-512"):
+            if name not in slab:
+                fails.append(f"slabinfo row missing: {name} (needed for geometry estimate)")
+            else:
+                g = slab[name]
+                if g["objper"] <= 0 or g["pagesper"] <= 0:
+                    fails.append(f"{name} geometry invalid: {g}")
+        if "mm_struct" in slab and (slab["mm_struct"]["objper"] != 36 or
+                                    slab["mm_struct"]["pagesper"] != 8):
+            fails.append(f"mm_struct geometry unexpected: {slab['mm_struct']}")
 
     # zoneinfo
     m = re.search(r"ZONE_BEGIN\n(.*?)ZONE_END", out, re.S)
@@ -200,6 +298,48 @@ getprop persist.sys.boot.reason.history 2>&1
                 fails.append(f"A={A} < A0_req={a0_req}")
             if A < a_floor:
                 fails.append(f"A={A} < A_FLOOR={a_floor}")
+            if z["hh"] != 0:
+                fails.append(f"hh={z['hh']} != 0 (memhold target window assumes hh0=0)")
+            if not (130000 <= z["free"] <= 210000):
+                fails.append(f"free_p={z['free']} outside [130000,210000] (run memhold/wait)")
+            if sndbuf_obs:
+                # Precheck estimate using rev5.4 §5.2 formula and observed QEMU
+                # setup drop ~42000 pages (runtime checks remain authoritative).
+                setup_drop = 42000
+                c_est = a_floor + z["hh"] + z["cma"] + 4096
+                f_init_est = max(0, z["free"] - setup_drop)
+                X = max(0, f_init_est - 2 * c_est + 16384)
+                target_skb = (X * 10 + 12) // 13
+                N = (target_skb * 8 + 6) // 7 + 4096
+                keep = (N - 1) // 8 + 1
+                discard = N - keep
+                if "skbuff_head_cache" in slab and "dma-kmalloc-512" in slab:
+                    sk_objs = slab["skbuff_head_cache"]["objper"]
+                    sk_pages = slab["skbuff_head_cache"]["pagesper"]
+                    d512_objs = slab["dma-kmalloc-512"]["objper"]
+                    d512_pages = slab["dma-kmalloc-512"]["pagesper"]
+                    prewarm_pages = (((N + sk_objs - 1) // sk_objs) * sk_pages +
+                                     ((N + d512_objs - 1) // d512_objs) * d512_pages)
+                else:
+                    prewarm_pages = 0
+                f_after_est = max(0, f_init_est - prewarm_pages)
+                a0_est = f_after_est - z["cma"] - z["hh"]
+                need2 = max(0, f_after_est - 2 * c_des + 2048) + 8192
+                skb_est = discard - 330
+                print(f"[precheck] est: F_init={f_init_est} C_est={c_est} "
+                      f"target={target_skb} N={N} keep={keep} discard={discard} "
+                      f"prewarm_pages={prewarm_pages} F_after={f_after_est} "
+                      f"A0_est={a0_est} skbuff_need2={need2} skbuff_est={skb_est} "
+                      f"sndbuf_obs={sndbuf_obs}")
+                if keep * 1024 > sndbuf_obs - 65536:
+                    fails.append(f"prewarm keep*1024={keep*1024} > "
+                                 f"sndbuf_obs-65536={sndbuf_obs-65536} "
+                                 f"(free too high; shape with memhold target)")
+                if a0_est < a0_req:
+                    fails.append(f"A0_est={a0_est} < A0_req={a0_req}")
+                if skb_est < max(target_skb, need2):
+                    fails.append(f"skbuff_est={skb_est} < max(target={target_skb}, "
+                                 f"need2={need2})")
 
     # gl/markers
     m = re.search(r"GL_BEGIN\n(.*?)GL_END", out, re.S)

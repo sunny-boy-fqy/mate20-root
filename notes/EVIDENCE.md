@@ -2242,3 +2242,73 @@ buddy 合并/被偷走风险（guard-ok 首写 panic 统计为 0/10，但未证�
     `peek=36544 errno=0 match=1`，`opath mem fd=5 errno=0`（SO_SNDBUF≥16MiB 与
     AF_UNIX stream 36544 send/MSG_PEEK 回读 PASS）。
   * 两临时文件已从 `/data/local/tmp` 删除（`ls` 报 No such file）。
+- **QEMU v14 `v14-r1-scap-null` 基本回归：SUCCESS（260s）**
+  （`work/logs/v14-r1-scap-null.log`，binary `scap-null` sha `26c0afce…`，initrd
+  `3a11c44a…`；`check-v14-log.py` PASS）：
+  * glmatch/glshape 同前（free=117052）；`r6-early`: hh0=0 free=116931 A=116931
+    floor=14625 batch=31 high=186。
+  * `r6-prep`: free=64428 A=64428 max_hh_eff=5120 A0=64428 A0_req=60259；
+    `r6-prewarm`: target=41428 N=51443 keep=6431 freed=45012 skbuff_free=44704。
+  * `r6-drain` Phase1: sent=26368 A=19189 F4k=24 skbuff_free=18659；
+    Phase2a: confirmed_empty=1 fallback_slabs=25 conf_pages=1 A_conf0=19312 A_min=19312；
+    final: confirmed_empty=1 fallback_slabs=26 conf_pages=1 A_conf0=19312 A_min=19312
+    seeded=8。
+  * `r6-post`: mm=74/2664/2442->73/2628/2441，skbuff_delta=(0,0)，dma4k_delta=(0,0)，
+    pcp0=177->pcp1=178，hh=0->0，free=19312->19312，guard=ok；probe write rc=0；
+    `r6 stream: len=36544 peek=36544 valid=1 slide=0x11a800000 2MB_aligned=1`；
+    `HKIP-PID0-VERIFY ... PASS`；`write2/3 rc=0/0`；
+    `B_PROOF_MARKER stage=1 uid=0 euid=0`；CLEANUP rc=0；无 panic。
+- 设备 fresh-boot 预检（2026-12-18 04:00 重启，boot_id `fd170350-3380-47eb-8486-1919bf8da357`）：
+  * 重启后 uptime 48s free_p=60472、uptime 139s free_p=21882（开机后台服务占用；
+    `/proc/self/cgroup` `5:memory:/` root；wmem/rmem_max=8388608 可读；限制32768/
+    64MB 均 PASS；dma4k 64/64 F4k=0；cma=0/hh=0）。
+  * 在 uptime 186s 执行 `adb shell am kill-all`（rc=0，清理后台进程，符合用户
+    “重启/清后台腾空间”授权方向；不写系统分区），free_p 立即升至 139773 页、MemFree
+    559MB；随后 fresh 预检（`work/tmp/r6-precheck-fresh-killall.out`）RESULT=PASS：
+    uptime~? free=148145, min=2382, low=10781, high=12217, managed=1436851, hh=0,
+    cma=2900, reserve=0, CPU2 pcp count280 high378 batch63；A=145245, A_FLOOR=14273,
+    C_des=21269, scratch=42538, A0_req=65003（A0 余量 ~80k 页，覆盖 setup/prewarm）。
+  * 真机 r6 前预检需 free_p 足够（本次实测清后台后 148k 页）；若不足则先 `am kill-all`
+    或重启等待空闲，并重跑 `scripts/r6-device-precheck.py`，不硬跑。
+- **QEMU v14 强制测试 `v14-forced-H`（H=HIGHATOMIC pageblock）**：按预期 fail-closed
+  （405s，`work/logs/v14-forced-H.log`/`.gdb`；0 panic，未进入 probe/walk）：
+  * GDB 在 preclose pause 前/后读取：`S=0xffffffe2db468000 pfn=0x5b468 pbf=0xffffffe31ffffec0
+    wordidx=6 wbit=52 oldmt=0 -> newmt=4`（HIGHATOMIC，不改 hh）；
+    `zone=... highatomic=0`；`fa[3..10]` 的 `U/M/R/H/C/I` 全部 `empty=1`、`nr_free=0`
+    （G1 空 order≥3 证据；drain confirmation 后）。
+  * 后续：`r6-post`: mm 76/2736/2514->75/2700/2513（guard ok），skbuff/dma4k Δ=(0,0)，
+    pcp0=159->pcp1=152（want+1，Δ=-7=8×order-0 fallback 路径），hh 0->0，
+    free 19308->19340，guard=fail；
+    `ABORT-CAPTURE-VERIFY: mm_guard=1 skbuff_delta=(0,0) dma4k_delta=(0,0)
+    pcp=159->152 want=160 hh=0/0/0 f4k_post=18` exit6；无 probe write/无 panic。
+  * 说明：S 进 HIGHATOMIC 链表后 frag order-3 分配失败回退 8×order-0，被 PCP Δ 检查
+    walk 前拦截。
+- 设备 fresh-boot 清后台后的长期观测（2026-12-18 04:0x，boot_id `fd170350…`）：
+  uptime~316s free_p=502266、cma=22888；uptime~352s free=501729、cma=21341；
+  uptime~381s free=356203、cma=47；uptime~448-480s free=357450-358852、cma=47、
+  hh=0。说明系统异步重启服务后 free_p 稳定在 ~356k 页（MemFree~1.43GB），cma 回落
+  到 47（≤8192）。该 free_p 高于 R6 prewarm 配额上限估算（约 205k 页），直接跑会在
+  step4b 安全 abort；拟用独立只读审查中的 `memhold` 增补把 free_p 整理到 160k 页附近
+  （`work/diag/DEVICE-FIX-PLAN-R6-ADDENDUM-MEMHOLD.md`，待两名审查员 ACCEPT）。
+- 设备 memhold 增补相关只读观测（2026-12-18，boot_id `fd170350…`）：
+  * adb shell 的 `/proc/self/oom_score_adj = -1000`（oom_score 0）；`setsid` 启动的
+    memhold 将继承该值（预检脚本硬门要求 `/proc/<pid>/oom_score_adj == -1000`）。
+  * `/proc/swaps` 读取 Permission denied；`/proc/meminfo`: SwapTotal=2867196 kB、
+    SwapFree=2039036 kB（zram swap 存在，memhold 匿名页理论可被 swap 回收 → 残余）。
+  * 稳定 free_p=350739–358852 页、cma=47、hh=0（uptime 782s 仍稳定）。
+  * memhold 增补首轮审查：reviewer A ACCEPT（附修正项）；reviewer B REJECT（要求
+    数值 slip 修正、预检/RUNBOOK/memhold 加固、quiescence/held/RSS/pid/oom_adj/swap
+    硬门、LMK 风险修正）。rev2 已按两方要求实现并送两名审查员复核（待回）。
+- **QEMU v14 强制测试 `v14-forced-ISO`（ISOLATE pageblock）**：按预期 fail-closed
+  （602s，`work/logs/v14-forced-ISO.log`/`.gdb`；0 panic，未 walk）：
+  * GDB：`S=0xfffffffc9bfb0000 memstart=0xffffffc3c0000000 pfn=0x5bfb0 pbf=0xfffffffcdffffec0
+    wordidx=6 wbit=60 oldmt=0 -> newmt=5`；`fa[3..10]` U/M/R/H/C/I 全 empty=1、
+    nr_free=0（G1 空）；highatomic=0。
+  * r6-post：mm 75/2700/2478->74/2664/2477 guard ok、skbuff/dma4k Δ=(0,0)、
+    pcp0=168->pcp1=161（want169，Δ=-7 fallback）、hh0、free19320->19321、guard=fail；
+    `ABORT-CAPTURE-VERIFY ... pcp=168->161 want=169 ... f4k_post=10` exit6；无 probe。
+- **设备 oom/swap 精确输出文件**（2026-12-18，boot_id `fd170350…`，uptime1078s）：
+  `work/tmp/r6-device-oom-swap.txt` 内容：`oom_score_adj=-1000`、`oom_score=0`、
+  `MemFree 1289228 kB`、`MemAvailable 3646728 kB`、`SwapTotal 2867196 kB`、
+  `SwapFree 2050812 kB`、`/proc/swaps: Permission denied`、zone DMA `pages free
+  322514`、`nr_free_cma 0`、`nr_highatomic 0`。该文件作为 addendum rev3 的实测证据。

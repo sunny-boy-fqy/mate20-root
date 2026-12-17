@@ -17,6 +17,7 @@
 #include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -364,7 +365,7 @@ static int q_glmatch_setup(void)
 /* Fork a helper that consumes anonymous memory until zone free_p is near the
  * device level (~117k pages), then pauses for ever holding it.  The helper is
  * OOM-protected and the parent aborts the run if it disappears. */
-static pid_t q_glshape_start(int *status_out)
+static pid_t q_glshape_start_target(long target)
 {
     int pr[2];
     if (pipe(pr) != 0)
@@ -374,7 +375,6 @@ static pid_t q_glshape_start(int *status_out)
         close(pr[0]);
         if (q_write_str("/proc/self/oom_score_adj", "-1000") != 0)
             _exit(2);
-        const long target = 117000;
         for (int iter = 0; iter < 2048; iter++) {
             struct q_zone z;
             if (q_read_zoneinfo(&z) != 0)
@@ -419,9 +419,8 @@ static pid_t q_glshape_start(int *status_out)
         fflush(stdout);
         return -1;
     }
-    if (status_out)
-        *status_out = 0;
-    printf("[qemu-init] glshape: free=%ld managed=%ld\n", vals[0], vals[1]);
+    printf("[qemu-init] glshape: free=%ld managed=%ld target=%ld\n", vals[0],
+           vals[1], target);
     fflush(stdout);
     return pid;
 }
@@ -458,6 +457,47 @@ static pid_t q_stress_start(void)
     }
     if (pid > 0) {
         printf("[qemu-init] glstress: pid=%d\n", (int)pid);
+        fflush(stdout);
+    }
+    return pid;
+}
+
+/* dma-kmalloc-4k churn helper (QEMU only, glnoise=1): repeatedly creates an
+ * AF_UNIX dgram pair, sends 8x 3776B (one order-3 dma4k slab when available or
+ * order-0 fallback slabs), receives them back, closes, sleeps.  Exercises the
+ * Phase-2 background Δ/alias window (rev5.4 §9.3/§11.3). */
+static pid_t q_noise_start(void)
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        q_write_str("/proc/self/oom_score_adj", "-200");
+        char buf[3776];
+        memset(buf, 0x6b, sizeof(buf));
+        for (;;) {
+            int sv[2];
+            if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) == 0) {
+                int b = 8 << 20;
+                setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &b, sizeof(b));
+                setsockopt(sv[1], SOL_SOCKET, SO_RCVBUF, &b, sizeof(b));
+                int ok = 1;
+                for (int i = 0; i < 8; i++)
+                    if (send(sv[0], buf, sizeof(buf), MSG_DONTWAIT) !=
+                        (ssize_t)sizeof(buf)) {
+                        ok = 0;
+                        break;
+                    }
+                for (int i = 0; i < 8 && ok; i++)
+                    if (recv(sv[1], buf, sizeof(buf), MSG_DONTWAIT) !=
+                        (ssize_t)sizeof(buf))
+                        break;
+                close(sv[0]);
+                close(sv[1]);
+            }
+            usleep(50000);
+        }
+    }
+    if (pid > 0) {
+        printf("[qemu-init] glnoise: pid=%d\n", (int)pid);
         fflush(stdout);
     }
     return pid;
@@ -537,9 +577,33 @@ int main(void)
     mount("tmpfs", "/tmp", "tmpfs", 0, NULL);
 
     cmdline_setenv("gltest=", "GL_R6_TEST");
+    long glshape_target = 117000;
+    int glshape_en = 0;
+    {
+        int fd = open("/proc/cmdline", O_RDONLY);
+        if (fd >= 0) {
+            char cb[1024];
+            ssize_t cn = read(fd, cb, sizeof(cb) - 1);
+            close(fd);
+            if (cn > 0) {
+                cb[cn] = 0;
+                for (char *p = cb; (p = strstr(p, "glshape=")); p += 8) {
+                    long v = strtol(p + 8, NULL, 10);
+                    if (v <= 0) {
+                        glshape_en = 0;
+                    } else {
+                        glshape_en = 1;
+                        if (v > 1)
+                            glshape_target = v;
+                    }
+                }
+            }
+        }
+    }
     int glmatch_fail = 0;
     pid_t glshape_pid = -1;
     pid_t glstress_pid = -1;
+    pid_t glnoise_pid = -1;
     if (cmdline_has("glmatch=1")) {
         if (q_glmatch_setup() != 0) {
             printf("[qemu-init] glmatch: ABORT setup failed\n");
@@ -547,8 +611,8 @@ int main(void)
             glmatch_fail = 1;
         }
     }
-    if (!glmatch_fail && cmdline_has("glshape=1")) {
-        glshape_pid = q_glshape_start(NULL);
+    if (!glmatch_fail && glshape_en) {
+        glshape_pid = q_glshape_start_target(glshape_target);
         if (glshape_pid < 0) {
             printf("[qemu-init] glshape: ABORT start failed\n");
             fflush(stdout);
@@ -557,6 +621,8 @@ int main(void)
     }
     if (!glmatch_fail && cmdline_has("glstress=1"))
         glstress_pid = q_stress_start();
+    if (!glmatch_fail && cmdline_has("glnoise=1"))
+        glnoise_pid = q_noise_start();
 
     printf("\n\n");
     banner("HMA-AL00 vendor kernel under QEMU");
@@ -642,6 +708,18 @@ int main(void)
                         break;
                     }
                 }
+                if (glnoise_pid > 0) {
+                    int xs = 0;
+                    pid_t xr = waitpid(glnoise_pid, &xs, WNOHANG);
+                    if (xr == glnoise_pid) {
+                        printf("[qemu-init] glnoise: ABORT helper died "
+                               "status=%d\n", xs);
+                        fflush(stdout);
+                        kill(p, SIGKILL);
+                        waitpid(p, &st, 0);
+                        break;
+                    }
+                }
                 usleep(100000);
             }
         } else {
@@ -649,6 +727,8 @@ int main(void)
         }
         if (glstress_pid > 0)
             kill(glstress_pid, SIGKILL);
+        if (glnoise_pid > 0)
+            kill(glnoise_pid, SIGKILL);
         printf("\n===== exploit exited: status=%d %s =====\n", st,
                WIFEXITED(st) ? "exited" : (WIFSIGNALED(st) ? "signaled" : "?"));
         if (WIFSIGNALED(st))

@@ -1,0 +1,11 @@
+1078.41 8082.61
+-1000
+0
+MemFree:         1289228 kB
+MemAvailable:    3646728 kB
+SwapTotal:       2867196 kB
+SwapFree:        2050812 kB
+cat: /proc/swaps: Permission denied
+  pages free     322514
+      nr_free_cma  0
+      nr_highatomic 0

@@ -53,7 +53,11 @@ while kill -0 "$QPID" 2>/dev/null; do
   fi
   sleep 2
 done
-if [ -n "$GPID" ]; then wait "$GPID" 2>/dev/null; fi
+if [ -n "$GPID" ]; then
+  for i in $(seq 1 50); do kill -0 "$GPID" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$GPID" 2>/dev/null; then kill "$GPID" 2>/dev/null; fi
+  wait "$GPID" 2>/dev/null
+fi
 if kill -0 "$QPID" 2>/dev/null; then kill -9 "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; fi
 echo "[*] status=$STATUS elapsed=$(( $(date +%s) - START ))s log=$LOG gdb=$GDBOUT"
 echo "--- gdb ---"

@@ -4,7 +4,9 @@
 > 1. R6 方案 `work/diag/DEVICE-FIX-PLAN-R6.md` rev5.4（commit `280ddf6`）经两名独立
 >    审查员 ACCEPT；实施二进制经 QEMU v14 r1+d200 基本回归 SUCCESS、5 次背景压力
 >    run 0 panic、§9.3 强制 fail-closed 测试按预期 abort 且 0 panic（记录见
->    `notes/EVIDENCE.md` §12/§13）。
+>    `notes/EVIDENCE.md` §12/§13）；R6 memhold 增补 rev3 经两名独立审查员 ACCEPT；
+>    并完成 QEMU **device-scale `glshape=160000` 回归**（N≈90k、D≈22、free≈160k，
+>    `work/logs/v14-scale-d200.log` SUCCESS/0 panic）。
 > 2. **项目残余风险决策门（必须显式签署，不得默认跳过）**：本地 QEMU 内核无
 >    `CONFIG_HARMONY_PERFORMANCE_AQ`/proactive compaction，无法覆盖设备
 >    proactive/HARMONY 路径；§11.1-11.3/11.8 的 background S-identity/alias/PCP-mask
@@ -17,59 +19,114 @@
 > 停下记录，不硬跑。
 
 设备二进制（R6 设备目标，待最终构建后填写）：
-- `exploit/build/ghostlock-dev-unix-null` = `<sha256>`
-- 设备当前 `/data/local/tmp/gl` 旧 sha 记录：`<old sha>`（push 前记录）
-- boot_id 预期 `<fresh boot_id>`（若变记录）
+- `exploit/build/ghostlock-dev-unix-null` = `ec2b405c8f5c82d413744317099b79716d5f091e300ed6ebec38762fa0c356f1`
+- 设备当前 `/data/local/tmp/gl` 旧 sha 记录：`0b8cd289620b5b8f3fd33185c3c6aa15ab3b65bbf51fcf954514754a0e703743`（push 前记录）
+- boot_id 预期：fresh-boot 后以预检实测记录（2026-12-18 04:00 复启后为 `fd170350-3380-47eb-8486-1919bf8da357`；若变则记录）
 
-## 0. 预检（启动前，全部只读；先确保 fresh-boot/空闲）
+## 0. 预检（启动前；先确保 fresh-boot/空闲；**不得在 gl 启动后发任何 adb 命令**）
 
 ```bash
 cd /home/fangqiyu/projects/mate20-root
 adb devices -l
-python3 scripts/r6-device-precheck.py
-# 另需逐项记录并确认 PASS（脚本会打印）：
-# - boot_id/uptime/date/uname/pid_max/MemFree/MemAvailable/boot reason history
-# - 无 /.gl-boot-once、/tmp/proof-uid0.txt、/proof-uid0.txt、无 gl/order3_probe 进程
-# - /proc/slabinfo：dma-kmalloc-4k F4k=(8*num_slabs-num_objs)/7==0；
-#   skbuff_head_cache/dma-kmalloc-4k/mm_struct 行存在（objsize/pages 记录）
-# - /proc/zoneinfo：唯一 populated zone DMA；CPU2 pagesets batch>8、count/high 有值；
-#   cma_p<=8192；计算 hh0/A/A_FLOOR/C_des/A0_req，要求 A >= A0_req 且 A>=A_FLOOR
-#   （不满足则等空闲/重启后再跑，不启动 gl）
-# - /proc/self/cgroup root memcg（有 memory:/ 或 QEMU 无 memory 行）；
-#   /proc/sys/net/core/wmem_max/rmem_max 可读；
-# - /proc/self/limits：Max open files>=4096（设备实测32768）、
-#   Max locked memory>=64KiB（设备实测64MB）；
-# - RLIMIT_MEMLOCK 预检+mlock VmLck 期望：exploit 内 mlock cap 36544B+drain 3776B；
-#   /proc/self/status VmLck 至少 36 kB（10 pages=40960B）
+adb -s HJS5T18A24021273 shell 'cat /proc/uptime; cat /proc/sys/kernel/random/boot_id; date'
 ```
 
-### 0.1 O_PATH 非 self 硬门（真机小测试，写 /data/local/tmp 临时文件，测试后删除）
+### 0.1 O_PATH 非 self 硬门（临时文件，仅写 /data/local/tmp，测试后删除）
 
 ```bash
 adb -s HJS5T18A24021273 push work/tmp/opathtest /data/local/tmp/opathtest
 adb -s HJS5T18A24021273 shell 'chmod 755 /data/local/tmp/opathtest; /data/local/tmp/opathtest; rm -f /data/local/tmp/opathtest'
-# 期望输出 same=1（mem_fd 与 O_PATH fstat st_dev/st_ino 一致），uid=2000
+# 期望 same=1（mem_fd 与 O_PATH fstat st_dev/st_ino 一致），uid=2000
 ```
 
-### 0.2 SO_SNDBUF / AF_UNIX stream 能力预检
+### 0.2 SO_SNDBUF / AF_UNIX stream 能力预检（写 streamtest-r6.log 供预检脚本读取）
 
 ```bash
 adb -s HJS5T18A24021273 push work/tmp/streamtest /data/local/tmp/streamtest
-adb -s HJS5T18A24021273 shell 'chmod 755 /data/local/tmp/streamtest; /data/local/tmp/streamtest; rm -f /data/local/tmp/streamtest'
+adb -s HJS5T18A24021273 shell 'chmod 755 /data/local/tmp/streamtest; /data/local/tmp/streamtest > /data/local/tmp/streamtest-r6.log 2>&1; cat /data/local/tmp/streamtest-r6.log; rm -f /data/local/tmp/streamtest'
 # 期望 sndbuf>=16777216，send=36544 errno=0，peek=36544 match=1，opath mem fd>=0
+# 该 log 保留；scripts/r6-device-precheck.py 会解析 sndbuf 并用于 prewarm 配额门。
 ```
 
-## 1. push 新二进制与准备日志
+### 0.3 清后台并等待稳定（fresh-boot 后：避免 free_p 过低或过高）
+
+```bash
+adb -s HJS5T18A24021273 shell 'am kill-all; echo kill-all_rc=$?'
+# 等待后台异步释放完成、free_p 稳定（约 1-3 分钟），连续两次间隔 10s：
+adb -s HJS5T18A24021273 shell 'cat /proc/uptime; grep -m1 "pages free" /proc/zoneinfo; grep -m1 "nr_free_cma" /proc/zoneinfo; grep -m1 "nr_highatomic" /proc/zoneinfo'
+sleep 10
+adb -s HJS5T18A24021273 shell 'cat /proc/uptime; grep -m1 "pages free" /proc/zoneinfo; grep -m1 "nr_free_cma" /proc/zoneinfo; grep -m1 "nr_highatomic" /proc/zoneinfo'
+# 门（进入 memhold 前）：必须 cma<=8192、hh=0、free_p∈[320000,390000] 且两次读数
+# 相对差<=5%（或差<=2000 页）；典型稳定值约 free_p~350-357k、cma=47、hh=0（本次
+# 实测；502k 平台期会触发 memhold held cap FAIL，故明确排除 >390k）。
+# 若 free_p 仍在剧烈变化/超出 [320000,390000] 则等待；如长时间仍无法落入窗口则记录并
+# 按用户授权决定重启（仅新 fresh-boot 预检；注意重启纪律），不硬跑。
+# 注意：am kill-all 必须在启动 memhold 之前执行；memhold 启动后不得再 kill-all。
+```
+
+### 0.4 push 二进制、准备日志、启动 memhold 塑形（target=160000）
 
 ```bash
 adb -s HJS5T18A24021273 push exploit/build/ghostlock-dev-unix-null /data/local/tmp/gl
-adb -s HJS5T18A24021273 shell 'chmod 755 /data/local/tmp/gl; sha256sum /data/local/tmp/gl'
-# 期望 = <sha256>
-timeout 8 adb -s HJS5T18A24021273 shell 'rm -f /data/local/tmp/gl-full-r6.log; : > /data/local/tmp/gl-full-r6.log; ls -l /data/local/tmp/gl-full-r6.log 2>&1'
+adb -s HJS5T18A24021273 push work/tmp/memhold /data/local/tmp/memhold
+adb -s HJS5T18A24021273 shell 'chmod 755 /data/local/tmp/gl /data/local/tmp/memhold; sha256sum /data/local/tmp/gl /data/local/tmp/memhold; ls -l /data/local/tmp/gl'
+# 期望 gl sha = ec2b405c8f5c82d413744317099b79716d5f091e300ed6ebec38762fa0c356f1
+# 期望 memhold sha = e2a28d82151008e27b7b1fe785bd7d0909d267a27893e79c870a4a065eefa6ec
+timeout 8 adb -s HJS5T18A24021273 shell 'rm -f /data/local/tmp/gl-full-r6.log /data/local/tmp/memhold-r6.log; : > /data/local/tmp/gl-full-r6.log; ls -l /data/local/tmp/gl-full-r6.log'
 # 期望 -rw-rw-rw- ... 0 ... /data/local/tmp/gl-full-r6.log
+# 单实例检查/清理旧 memhold（仅启动前；不得在运行期 kill）
+timeout 8 adb -s HJS5T18A24021273 shell 'ps -A 2>/dev/null | grep "[m]emhold" || true'
+# 若上面列出旧 memhold，宿主解析其 PID 后显式 `kill <OLD_PID>`（不要用 pkill -f，
+# 以免匹配 adb shell 自身命令行）；确认无残留后再启动新实例。
+# 启动 memhold（写日志；setsid 脱离 adb shell；继承 adb shell 的 oom_score_adj=-1000）
+timeout 8 adb -s HJS5T18A24021273 shell 'setsid /data/local/tmp/memhold 160000 >/data/local/tmp/memhold-r6.log 2>&1 & echo MH_LAUNCHED'
+# 有界轮询成功/失败行（不要只 sleep 2）：
+for i in $(seq 1 60); do
+  out=$(timeout 8 adb -s HJS5T18A24021273 shell 'cat /data/local/tmp/memhold-r6.log 2>/dev/null' 2>/dev/null || true)
+  echo "$out" | grep -q 'MEMHOLD FAIL' && { echo "MEMHOLD_FAIL"; echo "$out"; break; }
+  if echo "$out" | grep -q 'MEMHOLD pid='; then echo "MEMHOLD_READY"; echo "$out"; break; fi
+  sleep 0.5
+done
+timeout 8 adb -s HJS5T18A24021273 shell 'ps -A 2>/dev/null | grep "[m]emhold"'
+# 期望且必须出现：MEMHOLD pid=<N> free=<p> target=160000 held=<h> zone=DMA 且无 FAIL；
+# 校验日志 free<=160000，随后实测 free_p∈[130000,210000]，cma<=8192，hh=0，
+# held∈[150000,230000]（典型~190-196k，对应 memhold 前稳定~350k）；记录 pid=<N>，
+# 不得启动第二个 memhold。
 ```
 
-## 2. 启动 host 实时捕获与 READY 握手（同 R5）
+### 0.5 最终预检（memhold 运行后；脚本会解析 streamtest/memhold、PID 存活、oom_score_adj、VmRSS）
+
+```bash
+python3 scripts/r6-device-precheck.py | tee work/tmp/r6-precheck-final.out
+```
+
+必须 RESULT=PASS，且同时满足/记录：
+- `boot_id/uptime/date/uname/pid_max/MemFree/MemAvailable/SwapTotal/SwapFree`；
+  无 `.gl-boot-once`、proof、gl/order3_probe 残留；`/data/local/tmp/gl` sha 正确。
+- slabinfo：dma-kmalloc-4k `F4k=(8*num_slabs-num_objs)/7==0`；skbuff_head_cache/
+  dma-kmalloc-4k/dma-kmalloc-512/mm_struct 行存在；几何校验 mm_struct 36/8、
+  dma-kmalloc-4k 8/8、skbuff_head_cache/dma-kmalloc-512 objper/pagesper 用于
+  prewarm 页数估算（当前典型 25/2 与 32/4）。
+- zoneinfo：唯一 populated zone DMA；CPU2 pagesets `batch>8`、count/high 有值；
+  `cma<=8192`；`hh==0`；`free_p∈[130000,210000]`；计算 A_FLOOR/C_des/scratch/A0_req；
+  预检脚本按 rev5.4 §5.2 公式估算（setup_drop≈42000，prewarm 页数
+  `ceil(N/skbuff_objper)*skbuff_pages+ceil(N/dma512_objper)*dma512_pages`，几何
+  来自 slabinfo 行）并要求：
+  * `keep*1024 <= sndbuf_obs-65536`（sndbuf 来自 streamtest-r6.log 实测，≥16MiB）；
+  * `A0_est >= A0_req`；
+  * `skbuff_est=discard-330 >= max(target_skb, max(0,F_after_est-2*C_des+2048)+8192)`。
+- memhold：日志含成功 `MEMHOLD pid=... free=... target=160000 held=... zone=DMA`；
+  `pid` 存活（kill -0）；`/proc/<pid>/oom_score_adj == -1000`；
+  `VmRSS >= 4*held - 4096` kB（约4KB/页，仅允许极小 slack；被 swap 超~1MB 即 fail）；
+  无重复/旧 memhold 实例；memhold 二进制 sha 已在上一步核对。
+- cgroup root memcg（`5:memory:/`）；wmem/rmem_max 可读；RLIMIT_NOFILE>=4096
+  （设备 32768）、RLIMIT_MEMLOCK>=64KiB（设备 64MB）；`/proc/swaps` 若 EACCES 记录，
+  同时记录 `/proc/meminfo` SwapTotal/SwapFree（设备有 zram swap）；streamtest
+  实测 sndbuf≥16MiB；RLIMIT_MEMLOCK/ mlock VmLck 期望 ≥36 kB（10 pages=40960B）。
+- 不满足任何一项 → 停，不启动 gl；按上方调整/等待/重启（仅新 fresh-boot 预检），
+  不硬跑。
+
+## 1/2. 启动 host 实时捕获与 READY 握手
 
 ```bash
 python3 scripts/device-capture.py HJS5T18A24021273 \
@@ -87,6 +144,15 @@ head -1 work/logs/dev-v8-full-r6.raw | grep -q "CAPTURE-READY" && echo READY_OK 
 ```
 
 `READY_MISSING` ⇒ 不启动 gl；停 capture，排查后重来。
+
+### 2.5 启动 gl 前最后一次只读复核（capture 已 READY；仍不得启动 gl 之后发命令）
+
+```bash
+# MH_PID 取自 memhold-r6.log 的 MEMHOLD pid=<N>（宿主解析并填字面值）
+timeout 8 adb -s HJS5T18A24021273 shell 'kill -0 <MH_PID> && echo MH_ALIVE || echo MH_DEAD; cat /proc/<MH_PID>/oom_score_adj 2>&1; grep VmRSS /proc/<MH_PID>/status 2>&1; grep -m1 "pages free" /proc/zoneinfo; grep -m1 "nr_free_cma" /proc/zoneinfo; grep -m1 "nr_highatomic" /proc/zoneinfo; cat /proc/uptime'
+# 要求 MH_ALIVE、oom_score_adj==-1000、VmRSS>=4*held-4096 kB、free_p∈[130000,210000]、
+# cma<=8192、hh=0；否则停 capture，不启动 gl。
+```
 
 ## 3. 启动 gl（运行期最后一条设备命令）
 
@@ -127,6 +193,8 @@ host 日志同时出现：
 - `B_PROOF_MARKER stage=1 uid=0 euid=0`
 - `r6-post: ... skbuff_delta=(0,0) dma4k_delta=(0,0) pcp0=X->pcp1=X+1 (want +1)
   ... guard=ok`
+- memhold 仍是运行中进程（PID 记录于 `memhold-r6.log`）；成功即停时**不 kill B/父，
+  也不强制 kill memhold**（保持原样；记录其 PID 供后续）。
 - `[capture] r6 stream: len=36544 peek=36544 valid=1 slide=... 2MB_aligned=1`
 - 以及 `r6-drain: confirmed_empty=1`（Phase 2a 与 final 两行）与 `seeded=8`
 - 无 panic/重启/ADB 断连
