@@ -502,7 +502,8 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
 - 新的 R6 全局数组（R6 下不分配旧 `spray_sockets[2][512]`，避免 fd 爆炸）：
   * `r6_warm[8][2]`（AF_UNIX SOCK_DGRAM，SO_SNDBUF=8MiB）：pair0 为 keep，pair1..7 为
     discard；
-  * `r6_seed[2]`, `r6_seeddummy[2]`（AF_UNIX SOCK_DGRAM）——dma4k seed 对象；
+  * `r6_seed[2]`, `r6_seeddummy[2]`（AF_UNIX SOCK_DGRAM，**同样 setsockopt
+    SO_SNDBUF=8MiB 并 getsockopt 验证发送端返回 sk_sndbuf≥16MiB**）——dma4k seed 对象；
   * `r6_drain[D][2]`（AF_UNIX SOCK_DGRAM，SO_SNDBUF=8MiB，D 动态≤128）；
   * `r6_cap[2]`（AF_UNIX SOCK_STREAM，SO_SNDBUF/SO_RCVBUF=8MiB）。
   每对 setsockopt 后 getsockopt 验证返回 ≥阈值（SNDBUF 回报 sk_sndbuf），失败 abort。
@@ -517,8 +518,10 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
     discard 各 socket 队列量按保守 truesize≤1024B（128B dgram 实测估约832B）检查
     ≤ sk_sndbuf-余量（N≈69k 时 keep≈8.6k、每 discard≈8.6k，8.6k*1024≈8.8MiB <16MiB）。
   * 目标公式（计入预暖自身占用约0.205页/条≈0.234页/free object，及可见 free 的
-    CPU-partial 隐藏余量：skbuff cpu_partial=13 + 当前 cpu slab ≤~38 objects，
-    另加4096条消息裕量覆盖 background/对齐）：
+    CPU-partial/current-slab 隐藏余量：skbuff `cpu_partial=13` 按 insertion pobjects
+    计（≈1/frozen slab），最多14个 frozen slabs，每 slab 可藏~22 free objects，加
+    current slab ~22，hidden ≤~330 objects；+4096条消息裕量≈3584 discard frees
+    覆盖该隐藏量与 background。运行时按 slabinfo 的 objperslab 记录/校验）：
     ```
     target_skb = ceil(max(0, F_init - 2*C_est + 16384) / 1.30)
     N          = ceil(target_skb * 8 / 7) + 4096       (exact integer)
@@ -571,16 +574,20 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
    - **缓冲预触/锁页**：`r6_cap_payload` 在泄漏得到 S 后即由 `gl_build_page_compact`
      写入模板（此后 step0 **不再 memset**，避免擦除模板）；step0 只对其调用
      `mlock(r6_cap_payload,36544)` 并检查返回0（mlock 自身会 fault 页面但不改内容）。
-     `r6_peek_buf`(36544)、`r6_drain_payload`(3776) 用相同内容预触（prefault，不
-     mlock；peek 在 walk 后 S 已持有，不缺页也可）；确保 close→send 的
-     `copy_from_user` 无 minor fault。precheck 读取/上调 RLIMIT_MEMLOCK，要求
-     `cur/hard ≥ 64KiB`（9页 mlocked），失败 abort；QEMU/设备记录 `/proc/self/status
-     VmLck` 覆盖 ≥36864B。
-   - **warm r6_cap**：在 baseline 前用 `r6_cap` 做一次小 stream send+recv 并清空队列，
-     预热 SELinux `security_socket_sendmsg` AVC 缓存/文件/socket 路径；本进程不发送
+     `r6_drain_payload`(3776) 也预填并 `mlock`（长 scratch/drain 阶段可能被 swap，
+     Phase1/2 的 copy_from_user 缺页会扰动 PCP/A）；`r6_cap_payload` 同时复用为
+     probe 后 MSG_PEEK 的读取缓冲（已 mlock；不再另设 `r6_peek_buf`）。模板在 leak
+     后已由 `gl_build_page_compact` 写入 `r6_cap_payload`（resident），step0 的 mlock
+     不改内容；precheck 读取/上调 RLIMIT_MEMLOCK，要求 `cur/hard ≥ 64KiB`
+     （36544+3776≈10页≈40KiB mlocked），失败 abort；QEMU/设备记录 VmLck 覆盖
+     ≥40960B。
+   - **warm r6_cap**：在 seed/prewarm 基线之前用 `r6_cap` 做一次 **≤1KiB** 小 stream
+     send+recv 并清空队列（避免 alloc 4k/seed slab），预热 SELinux
+     `security_socket_sendmsg` AVC 缓存/文件/socket 路径；本进程不发送
      SCM_RIGHTS（但 `unix_tot_inflight` 是系统全局计数，其他进程可能有 inflight fds；
-     `wait_for_unix_gc()` 仍可能触发同步 unix_gc，列为 §11 residual；它不分配 buddy
-     order>0 页，但可能引入时延/PCP? 不占 PCP；仅延长窗口）。
+     `wait_for_unix_gc()` 仍可能触发同步 unix_gc，在我们的 CPU2 上下文释放 garbage
+     UNIX skbs，可能回吐 slab/PCP 页并生成 order≥3 块/改变 PCP；列为 §11.8 residual，
+     实施期在 precheck 记录/日志）。
    - 校验 CPU2 `pagesets.batch > 8`（§2.3；设备63，QEMU≤31）、`pagesets.high` 已解析；若否 abort。
 1. **O_PATH guards（A 与 K2 所有 memfd 的 dentry/inode + filp slab 保护）**：
    - kill A 之前对 `/proc/<A>/mem` 做 `open(O_PATH|O_CLOEXEC)` 得 `g_r6_a_path_fd`；
@@ -644,9 +651,10 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
    （F0=预暖后、scratch 前 zoneinfo free_p，与 §3.2 M_bound 同一公式；每条消息 ≤1 页
    buddy，含 skbuff/碎片/PCP 余量4096）；`per_sock_cap = floor((getsockopt(SO_SNDBUF)-1)
    /GL_R6_DRAIN_TRUESIZE)-8`，`GL_R6_DRAIN_TRUESIZE=5120`；
-   `D=clamp(ceil(maxmsgs/per_sock_cap), 16, 128)`；若 `ceil(...) > 128` → abort
-   （QEMU 需 glshape）；并校验 `D*per_sock_cap ≥ maxmsgs + 4096`（覆盖 Phase2/final
-   confirmation 的消息配额裕量）；创建后逐个校验 SO_SNDBUF/getsockopt，失败 abort。
+   `D=clamp(ceil((maxmsgs+4096)/per_sock_cap), 16, 128)`；若 `ceil((maxmsgs+4096)
+   /per_sock_cap) > 128` → abort（QEMU 需 glshape）；并校验
+   `D*per_sock_cap ≥ maxmsgs + 4096`（覆盖 Phase2/final confirmation 的消息配额
+   裕量）；创建后逐个校验 SO_SNDBUF/getsockopt，失败 abort。
    drain 发送严格按 **socket 0,1,...,D-1 循环、每轮每 socket 1 条**（返回必须恰3776）。
 6. **Phase 1 drain**（§3.2，target slab 仍 FULL）：发送/监控/abort 规则；每批读
    slabinfo/zoneinfo；累计 `drain_sent`。中途如 `A < A_FLOOR+512`、`hh_p != hh0`
@@ -828,7 +836,8 @@ scratch 后剩余 free 上界 ≈ F_after - 2*C_des ≈ 43279 页
 M_bound = max(0,F_after-2*C_des)+4096 = 47375 条 drain 消息
 prewarm 校验门槛 = max(0,F_after-2*C_des+2048)+8192 = 53519 ≤ target_skb (margin3254)
 per_sock_cap = floor((16777216-1)/5120)-8 = 3268
-D = clamp(ceil(47375/3268)=ceil14.50=15, 16, 129) = 16（容量52288 ≥ 47375+4096）
+D = clamp(ceil((47375+4096)/3268)=ceil(51471/3268)=ceil15.75=16, 16, 128) = 16
+D*per_sock_cap = 52288 ≥ 51471
 ```
 （`F_init` 指预暖前 zoneinfo free_p；预暖后按实测 F_after/A0 重新校验上述不等式，
 不满足则 abort，不再尝试“多轮补预暖”。）
@@ -867,17 +876,21 @@ QEMU（glmatch + `glshape=1` 内存塑形，把 free_p 控制在设备量级 ~11
    exec `/exploit` 前执行（root）：
    * `setrlimit(RLIMIT_NOFILE,8192)`、`setrlimit(RLIMIT_MEMLOCK,1MiB)`（或硬上限）；
    * 写 `/proc/sys/net/core/wmem_max`/`rmem_max`=8388608；
-   * 写 `/proc/sys/vm/min_free_kbytes`=9078、`extra_free_kbytes`=27852；随后读
-     /proc/zoneinfo 得 managed/min/low，写 `watermark_scale_factor` 迭代≤6次
-     使 QEMU low 落在设备 ~10668±128（记录每次值；QEMU managed 与设备不同，只要求
-     low/profile 近似，hh0=0、max_hh 取实际 managed 计算；不伪造 hidhatomic）；
+   * 写 `/proc/sys/vm/min_free_kbytes`=9078、`extra_free_kbytes`=27852；若这些
+     sysctl 文件不存在/写失败则 abort 该 run（不静默继续）。随后读 /proc/zoneinfo
+     得 managed/min/low，按 low 与目标10668 的差动态计算并写
+     `watermark_scale_factor`（允许范围1..1000，迭代直到 |low-10668|≤128；按
+     managed*scale/10000 步进，记录每次值；QEMU managed 与设备不同，只要求
+     low/profile 近似，hh0=0、max_hh 取实际 managed 计算；不伪造 highatomic）；
    * 打印 `[qemu-init] glmatch: wmem=... rmem=... min_free=... extra=...
      scale=... low=... high=... managed=... `；
    * 如 `glshape=1`：fork helper 子进程，写 `/proc/self/oom_score_adj=-1000`，
      mmap/touch 匿名页并按 zoneinfo 读到 free_p≈设备量级 ~117k 页后 pause，经 pipe
      通知 parent ready；parent exec `/exploit`；打印 `[qemu-init] glshape: free=<p>
-     managed=<p>`。记录实际 QEMU `-m`（建议1536）与 host 可用内存；helper 不得被
-     OOM kill（若被 kill 则 abort run）。
+     managed=<p>`。记录实际 QEMU `-m`（建议1536/2048，以 guest free 扣除 helper 与
+     exploit scratch/drain/prewarm 后仍有 ≥100MiB headroom 为准）与 host 可用内存；
+     helper 不得被 OOM kill（若被 kill 则 abort run）；oom_score_adj 只保护 helper，
+     exploit 内存预算仍需按 §7 公式满足。
    * QEMU config divergence（§0.2）：local QEMU kernel 无 HARMONY/AQ、无
      COMPACTION_PROACTIVE/HW_PROACTIVE_COMPACT，batch≤31；计划与代码必须支持动态
      B>8，并在 §9.5/§11 明确 QEMU 不验证 proactive/HARMONY free-capture 路径。
@@ -894,6 +907,8 @@ QEMU（glmatch + `glshape=1` 内存塑形，把 free_p 控制在设备量级 ~11
      stage=1 uid=0 euid=0`；`HKIP-PID0-VERIFY PASS`；write2/3 rc=0；无 panic；second
      burst skipped；`/proc/self/status VmLck` 覆盖 payload。
    - 至少记录一次 normal capture 的 `hit`/peek 行为（stream 单 skb 直接 peek）。
+   - 记录 QEMU 的 `pcp0`/`pageset.high`；若 basic run 因 `pcp0>high-2` 安全 abort，
+     记录原因与次数（允许在分析后重跑，最多3次；持续失败则需方案调整）。
 3. **强制 fail-closed 测试**（GDB 或诊断 hooks，仅 QEMU）：
    - **H 强制**：在最终 baseline 后、close 前 GDB 将 S 的 pageblock bitmap 改为
      HIGHATOMIC（不改 hh；验证靠 PCP Δ + slabinfo）→ 预期 close 后 S 进 H 链表、
@@ -940,6 +955,12 @@ QEMU（glmatch + `glshape=1` 内存塑形，把 free_p 控制在设备量级 ~11
 
 - 新 `handoff/RUNBOOK-R6.md`、日志 `/data/local/tmp/gl-full-r6.log`、
   `work/logs/dev-v8-full-r6.*`；旧日志保留。
+- **上真机前强制项目决策门（未完成不得执行 device run）**：QEMU 不能编译/复现设备
+  proactive compaction / HARMONY `compaction_capture` 路径（§0.2）；§11.1-11.3/11.8
+  的 background S-identity/alias 残余可能造成 walk-on-stale panic，且无 pfn/内容
+  读回接口可做 pre-walk S-identity 证明。必须在 RUNBOOK/交付记录中取得项目/用户
+  对该残余风险的明确签署（或先重建 `BUILD_WITH_AQ=true` 的 QEMU kernel、重验全部
+  QEMU 偏移/目标/回归后，改由 QEMU 覆盖；两种路径二选一，不得默认跳过）。
 - 只读预检（同 R5 + 新增；要求 **fresh-boot/空闲**：A0_req=device 当前约 8.2万页≈330MB
   可分配空闲；若历史高占用导致 A0<A0_req，不启动 exploitable，等空闲/重启后再跑）：
   * boot_id/uptime/boot reason/无残留 marker/proof；USB serial `HJS5T18A24021273`；
@@ -958,7 +979,8 @@ QEMU（glmatch + `glshape=1` 内存塑形，把 free_p 控制在设备量级 ~11
     的 sleep 子进程）做 `open(/proc/<child>/mem,O_PATH)` 与 `fstat` 比对 memfd/
     O_PATH 的 st_dev/st_ino 一致；失败则不启动 gl。
   * **SO_SNDBUF 能力**：在设备上创建 AF_UNIX socket，setsockopt(SO_SNDBUF,8MiB)
-    后 getsockopt 必须回报 ≥8MiB（sk_sndbuf≥16MiB）；stream pair 上试发36544字节
+    后 getsockopt 必须回报 **≥16MiB**（getsockopt 返回 sk_sndbuf，要求
+    sk_sndbuf≥2*(36544+64)）；stream pair 上试发36544字节
     再 recv 校验（或用现有 streamtest 等价物）成功。
   * `/data/local/tmp` 可写；loadavg 记录；fresh-boot/空闲门槛见上。
 - 启动/READY/capture 纪律同 R5：仅 USB；运行期间不轮询设备 /proc、不额外 adb shell，
@@ -1009,7 +1031,20 @@ QEMU（glmatch + `glshape=1` 内存塑形，把 free_p 控制在设备量级 ~11
    `fstat` 验证已覆盖我们的 filp/dentry/inode/fsec slab，但不能覆盖无关背景对象。
 7. **设备权限**：AF_UNIX stream 与 `/proc/self/mem` O_PATH 已测；针对 **非 self** 子
    `/proc/<pid>/mem` 的 O_PATH 打开需 uid/模式（与现有 open_mem 同 uid；实施时在
-   QEMU/device 预检验证；失败则 abort）。
+   QEMU/device 预检验证；失败则 abort）。O_PATH `fstat` 只验证同一 inode（非同一
+   dentry 实例），proc pid mem inode 唯一对应 pid，实际足够但记录该限制。
+8. **系统全局 unix_gc**：`unix_tot_inflight` 是全局计数；若其他进程 inflight fds
+   >16000，capture `send()` 内 `wait_for_unix_gc()` 可能在本任务 CPU2 上下文运行
+   `unix_gc()`，释放 garbage UNIX skbs，可能回吐 slab/PCP 页、生成 order≥3 块或改变
+   PCP。无法从本进程读取/控制全局计数；precheck/日志记录该可能性；列为残余。
+9. **`pcp0 > pageset.high - 2` 安全 false abort**：final confirmation 的 fallback
+   order-0 slab 分配可能 refill 抬升 pcp count，K2-f2 16 PGD frees 也可能留下
+   high-1；此时 exit(5) 安全但不成功。QEMU/设备记录其出现率；基本 run 若因此 abort
+   允许在同一 boot? 不，boot-once 尚未创建；安全 abort 后可按 RUNBOOK 记录并在
+   设备/host 稳定后**有限次重试**（每次独立 boot_id/日志），若持续发生则重新分析
+   并在计划中引入专门的非分配 PCP drain 方案。
+10. **精确 mm guard 与 background**：baseline 后任何 background mm_struct slab
+   alloc/discard 会使精确差失败（安全 abort）；不会误放行 walk。
 ## 12. rev4 审查意见逐条闭合对照
 
 | 审查意见（rev4） | rev5 处理 |
@@ -1054,8 +1089,9 @@ QEMU（glmatch + `glshape=1` 内存塑形，把 free_p 控制在设备量级 ~11
 | Kernel P0-2：QEMU config 无 HARMONY/COMPACTION_PROACTIVE，不能验证设备 proactive 背景源 | §0.2 记录设备/QEMU config 差异（设备 defconfig AQ/proactive/HW_PROACTIVE on，设备 batch63；QEMU off）；设备 /proc/sys/vm 全 EACCES 无法读 compact_loop_allowed/proactiveness（源码默认15/0），列出 `should_wakeup_proactive_kcompactd` 触发条件与设备窗口可能 free>2*high；§9.4 明确 QEMU 只能验证通用背景噪声，§11 显式列为设备固有残余，上真机前项目明确接受，或重建 AQ QEMU 并重验全部布局 |
 | Kernel P0-3：S-identity/PCP mask/Δ alias 可 walk stale S panic | 继续撤回绝对证明；§11.1-11.3 明确 panic 残余，QEMU→device gate 加具体阈值（5次背景 run 0 panic；每次 abort 需可解释；强制测试0 panic；基本 run SUCCESS）；残余需项目接受（或 AQ QEMU 重建） |
 | Kernel P1-1：prewarm 依赖无 foreign CPU2 分配且可见 free 裕量小 | N slack 从 +512 改为 +4096（keep_count/discard_count 精确整数），明确 CPU-partial hidden~38 计算与 background；说明 foreign 分配可能造成 false abort/丢 free，后续 free 校验 fail-closed；recv 必须 MSG_DONTWAIT |
-| Kernel P1-2/3：seed dummy 断言不严；seed/dummy 在 prewarm 后可能缺 order3 | seed 组改为 8 dummy+seed+7 dummy（前后各≥8/7，任何 slab 的7个兄弟必为 live dummy，前提注释 background 稀释则校验 abort）；顺序改为 **先 seed/dummy（F4k==0 校验）→ 再 prewarm** |
-| Kernel P1-4：D clamp 与数值矛盾 | 明确 `D=clamp(ceil(...),16,128)` 并校验容量 `D*cap≥maxmsgs+4096`；§7 精确算 D=16（ceil=15 后 clamp） |
+| Kernel P1-2/3：seed dummy 断言不严；seed/dummy 在 prewarm 后可能缺 order3 | seed 组改为 8 dummy+seed+7 dummy，并加前导 pad `max(256, dma4k_num_objs+64)` 消耗 preexisting partial/free slab，使 seed 全落在我们 live dummy 组成的新 slab；SO_SNDBUF=8MiB+getsockopt≥16MiB on seed/dummy；顺序 **先 seed/dummy（F4k==0 校验）→ 再 prewarm** |
+| Kernel P1-4：D clamp 与数值矛盾 | `D=clamp(ceil((maxmsgs+4096)/per_sock_cap),16,128)` + `D*cap≥maxmsgs+4096` + `ceil((maxmsgs+4096)/cap)≤128`；§7 算 D=16（51471/3268=15.75 ceil16） |
+| Exec rev5.2 P0/P1：D 容量公式自相矛盾；seed sender buffer 未设；drain payload 未锁；pcp0 high；QEMU/proactive/预检细节 | 已修：D 公式；seed/dummy SO_SNDBUF 验证；mlock drain payload（总40KiB<64KiB）；pcp0 high 安全 abort 记录/有限重试 policy；unix_gc 全局列为 §11.8；O_PATH inode 限制 §11.7；warm cap ≤1KiB；glmatch scale 动态迭代/缺 sysctl abort；-m headroom 记录；设备 SO_SNDBUF 校验≥16MiB；step3b QEMU 强制测试 |
 | Kernel P1-5：mlock 预算/未 precheck；模板被 memset 擦除 | step0 改为只 `mlock(r6_cap_payload)` 不 memset（模板在 leak 后已建）；其他缓冲仅 prefault；precheck RLIMIT_MEMLOCK≥64KiB、记录 VmLck；设备硬门加入 |
 | Kernel P1-6：proactive sysctl 未 precheck | /proc/sys/vm 全 EACCES（本次 adb 只读验证），无法读取；在 §0.2/§11 记录源码默认值/触发条件与不可验证性，并列为上真机残余接受项 |
 | Kernel/Exec P1：step3b reset 假死/靠运气；未说明 disjoint | 明确 K2-a memfd 为 s=13..28，step3b 用 s=0..12,29..31 不重叠；要求 active drop≥8 且 mm `(ns,nobj)` 不变才停，≤16 次未检测即 abort；说明同步/额外引用情形 fail-closed |
