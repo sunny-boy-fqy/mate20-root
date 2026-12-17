@@ -178,9 +178,10 @@ G 包含：
 - **(G1)** `free_area[o].free_list[U/M/R]` 对全部 `o∈[3,10]` 为空（即 U/M/R 的
   order≥3 空闲块全空）；
 - **(G2)** `A ≥ A_FLOOR`（close 前最后一次运行时实测/推算）；
-- **(G3)** `skbuff_head_cache` 有足够 node-partial 空闲对象（预暖，覆盖最大排空消息数+裕量）；
-  `dma-kmalloc-4k` 不单独预暖：排空消息本身把它填满/持有，确认后通过**释放若干早期 drain
-  消息**得到 ≥2 个空闲对象（§5.4 step11），供 capture 的 head data/sk_buff 使用；
+- **(G3)** `skbuff_head_cache` 有足够 node-partial 空闲对象（一次性预暖，覆盖最大排空
+  消息数+裕量）；`dma-kmalloc-4k` 不单独预暖：排空消息本身把它填满/持有，最终
+  confirmation 后通过**释放专门预分配的8组 seed 消息（R=8，8个非空 order-3 slab）**
+  得到 ≥2 个空闲对象（§5.4 step11），供 capture 的 head data/sk_buff 使用；
 - **(G4)** `nr_highatomic == hh0`（自监控开始未变化；检测到变化即 abort）；
 - **(G5)** 目标 slab 具备既有 discard 条件（K2-f1 释放35邻对象使 target slab
   inuse=1/frozen，K2-f2 将其 unfreeze 到 node partial inuse=1，A 的 memfd 为最后引用；
