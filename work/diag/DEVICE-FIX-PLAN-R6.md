@@ -512,6 +512,9 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
    floor((getsockopt(SO_SNDBUF)-1)/GL_R6_DRAIN_TRUESIZE)-8`，
    `GL_R6_DRAIN_TRUESIZE=5120`；`D=clamp(ceil(maxmsgs/per_sock_cap),16,128)`；
    创建后逐个 setsockopt+getsockopt 校验，失败 abort。
+   同时创建 **2 个 keep 管道** `pipe2(O_CLOEXEC)` 并 `fcntl(F_SETPIPE_SZ, 1MiB)`
+   （若 F_SETPIPE_SZ 返回更小容量记录实际 buffers；确保总容量 ≥ `pcp_high_max+64`
+   页），其 `pipe->bufs` 数组与文件对象在排空前分配完毕；供 step8 的 PCP 调整使用。
 6. **Phase 1 drain**（§3.2，target slab 仍 FULL）：发送/监控/abort 规则；每批读
    slabinfo/zoneinfo；累计 `drain_sent`。中途如 `A < A_FLOOR+512` 或 skbuff free<512
    → abort。当 `F4k>0` 时停止 Phase 1（此时 UMR order≥3 已空；target slab 仍 FULL）。
@@ -536,12 +539,14 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
    - dma-kmalloc-4k `F4k > 0`；
    - `hh_p == hh0`。
    - **PCP 余量调整（为 K2-f2 的 16 个 PGD 页做准备）**：读 zoneinfo CPU2 count；
-     若 `pcp2 > high - 20`，在 CPU2 上分配少量 order-0 keep 页（pipe write 1 页，
-     `GFP_HIGHUSER|ACCOUNT` order0 fastpath），边分配边重读直到 `pcp2 ≤ high - 20`；
-     因此时 U/M/R order≥3 已空，order-0 请求只会从 PCP/低阶块取页，**不可能分配/创建
-     order≥3 块**；若分配失败或 A 跌破门槛则 abort。调整后重新读一次 slabinfo 确认
-     `F4k>0`、dma4k 无新 slab（keep 页走 pipe 缓存不影响 dma4k），并重读 zoneinfo 固化
-     调整后的 pcp2。
+     若 `pcp2 > high - 20`，向 **预先创建好** 的管道（在 Phase 1 之前用
+     `pipe2` + `fcntl(F_SETPIPE_SZ,1MiB)` 准备好的若干管道，缓冲数组已分配，每管
+     256 页容量）逐页 `write(4096)`，每次 `alloc_page(GFP_HIGHUSER|ACCOUNT)` order0
+     fastpath，边写边重读直到 `pcp2 ≤ high - 20`；因此时 U/M/R order≥3 已空，
+     order-0 请求只会从 PCP/低阶块（≤order2）取页，**不可能分配/创建 order≥3 块**；
+     若分配失败、A 跌破 `A_FLOOR+256` 或管道容量不足则 abort。调整后重读 zoneinfo
+     复核 pcp2 与 A，并重读 slabinfo 确认 `F4k>0`、dma4k/skbuff 无新 slab（keep 页
+     不动这两个 cache）。
 9. **K2-f2（close 16 ballast memfds → unfreeze target slab）**：
    逐个 close 16 个 `drain_fds[k]`；要求 16 个都成功。它们各释放一个 ballast mm_struct
    对象（同 slab 仍35个 live 对象）和16个 PGD order-0 页进 CPU2 PCP；因为
