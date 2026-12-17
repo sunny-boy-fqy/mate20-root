@@ -14,8 +14,10 @@
 ⇒ **waiter 深度 = 0xa0 + 0x220 − 0xd0 = E−0x1f0**
 （审查者给的 "do_futex 0x60" 只算了第一个 `stp`，漏掉 `sub sp,#0x1c0`；实际 0x220。）
 
-交叉参考：`exploit/include/geom.h` 里此前记录的真机值是 **E−0x1d0**，与本次静态 0x1f0 差 0x20
-（差 1/3 个 waiter，可能是不同内联副本/prio 槽 vs waiter 起点，未定论——这正是不能硬编码的理由）。
+交叉参考：`exploit/include/geom.h` 里此前写的 **E−0x1d0** 是 **HLK-AL00 参考值**
+（xiaobright/ghostlock-hlk-al00），不是 HMA-AL00 的实测；与本次 HMA Image-hma 静态值
+E−0x1f0 的 0x20 差异不构成“HMA 运行时偏 0x20”的证据。HMA 的静态值为 E−0x1f0；该值也未经
+运行中 HMA 动态实测。不要用 0x1d0 反推修改 `GL_WAITER_OFF`（现为 0x58）。
 
 ## 2. ioctl 载体侧：1288 字节 copy 落点
 

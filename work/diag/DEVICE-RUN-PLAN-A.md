@@ -246,3 +246,166 @@ adb shell 'cd /data/local/tmp && ./gl 0xffffffc000000000 0xffffffc080000000'
 > **零符号设备二进制的口径**：`dev-unix-nosym` / `dev-nosym` / `dsym` / `devprobe`
 > 四个的 `strings|grep -cE '^/proc/kallsyms|^/syms.txt'` 均为 0；`ghostlock-dev` 是
 > 带 kallsyms 符号源的调试变体（recipe 未定义 `-DGL_NO_KALLSYMS`），**不计入零符号口径**。
+
+## 0.10 2026-12-16：S2-free 叶子清零 HKIP 绕过（QEMU 通过；设备仍未执行）
+
+- 新设备目标 `exploit/build/ghostlock-dev-unix-null` 已按 v6 方案编译（无 S2/
+  byte-write；`GL_HKIP_PID_ZERO_COLLAT`；设备常量 0x7a8/0x7b0/0x328/0x5f8、
+  mcast 0x58/0x108、AF_UNIX、零符号源保留），**尚未上真机**。
+- QEMU 设备形态正向通过：`work/logs/scap-null-r7.log`（`DRAIN-CAPTURE-OK 2MB_aligned=1`
+  → `HKIP-PID0-VERIFY PASS`（BEFORE=pid 小端 / AFTER=00000000）→ `write2/3 rc=0/0`
+  → `[proof] hkip-gate open(/proc/self/stat)=4` → `MARK_UID0 uid=0 euid=0`
+  → `[proof] wrote path#0` → child status Uid/CapEff → `CLEANUP(bootid-restore)` park；
+  无 panic/`UID root escalation!`/`hkip bit`/`[s2]`）。
+- QEMU 真 HKIP 负向通过：`work/logs/scap-null-hkipneg-r1.log`（跳过清零写，B 带
+  init_cred 但 pid 非 0 → `UID root escalation!` ×3，无 gate/MARK/proof，无 panic）。
+- 之前 §0.7 的「设备二进制无链写」只适用于旧目标（仍定义 `GL_S2_INTEGRATION`
+  且未定义 `GL_S2_ALLOW_BLIND_REDIRECT` 的 5 个目标）；新目标
+  `ghostlock-dev-unix-null` 不含 S2，链写恢复可达，但**是否能在真机通过仍需
+  G1（载体几何/SELinux setsockopt）、SELinux kernel SID 下 proof 通道、
+  `discard guard` 不可观测与 boot-once 清理等设备阶段门禁**。
+- 真机执行前仍需：`rm -f /data/local/tmp/.gl-boot-once`（持久分区标记跨重启）；
+  `--carrier-only`（现已移出 S2 宏）用同一 sha 预检且只看 copy 后的
+  `-1/EADDRNOTAVAIL`；成功判据必须同时有 `[proof] hkip-gate`（getuid=0；
+  QEMU 需 fd>=0，设备上 SELinux 允许在 HKIP 检查后返回 EACCES）、
+  `MARK_UID0 uid=0 euid=0`、`[proof] open`/`[proof] wrote`，且无
+  `UID root escalation!`。child status 的 `Uid/Gid/CapEff` 只作 cred 指针写入
+  的旁证（hkipneg 负向里 B 已被杀成 zombie 也显示同样 root creds，不能作为
+  “B 存活/HKIP 绕过”的证据）。不要只看父进程 `[gl] PROOF:`（父只读 `/` 与
+  `/tmp`）或 `/proc/*/stat` 的 Pid（来自 struct pid，不是 pid 槽）。
+
+## 0.11 2026-12-16：Groom 回收确定性修复（v8；QEMU 10/10；真机仍未执行）
+
+- **目的**：解决此前 QEMU 设备形态链 ~0.20 的回收瓶颈（目标页成员依赖对象
+  下标/slot、释放窗口被 slot 推导、post[35] 提前释放、spray 窗口有分配）。
+  方案经 `review-kernel`/`review-impl` 多轮独立审查，v8 两审 ACCEPT。
+- **实现摘要**：
+  * fixed-geom `pre_count=35`、删除 pad；目标 slab 成员按分配顺序释放
+    `pre[0..34]+post[0..34]`（跳过 A，保留 post[35] 与 B）；
+  * A-last：`/proc/A/mem` fail-closed；A 存活时释放 pre/post（CPU2 冻结），
+    16 次 ballast drain（ballast=1152/32 slabs，drain=16），kill A/wait/drop，
+    CPU2 `close(A memfd)` 作为最后 mmdrop → 目标 discard；close 后立即
+    `sendmmsg`，无 printf/sysfs/分配；
+  * ksnitch geometry/MemTotal 首次 setuid 前缓存；失败 attempt 清理 pile/arena；
+    `-1` 瞬态/-2/-3 终态；fixed 等待 1500s；B 失败立即清理并 abort；
+  * AF_UNIX 32448B = head 16KiB + frag 16KiB order-2；payload 在 offset0 与
+    16064 各构建 fake page；capture 对 head/frag 双候选逐候选比较 sent，
+    恰一个通过才采用，否则 fail-closed，并记录 `hit_copy`。
+- **QEMU 证据**：
+  * g4 中间基线：`work/logs/scap-null-g4-r1..r10.log`，全链 4/10；
+    guard ok 8/8，guard-ok 首写 panic 4/8，leak abort 2/10。
+  * v8 正向：`work/logs/scap-null-v8-r1..r10.log`，**10/10 全链成功**；
+    guard ok 10/10、leak abort 0/10、首写 panic 0/10；`hit_copy=frag` 5 次
+    （r1/r2/r3/r5/r10）、`head` 5 次（r4/r6/r7/r8/r9）；r5 attempt1→2 重试成功。
+    10 份日志均含 `DRAIN-CAPTURE-OK`、`HKIP-PID0-VERIFY PASS`、`write2/3 rc=0/0`、
+    `hkip-gate fd>=0 getuid=0`、`MARK_UID0 uid=0`、`[proof] wrote`、
+    `CLEANUP(bootid-restore)`，无 panic/escalation/`hkip bit`/`[s2]`。
+  * 负向：`work/logs/scap-null-v8-hkipneg-r1.log`（NEG-SKIP、escalation ×3、
+    无 gate/MARK/proof、无 panic）；`work/logs/scap-null-v8-neg-r1.log`
+    （capture→BEFORE mismatch FAIL→`CLEANUP(hkip-before-fail)`，无 gate/MARK/panic）。
+  * 构建：`ghostlock-scap-null`、`-hkipneg`、`-neg` 及 `ghostlock-dev-unix-null`
+    均按 v8 源码重建；旧目标编译通过；`verify-offsets.py` 110/110。
+- **仍需真机门禁（本轮未执行）**：G1 mcast 栈几何/SELinux setsockopt、
+  kernel SID proof 通道、`task->pid=0` 后 SIGKILL/OOM `do_exit` panic、
+  boot-once 清理、首次 `/proc/slabinfo` 读取权限；另注意 v8 残余：frag
+  order-2 失败→4×order0 回退不覆盖，以及目标页 discard 后物理 buddy 合并/
+  被偷走风险（v8 QEMU 首写 panic 0/10 但未证明消除）。
+
+## 0.12 2026-12-16：真机 v8 预检与 ADB offline 阻断（尚未执行任何设备写）
+
+- **执行前新增（经 review-kernel / review-impl 最终 ACCEPT）**：
+  * shared `B_PROOF_MARKER`：`struct shared_result` 新增
+    `kernel_proof_stage/uid/euid/gate_fd/gate_errno`；B 在 HKIP gate
+    （open `/proc/self/stat`，允许 EACCES）之后、MARK 之前写字段，最后
+    RELEASE 写 `stage=1`；父进程 shell SID 在 `state=2` 后 ACQUIRE 轮询 10s
+    并打印 `[gl] B_PROOF_MARKER ...`（超时打印 stage=0）。HKIP 在 gate 中杀 B
+    时 stage 保持 0。
+  * 设备目标 `ghostlock-dev-unix-null` 加 `-DGL_KS_WAIT_MS=3600000`
+    （设备 5.7GB H6 span，1h/子进程）；QEMU 仍 1500s。
+  * QEMU marker 回归：正向 3/3（`work/logs/scap-null-v9-r1..r3.log`）均
+    `B_PROOF_MARKER stage=1 uid=0 euid=0 gate_fd=4` 且全链成功；hkipneg
+    stage=0（无 stage1，B 被 gate HKIP 杀）；neg 无 marker、BEFORE mismatch
+    + CLEANUP；均无 panic。
+  * 新二进制 sha：
+    `ghostlock-dev-unix-null`=`e30ab4917b436ff1ae4f75b687b57a892bd5f7f7ad625109c4db8489d416bfe8`；
+    `ghostlock-scap-null`=`346e02312b476e1e5870f24d2231ffb252c5002cc86bea553cbc165e1b47b01e`；
+    `-hkipneg`=`ce700ce701a627e0878f2c6b31fc5517039049ac33fc1facd2fc898345ea3094`；
+    `-neg`=`9ae21d272089c22a814ae1fab5ac77098a8ba385cd90bd5796fca39ea937436c`。
+- **真机只读预检（已完成）**：
+  * ADB `192.168.1.4:5555`，HMA-AL00 / HWHMA，Android 10 build
+    HMA-AL00 10.1.0.163(C00E160R1P8)，Linux 4.14.116 #1 SMP PREEMPT
+    Wed Jan 24 01:16:33 CST 2024 aarch64；
+  * shell uid=2000 gid=2000，SELinux Enforcing shell 域；`/proc/slabinfo`
+    可读（mm_struct 896/36/8）；MemTotal≈5.74GB；boot_id
+    `549d7830-f0b9-4e07-9587-e8ed35f7e773`；
+  * `/dev/hwlog_exception`（crw-rw--w- root log）写入 open 成功；
+    同 uid peer `/proc/<pid>/mem` open 成功（MEM_OPEN_OK）；历史设备 seed fds
+    576/576；
+  * `/data/local/tmp` 无 `gl`、无 `.gl-boot-once`，`/tmp/.gl-boot-once` 不存在；
+  * `adb logcat -b kernel -d` 无输出、`adb shell dmesg` EPERM：kernel printk
+    不可从 shell 侧采集，设备证据靠 marker + adb 断连/重启/boot_id。
+- **阻断**：只读预检后、首次设备写入前，adb shell 挂起（>600s），随后
+  `adb devices` 显示 `192.168.1.4:5555 offline`，`ping` 100% 丢包；
+  `adb reconnect`/`disconnect+connect`/`kill-server+start-server` 均未恢复。
+  **尚未执行任何设备写**：未 rm 标记、未 push、未 chmod、未运行
+  carrier-only/full。待设备唤醒/无线 ADB 重连（或 USB ADB）后，按 §0.11/v2
+  计划：carrier-only 硬门（`RESULT=PASS`+`carrier_rc=-1/EADDRNOTAVAIL`+
+  `hwlog fd>=0`）→ 一次 full（`HKIP-PID0-VERIFY PASS`+`write2/3 rc=0/0`+
+  `B_PROOF_MARKER stage=1 uid=0 euid=0`+无断连/重启/panic；成功后不 kill
+  B/父、不 reboot、不清 boot-once、不重跑同 boot）。
+
+### 0.12.1 22:03 设备短暂在线：push + carrier-only PASS，随后再次 offline
+
+- 设备重新在线（同 boot：boot_id `549d7830-f0b9-4e07-9587-e8ed35f7e773`，
+  uptime 15260.66s）；只读重检 `MEM_OPEN_OK`、`HWLOG_OPEN_OK`。
+- 清理标记/proof 后 `adb push` 新设备二进制到 `/data/local/tmp/gl`，chmod 755；
+  主机/设备 sha256 均为
+  `e30ab4917b436ff1ae4f75b687b57a892bd5f7f7ad625109c4db8489d416bfe8`。
+- carrier-only 后台运行并读取日志（完整记录见
+  `work/logs/dev-v8-carrier-r1.log`）：
+  * `hwlog fd=3`
+  * `carrier landed on tid 21102 (carrier_rc=-1 errno=99)`
+  * `RESULT=PASS ... carrier_rc=-1 carrier_errno=99 (Cannot assign requested address)`
+  * 明确 `no sched_setattr -> the PI walk is NOT triggered and no kernel object is written`
+  * 实际进程：`21100 sh -c ...`、`21101 gl ... --carrier-only`；waiter tid 21102。
+- 读取日志后、确认/清理 carrier 进程之前，ADB 再次 offline（5555 端口连接被拒绝；
+  reconnect 失败）。**尚未确认 kill/进程消失；full-chain 尚未执行**。
+  下次重连后先核对 boot_id/uptime（判断是否重启）与 carrier 进程/标记状态，
+  再决定是否沿用“不 kill carrier-only、直接 full”或先清理；full 仍为单次尝试。
+
+### 0.12.2 2026-12-17：r1 full 尝试 → kernel panic；日志丢失；r2 修复方案
+
+- 设备经 USB adb 上线（serial `HJS5T18A24021273`，boot_id `af6a1f7a-3eb1-4157-8ab5-e232b8444bfb`，
+  uptime 4948s）；`/data/local/tmp/gl` sha256 `e30ab…`（`ghostlock-dev-unix-null`）核对一致。
+- 17:44:36 启动唯一一次 full（实际命令含 `nohup`、无 `setsid`；`&` 把 `cd && rm && nohup ./gl`
+  整串放入异步子壳；启动 adb shell 阻塞 94s 到 17:46:10 返回）。
+- 17:46:15 adb 无设备；17:46:26 `persist.sys.boot.reason.history` 记录
+  `kernel_panic,fatal_exception`；`sys.resettype=abnormal:AP_S_PANIC`；
+  新 boot_id `d7a9ef4d-786d-48da-809a-8da1e8a2613a`（内核约 17:46:22 启动）。
+- 设备日志 `/data/local/tmp/full-v8-r1.log`：size 6289、mtime 17:45:55.98，panic 后**全零**
+  （f2fs checkpoint 未含数据页）；主机未启用实时捕获；重启后无 boot-once/proof、无 gl 进程。
+- 结论：单次 full 尝试触发 kernel panic，无提权成功证据。两审查员复核：最可能 panic 点为首次
+  PI walk；首要根因候选为**回收 miss / 目标页不是我们那页**（设备 `/proc/slabinfo` 可读但
+  `/sys/kernel/slab/*` 被拒，旧 guard FAIL-OPEN），mcast 栈几何（D_c=0x248/D_W=0x1f0/off=0x58）
+  静态自洽、为次级。
+- 修复方案与实施记录见 `work/diag/DEVICE-FIX-PLAN-R2.md`。**旧 §0.10/0.11 中“设备读不到
+  slabinfo / guard 不可观测、失败即 panic”的段落已过时**：`/proc/slabinfo` 可读，回退后设备
+  guard 可 fail-closed。
+
+### 0.12.3 2026-12-17 19:05：r2 真机（带捕获+guard）→ clean failure `ABORT-NO-DISCARD`
+
+- 按 `handoff/RUNBOOK-R2.md` 执行：push `ghostlock-dev-unix-null` `a8c7e28e…` 到
+  `/data/local/tmp/gl`（核对一致）；`/data/local/tmp/gl-full-r2.log` 建 0 字节；
+  host capture（`scripts/device-capture.py`）启动；READY 握手 OK（READY 为 raw 第 1 行）；
+  19:05:58 以 `cd /data/local/tmp || exit 1; setsid ./gl 0xffffffc000000000 0xffffffc080000000
+  </dev/null >>/data/local/tmp/gl-full-r2.log 2>&1 &` 启动；运行期未发设备命令。
+- 结果：+65.2s `[groom] ABORT-NO-DISCARD`（guard=0：mm slabs 239→239），exit(3)；
+  无 panic/重启（boot_id 仍 `d7a9ef4d…`），无成功标记，无残留 gl。raw 7516B 与设备日志
+  BYTE_IDENTICAL（`work/tmp/devpull/full-v8-r2.devicefile`）。
+- 关键日志：`[reclaim] tmpfs mount failed (errno=2); using /tmp/xattrspray as-is`、
+  `[reclaim] spray armed=0`（无 tight spray/fixed window 行）；guard
+  `mm slabs 239 -> 239 ok=0`、`total_objects 2876 -> 2876 objects 2800 -> 2704`；
+  blanket release 后 `after spray: total_objects=2336 slabs=200`。
+- 根因与 R3 修复方案：`work/diag/DEVICE-FIX-PLAN-R3.md`（A: FORCE_UNIX 下 spray arming
+  不依赖 xattr 目录；B: A 后立即 fork post 再释放 ksnitch go）。证据：`notes/EVIDENCE.md`
+  §九·三十四。

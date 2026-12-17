@@ -48,8 +48,13 @@ cat <<'TXT'
         slide from the fake-task sched_class capture, 6/6 derived addresses
         verified: work/logs/scapq-nosym-r2.log, scap-drain-r3.log
       -- the remaining blocker is DEVICE side --
-      G1 carrier: erec payload is 0x30 short of the waiter on the device;
-        mcast carrier integrated (GL_WAITER_OFF=0x98, margin only 0x10)
-      B: two-groom S2 placement + bytezero integration still in flight
+      G1 carrier: DEVICE geometry is mcast setsockopt(MCAST_*_SOURCE_GROUP)
+        with GL_WAITER_OFF=0x58 (D_c=0x248, D_W=0x1f0, margin 0x50), pinned by
+        _Static_assert + GL_DEVICE_BUILD/mcast #error gate
+      G2 HKIP: device needs task+0x5F8 zeroed; pipe-bufs (S2) route is
+        infeasible on the device (4 MiB pipe needs CAP_SYS_RESOURCE)
+        => device binaries compile-time fail-closed; NO device escalation
+        path exists yet (VMEMMAP_START/dmz/console-only all ruled out)
+      S2 placement + bytezero are QEMU-verified (s2v-r18, t2-full-r6)
         see work/diag/DEVICE-RUN-PLAN-A.md
 TXT
