@@ -177,15 +177,16 @@ G 包含：
   `dma-kmalloc-4k` 不单独预暖：排空消息本身把它填满/持有，确认后通过**释放若干早期 drain
   消息**得到 ≥4 个空闲对象（§3.2/§5.4 step9b），供 capture 的 head data/sk_buff 使用；
 - **(G4)** `nr_highatomic == hh0`（自监控开始未变化；检测到变化即 abort）；
-- **(G5)** 目标 slab 具备既有 discard 条件（K2-f 已把 target slab 放到 node partial
-  inuse=1，A 的 memfd 为最后引用；mm_struct guard 在 close 后复核）。
+- **(G5)** 目标 slab 具备既有 discard 条件（K2-f1 释放35邻对象使 target slab
+  inuse=1/frozen，K2-f2 将其 unfreeze 到 node partial inuse=1，A 的 memfd 为最后引用；
+  mm_struct guard 在 close 后复核）。
 
 ### 2.2 close(A) 之后的一次 stream 发送如何捕获 S
 
 close(A) 时（在 O_PATH dentry/inode 保护下，§5.4）：
 1. `__mmdrop` 先 `mm_free_pgd`：arm64 PGD 1 页 order-0 `free_page` → 进 **CPU2 当前 PCP**
    （若 CPU2 PCP `count < high`，不触发 `free_pcppages_bulk`；preclose 检查保证）；
-2. 然后 `free_mm` → `kmem_cache_free(mm_cachep, A_mm)`：K2-f 后 target slab 在 node partial
+2. 然后 `free_mm` → `kmem_cache_free(mm_cachep, A_mm)`：K2-f2 后 target slab 在 node partial
    inuse=1，最后一次 object free 触发 `discard_slab` → `__free_pages(S, order=3)`：
    - 因 (G1) 且 S 的 pageblock 非 H/ISO/CMA（§5.6），S 的 order-3 buddy 不可能是空闲
      order-3 block（同一 pageblock），故 S 不合并、保持 order-3，插入其迁移类型链表头。
@@ -226,20 +227,23 @@ close(A) 与 send 之间**不插入任何 syscall**。send 返回后（S 若正�
    - 若任一 cache 在 close→send 之间分配了新 slab（例如 free 对象耗尽），则它可能抢走 S
      （order1 slab 拆分 S 或 order3 slab 整块拿 S）→ 直接 abort。
    - 该检查也排除了 background 在此时刻对该两 cache 新建 slab 的干扰（False abort 安全）。
-3. **CPU2 PCP count 精确 Δ=+1**：
-   preclose（最后一次确认后）读到的 CPU2 `pagesets.count` 记为 `pcp0`；发送后读数为 `pcp1`；
-   要求 `pcp1 == pcp0 + 1`。
-   - **正常路径**：只发生 close 里 `pgd_free` 的 1 个 order-0 页进 CPU2 PCP（+1）；
-     其余分配都来自 slab 空闲对象（不动 PCP）与 order-3 buddy（不动 PCP）。
+3. **CPU2 PCP count 精确 Δ=+17**：
+   baseline `pcp0` 是在 K2-f2 之前、最后一次 zoneinfo 读取时固化的 CPU2
+   `pagesets.count`；之后到发送完成只有 K2-f2（16 次 ballast memfd close，释放 16 个
+   PGD order-0 页进 CPU2 PCP，+16）、close(A)（释放 A 的 PGD order-0 页，+1）、
+   以及 capture send。要求 sender 后 CPU2 `pcp1 == pcp0 + 17`。
+   - **正常路径**：16+1 个 order-0 PGD 页各使 PCP count +1；K2-f2 的球对象释放不产生
+     PCP/buddy 页；capture 的 head sk_buff/dma4k 来自播种空闲对象（不动 PCP），frag
+     order-3 成功（order>0 不动 PCP）。故正常 = +17。
    - **H / ISOLATE / S 未释放 / 竞争块导致 frag order-3 未拿到 S**：frag 回退 8×order-0，
      每次 `alloc_page` 从 CPU2 PCP 的 U 链表取页（-1）或 refill 一次 `batch=63`；
-     因此 PCP 总 count 变化 `= +1 - 8 + 63k`（k≥0，buddy refill）或 `+1-8`
-     （不 refill）≡ 56 (mod 63)，**绝不可能等于 +1**（无 refill k 时 -7；refill k≥1 时
-     +56+63(k-1)）。若回退分配失败，send 直接返回 ENOBUFS（见 §2.4）。
-   - **dma-kmalloc-4k/skbuff 新 slab 抢 S**：已由检查 2 捕获，且即使漏过也会走回退改变 PCP。
-   - **PGD 被批量 drain**：preclose 保证 CPU2 `count ≤ high - 32`，close +1 不会触发
-     `free_pcppages_bulk`；若 background 恰在窗口内改变了 CPU2 PCP（drain/分配），
-     检查失败 → abort（安全）。
+     PCP 总变化 `= 17 - 8 + 63k = 9 + 63k`（k≥0），mod 63 为 9，**绝不可能等于 17**。
+     若回退分配失败，send 直接返回 ENOBUFS（§2.4）。
+   - **dma-kmalloc-4k/skbuff 新 slab 抢 S**：由检查 2 捕获；即使漏过也通常落入回退改变 PCP。
+   - **PCP 批量 drain**：K2-f2 前 PCP adjustment 保证 `pcp0 ≤ high - 20`，故 +16 不触发
+     `free_pcppages_bulk`；close A 的 +1 亦不会（+17 ≤ high-3）。若 background 在
+     K2-f2→send 窗口改变了 CPU2 PCP（分配/释放/bulk drain），`pcp1 != pcp0+17` →
+     abort（安全）。
 4. **`nr_highatomic` 不变**：`post.hh_p == pre.hh_p`（自开始监控值；防止窗口内 H 预留）。
 5. **dma-kmalloc-4k 确认证据仍在**：最终确认时观测到的 fallback（min-order）slab 数
    `F4k=(8*num_slabs-num_objs)/7 > 0` 仍成立（确认 slab 的对象被 drain 消息持有不会消失）；
@@ -437,6 +441,10 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
 - `GL_R6_USE_PROC_SLABINFO`：R6 下 **device 与 QEMU 一律使用 /proc/slabinfo 解析**
   （64KiB 静态缓冲实测足够；cached fd 在首次需要前打开并预读一次，后续 lseek+read 复用）；
   保留 sysfs 路径仅给非 R6 旧目标。
+- `/proc/zoneinfo` 同样用 R6 专用 cached fd + 静态64KiB缓冲：首次完整读取到 EOF（让
+  seq_file 的 `m->buf` 分配/扩容完成），之后只 `lseek(0)+read` 复用，不在 close 前
+  关键阶段 open/分配；解析 `pages free/min/low/high/managed/nr_highatomic/nr_free_cma/
+  protection` 与每个 CPU 的 `pagesets count/high/batch`、`vm stats threshold`。
 
 ### 5.2 填空 socket/缓存与软件状态（socket 创建可在早期；预暖在 fixed window 内）
 
@@ -477,7 +485,9 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
 ### 5.4 fixed release window（替换旧 5019–5486 顺序，全部 R6 分支）
 
 0. `report_mm_cache` 用 /proc/slabinfo（日志在 close 前安全；close 后不再调用直到
-   post-send 检查完）。
+   post-send 检查完）。固定窗口开始时显式 `sched_setaffinity(0)` 绑定
+   `GL_GROOM_CPU`(CPU2) 并 `sched_getcpu()` 复核（后续所有 close/madvise/send/
+   PCP 读数必须在其上；失败 abort exit(5)）。
 1. **O_PATH guards（A 与 K2 所有 memfd 的 dentry/inode + filp slab 保护）**：
    - kill A 之前对 `/proc/<A>/mem` 做 `open(O_PATH|O_CLOEXEC)` 得 `g_r6_a_path_fd`；
    - 对 K2 的 70 refs +16 ballast，在 **每个** `open_mem(pid)` 之后立刻对同一路径
@@ -547,34 +557,37 @@ R6 下 `g_gl_page.base=S`（GL_HDR 在 R6 目标已为0）；`gl_park_safe` 的 
      若分配失败、A 跌破 `A_FLOOR+256` 或管道容量不足则 abort。调整后重读 zoneinfo
      复核 pcp2 与 A，并重读 slabinfo 确认 `F4k>0`、dma4k/skbuff 无新 slab（keep 页
      不动这两个 cache）。
-9. **K2-f2（close 16 ballast memfds → unfreeze target slab）**：
-   逐个 close 16 个 `drain_fds[k]`；要求 16 个都成功。它们各释放一个 ballast mm_struct
-   对象（同 slab 仍35个 live 对象）和16个 PGD order-0 页进 CPU2 PCP；因为
-   `pcp2 ≤ high-20`，16 页加入不触发 bulk drain、不触 buddy；object push 数超过
-   `cpu_partial` 触发 `unfreeze_partials`，把 target slab（inuse=1）与部分 slab 移到
-   **node partial**（这就是 close A 可直接 discard 的前提）。之后没有 order≥3 新块。
-   **9b. 播种释放 + 最终 baseline（close 前、无分配）**：
+9. **播种释放 + 最终 baseline（仍在 K2-f2 之前、target slab 处于 frozen 状态）**：
    从 **一个** drain socket 的接收端连续 `recv` `R=4` 条早期消息（选该 socket 已排队
    消息数 ≥8；其队列首4条的全局发送序号间隔 D≥16，分属 4 个不同 order-3 slab，每个
    slab 仍至少7个对象被其它队列持有不会丢弃；若队列数不足则 abort）。每次 recv 校验
    返回 3776；该 recv 只把 sk_buff 对象与 dma-kmalloc-4k 对象还回各自 slab（正常情况
    不改变 slab 计数、不触碰 buddy/PCP），为 capture 的 sk_buff head + 4k head data 提供
    ≥4 个空闲对象。
-   随后**最后一次**读取缓存 `/proc/slabinfo` 与 `/proc/zoneinfo`，固化：
+   随后**最后一次**读取缓存 `/proc/slabinfo` 与 `/proc/zoneinfo`，固化（K2-f2 之前的
+   最终 baseline）：
    `mm_pre`（num_slabs/num_objs/active_objs）、`skbuff baseline`、`dma4k baseline`、
-   `hh_baseline`、**`pcp2_baseline`**（close 前最终 CPU2 PCP count）、`free_baseline`；
+   `hh_baseline`、**`pcp0`**（K2-f2 前 CPU2 PCP count）、`free_baseline`、`A_final`；
    并复核：
    - 与 Phase 2 结束时的 slabinfo 相比，seeding 前后 `skbuff_head_cache` 与
      `dma-kmalloc-4k` 的 `(num_slabs,num_objs)` **均未变化**（若 seeding 反而使某 slab
      变空被丢弃 → abort，防其 order0/1 页回吐 buddy 制造竞争块）；
-   - `skbuff free≥64`、`dma4k free≥4`、`pcp2≤high-32`、`hh==hh0`。
-   若 K2-f1/f2 后出现任何意外变化（mm_struct 预先被抢、PCP 超限、hh 变化）→ abort
-   exit(5)，此路径不 walk。
-   **此步之后不再任何打印/open/recv/malloc；只允许 close 与 send。**
-10. **close(A memfd)**：`close(leak_mem_fd)`（若 leak_mem_fd<0 abort 更早）。
-11. **capture send**：`send(r6_cap[0], r6_cap_payload, 36544, MSG_DONTWAIT)`；
+   - `skbuff free≥64`、`dma4k free≥4`、**`pcp0 ≤ high - 20`**、`hh==hh0`、
+     `A_final ≥ A_FLOOR + 256`。
+   **之后不再任何打印、读文件、recv、open 或 malloc；只允许以下 K2-f2/close/send
+   syscall。**
+10. **K2-f2（close 16 ballast memfds → unfreeze target slab；紧接 close A）**：
+   逐个 close 16 个 `drain_fds[k]`；要求 16 个都成功。它们各释放一个 ballast mm_struct
+   对象（同 slab 仍35个 live 对象）和16个 PGD order-0 页进 CPU2 PCP；因为
+   `pcp0 ≤ high-20`，16 页加入不触发 bulk drain、不触碰 buddy；object push 数超过
+   `cpu_partial` 触发 `unfreeze_partials`，把 target slab（inuse=1）与部分 slab 移到
+   **node partial**（这是 close A 可直接 discard 的前提）。该过程不创建 order≥3 块，
+   也不改变 skbuff/dma4k/mm_struct 的 num_slabs/num_objs。
+11. **close(A memfd)**：`close(leak_mem_fd)`（若 leak_mem_fd<0 abort 更早）。
+12. **capture send**：`send(r6_cap[0], r6_cap_payload, 36544, MSG_DONTWAIT)`；
     返回码检查（§2.4）。
-12. **post-send verify**（§2.3）：读 slabinfo + zoneinfo，全部检查通过才继续；否则
+13. **post-send verify**（§2.3）：读 slabinfo + zoneinfo，要求
+    `pcp1 == pcp0 + 17`（K2-f2 +16 + close A +1）及其余全部检查通过才继续；否则
     `ABORT-CAPTURE-VERIFY` exit(6)（不 walk）。
 13. **probe walk**：`gl_write(s1_pair(GL_PAIR_PROBE), g_gl_page.task,
     g_gl_mm_b + GL_OFF_MM_TOTAL_VM, target_page, hwfd, 1)`；成功后
@@ -696,7 +709,11 @@ free_p 控制在设备量级 ~117k 页，避免 QEMU 2GB 空闲导致排空/prew
 
 1. v14 initramfs（`build/initramfs-v14.cpio.gz`/`-d200`），内嵌 sha 校验；新
    `run-v14-qemu.sh`；QEMU `glmatch=1`（wmem_max/rmem_max=8MiB、sysctl 校准 low≈设备
-   profile，具体按 §7 动态日志记录）。
+   profile，具体按 §7 动态日志记录）。给 `scripts/qemu-init.c` 增加可选 `glshape=1`：
+   PID1 fork 一个 helper 子进程（child 持续 mmap/touch 匿名页并按 zoneinfo 读到
+   free_p≈设备量级 ~117k 页后暂停驻留；parent 通过 pipe 等 child ready 后 exec
+   /exploit），使 QEMU 的 free/max_hh/排空规模与真机同一数量级，避免 TCG 下百 MB
+   级 prewarm/数十万条排空消息；glshape helper 同时充当“背景内存压力/持有者”。
 2. 基本 run（r1+d200）：
    - 顺序 timeout ≥2400s；早停关键字含 `ABORT-CAPTURE-PREP|ABORT-DRAIN|
      ABORT-CAPTURE-SEND|ABORT-CAPTURE-VERIFY|ABORT-NO-DISCARD|Kernel panic|BUG: |...`。
