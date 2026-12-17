@@ -6,11 +6,14 @@
 >    run 0 panic、§9.3 强制 fail-closed 测试按预期 abort 且 0 panic（记录见
 >    `notes/EVIDENCE.md` §12/§13）；R6 memhold 增补 rev3 经两名独立审查员 ACCEPT；
 >    并完成 QEMU **device-scale `glshape=160000` 回归**（N≈90k、D≈22、free≈160k，
->    `work/logs/v14-scale-d200.log` SUCCESS/0 panic）。
+>    `work/logs/v14-scale-d200.log` SUCCESS/0 panic）。最终汇总见
+>    `work/diag/R6-QEMU-GATE-SUMMARY.md`（5 次背景压力：4 SUCCESS + 1 次
+>    `pcp0=188>high-2` 可解释 fail-closed，0 panic；最终 initrd basic d200/r1 PASS）。
 > 2. **项目残余风险决策门（必须显式签署，不得默认跳过）**：本地 QEMU 内核无
 >    `CONFIG_HARMONY_PERFORMANCE_AQ`/proactive compaction，无法覆盖设备
 >    proactive/HARMONY 路径；§11.1-11.3/11.8 的 background S-identity/alias/PCP-mask
->    残余可能导致 walk-on-stale panic。必须二选一并在交付记录中注明：
+>    残余，以及 memhold 增补的 zram/swap 与“父无法在运行期监控 memhold 死亡”残余
+>    可能导致 walk-on-stale panic。必须二选一并在交付记录中注明：
 >    (a) 项目/用户明确接受该残余风险后进行一次性真机 r6 run；或
 >    (b) 先重建 `BUILD_WITH_AQ=true` QEMU 内核并重做全部 QEMU 偏移/回归后再跑。
 > 3. 设备 USB adb 在线（serial `HJS5T18A24021273`，不用无线 ADB）；同一时间只跑
@@ -19,8 +22,8 @@
 > 停下记录，不硬跑。
 
 设备二进制（R6 设备目标，待最终构建后填写）：
-- `exploit/build/ghostlock-dev-unix-null` = `ec2b405c8f5c82d413744317099b79716d5f091e300ed6ebec38762fa0c356f1`
-- 设备当前 `/data/local/tmp/gl` 旧 sha 记录：`0b8cd289620b5b8f3fd33185c3c6aa15ab3b65bbf51fcf954514754a0e703743`（push 前记录）
+- `exploit/build/ghostlock-dev-unix-null` = `c1809246a2aa1cf1f3632ec1b4025bc5c2ae5c94732f40cbad3abf49669490f1`
+- 设备当前 `/data/local/tmp/gl` 旧 sha 记录：原 r5 `0b8cd289…`；预检阶段曾 push `ec2b405c…`（其 .text 与当前 `c1809246…` 逐字节相同，sha256 .text=e3825732…），r6 启动前必须按 §0.4 重新 push `c1809246…` 并核对 sha。
 - boot_id 预期：fresh-boot 后以预检实测记录（2026-12-18 04:00 复启后为 `fd170350-3380-47eb-8486-1919bf8da357`；若变则记录）
 
 ## 0. 预检（启动前；先确保 fresh-boot/空闲；**不得在 gl 启动后发任何 adb 命令**）
@@ -70,7 +73,7 @@ adb -s HJS5T18A24021273 shell 'cat /proc/uptime; grep -m1 "pages free" /proc/zon
 adb -s HJS5T18A24021273 push exploit/build/ghostlock-dev-unix-null /data/local/tmp/gl
 adb -s HJS5T18A24021273 push work/tmp/memhold /data/local/tmp/memhold
 adb -s HJS5T18A24021273 shell 'chmod 755 /data/local/tmp/gl /data/local/tmp/memhold; sha256sum /data/local/tmp/gl /data/local/tmp/memhold; ls -l /data/local/tmp/gl'
-# 期望 gl sha = ec2b405c8f5c82d413744317099b79716d5f091e300ed6ebec38762fa0c356f1
+# 期望 gl sha = c1809246a2aa1cf1f3632ec1b4025bc5c2ae5c94732f40cbad3abf49669490f1
 # 期望 memhold sha = e2a28d82151008e27b7b1fe785bd7d0909d267a27893e79c870a4a065eefa6ec
 timeout 8 adb -s HJS5T18A24021273 shell 'rm -f /data/local/tmp/gl-full-r6.log /data/local/tmp/memhold-r6.log; : > /data/local/tmp/gl-full-r6.log; ls -l /data/local/tmp/gl-full-r6.log'
 # 期望 -rw-rw-rw- ... 0 ... /data/local/tmp/gl-full-r6.log

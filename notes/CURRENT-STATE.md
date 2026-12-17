@@ -394,3 +394,50 @@ task 指针、实测 `owner(+0x18)` 恒为 0 ⇒ 没有路径写 task 指针 ⇒
   `/data/local/tmp/gl` 后执行 r2（带捕获+guard）并按判定表分析。设备当前仍为旧二进制
   `e30ab…`（USB adb 在线，boot_id `d7a9ef4d…`，无 marker/proof）。
 - reviewer-kernel 最终复核：**ACCEPT**；两个前置项（runbook 建空文件、d200）已解决。
+
+## 八、2026-12-18 R6（rev5.4）实施/验证状态
+
+- **方案**：`work/diag/DEVICE-FIX-PLAN-R6.md` rev5.4（commit `280ddf6`）两名独立审查员
+  ACCEPT；`work/diag/DEVICE-FIX-PLAN-R6-ADDENDUM-MEMHOLD.md` rev3（memhold 塑形）
+  两名独立审查员 ACCEPT（条件：RUNBOOK 前置项/scale160000 QEMU 回归实际完成）。
+- **代码**（commit `e96a6dd`/`8c039b5`/`bd8fecb` + 后续测试）：
+  * `glstage.c`: compact fake page (gl_build_page_compact)；
+  * `ksnitch.c`: model_ok 前 drop_pile K1；
+  * `ghostlock.c`: R6 缓存 slabinfo/zoneinfo、early hh0/A monitor、O_PATH+memfd guards、
+    K2 70 refs+16 ballast、step3b reset、pad/seed groups、one-shot skbuff prewarm、
+    scratch、D drain sockets、Phase1/2a/final confirm、seed R8、baseline、close→send、
+    post exact verify、capture_r6_stream_peek、gl_park scrub0x700；QEMU-only
+    test hooks (STEP3B/PCPHIGH/H/ISO/FALLBACK/STEAL_DMA/STEAL_SKB/ORDER3/AMBIG)；
+  * Makefile 3 device targets 加 `-DGL_R6_CAPTURE_PREP=1`；device build 不含 hooks；
+  * qemu-init: glmatch/glshape[=<target>]/glstress(延迟65s)/glnoise/gltest env；runner 脚本。
+- **QEMU v14 最终回归/强制门禁（全部完成，0 panic/walk；详见 `work/diag/R6-QEMU-GATE-SUMMARY.md`）**：
+  * 最终 initrd basic：`v14-final-d200` SUCCESS 94s（pcp180→181）、`v14-final-r1`
+    SUCCESS 98s（pcp172→173），check-v14-log PASS；叠加早前随机 seed `v14-r4-d200`
+    （130s）/`v14-r1-scap-null`（260s）SUCCESS。`verify-offsets.py` 121/121。
+  * 强制：H/ISO/FALLBACK/STEAL_DMA/STEAL_SKB/AMBIG 均按预期 fail-closed（pcp/slabinfo/mm
+    检查解释），PCPHIGH 在 final baseline abort；STEP3B 与 ORDER3（修正版，两阶段
+    `conf_pages=9` 走 (1,8) 路径）SUCCESS；全部 0 panic、no walk-on-stale。
+  * 规模/背景：`v14-scale-d200`（glshape=160000）SUCCESS 125s（D=22，N=89819，
+    drain_msgs=62082）；`v14-lowmem`（glshape=90000）fail-closed
+    `post-prewarm A0=42179 < A0_req=60259`；`v14-glnoise`（dma4k churn）SUCCESS 102s。
+  * 背景压力 5 次（glstress 延迟 65s 避开 Ksnitch 计时；首版无延迟造成 Ksnitch
+    confirmed=104 计时污染，invalid 日志保留）：4 次 SUCCESS（pcp Δ+1、slab Δ0、
+    guard=ok、check PASS），1 次 stress-4 在 final baseline 因背景噪声
+    `pcp0=188 > high-2=184` fail-closed exit5（未 close/send/walk）；5 次均 0 panic。
+  * 最终哈希：device `c1809246…`（.text `e3825732…` 不变，无 QEMU hooks）；
+    scap-null `11f8c2e5…`；scap-null-d200 `384b9646…`；initramfs-v14 `7dae027a…`；
+    initramfs-v14-d200 `6ba31169…`。
+- **真机预检（boot_id `fd170350-3380-47eb-8486-1919bf8da357`）**：
+  * fresh boot 后 `am kill-all` 清理后台（用户已授权重启/清后台方向），free_p 由
+    开机低值/502k 平台回落并稳定在 ~320-358k，cma≤8192，hh0=0。
+  * memhold target160000 已验证：`MEMHOLD pid=8269 free=159941 target=160000
+    held=177393 zone=DMA`、oom_score_adj=-1000、VmRSS710112kB；预检脚本
+    `scripts/r6-device-precheck.py` RESULT=PASS（`work/tmp/r6-precheck-device-now.out`）。
+    随后后台漂移导致 free_p 降至~130k，真机 run 前将按 RUNBOOK 重新塑形/预检。
+  * 设备 O_PATH 非 self、streamtest（sndbuf16777216/send36544/peek36544）均 PASS；
+    临时测试二进制已删；`/data/local/tmp/gl` 预检时曾为 ec2b…，真机启动前必须按
+    RUNBOOK §0.4 push 并核对 `c1809246…`（.text 与 ec2b 逐字节相同）。
+- **真机前唯一剩余硬门**：向用户取得 §10/§11 残余风险明确签署（设备
+  proactive/HARMONY、background S-identity/alias/PCP-mask、memhold zram/swap 与
+  父无法运行期监控），记录答复；若接受则按 RUNBOOK-R6 §0-§5 重新塑形/memhold/预检/
+  capture/launch 执行一次性真机 r6；若选择重建 AQ QEMU 则先重做全部偏移/回归。

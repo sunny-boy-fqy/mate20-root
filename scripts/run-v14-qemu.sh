@@ -16,8 +16,10 @@ mkdir -p "$ROOT/work/logs"
 APPEND="console=ttyAMA0 earlycon=pl011,0x9000000 panic=1 hhee_enable=false cma=0 glmatch=1 glshape=1 glargs=0xffffffc000000000,0xffffffc080000000 ${GL_EXTRA_CMDLINE:-}"
 GDB_ARGS=()
 [ -n "${QEMU_DEBUG:-}" ] && GDB_ARGS=(-gdb "tcp::1247")
-echo "[*] qemu-v14 $NAME mem=${MEM}MB timeout=${TIMEOUT}s initrd=$(basename "$INITRD") extra=${GL_EXTRA_CMDLINE:-}"
-"$QEMU" -machine virt -cpu cortex-a76 -smp 8 -m "$MEM" "${GDB_ARGS[@]}" \
+SEED_ARGS=()
+[ -n "${QEMU_SEED:-}" ] && SEED_ARGS=(-seed "$QEMU_SEED")
+echo "[*] qemu-v14 $NAME mem=${MEM}MB timeout=${TIMEOUT}s seed=${QEMU_SEED:-random} initrd=$(basename "$INITRD") extra=${GL_EXTRA_CMDLINE:-}"
+"$QEMU" -machine virt -cpu cortex-a76 -smp 8 -m "$MEM" "${GDB_ARGS[@]}" "${SEED_ARGS[@]}" \
   -kernel "$ROOT/build/kout-arm64/arch/arm64/boot/Image" \
   -initrd "$INITRD" -append "$APPEND" \
   -nographic -no-reboot >"$LOG" 2>&1 &
@@ -25,7 +27,7 @@ QPID=$!
 START=$(date +%s)
 STATUS="running"
 while kill -0 "$QPID" 2>/dev/null; do
-  if grep -aqE 'ABORT-CAPTURE-PREP|ABORT-DRAIN|ABORT-CAPTURE-SEND|ABORT-CAPTURE-VERIFY|ABORT-NO-DISCARD|Kernel panic|BUG: |Internal error|glmatch: ABORT|glshape: ABORT|glstress: ABORT' "$LOG"; then
+  if grep -aqE 'ABORT-CAPTURE-PREP|ABORT-DRAIN|ABORT-CAPTURE-SEND|ABORT-CAPTURE-VERIFY|ABORT-NO-DISCARD|Kernel panic|BUG: |Internal error|glmatch: ABORT|glshape: ABORT|glstress: ABORT|glnoise: ABORT' "$LOG"; then
     STATUS="early-stop"
     sleep 2
     kill "$QPID" 2>/dev/null

@@ -66,7 +66,9 @@ ACCEPT）。实施 commit：`e96a6dd` + 后续 cgroup/test-hook/docs 修正。
      device build 不含 QEMU test hooks（`#ifndef GL_DEVICE_BUILD`）。
    - QEMU-only 测试 hooks（env `GL_R6_TEST`，仅 QEMU 目标）：
      STEP3B（s=0 memfd 钉住验证 retry）、PCPHIGH（prebaseline pause 20s 供 GDB）、
-     H/ISO/FALLBACK（preclose pause 20s 供 GDB）、STEAL_DMA、STEAL_SKB。
+     H/ISO/FALLBACK（preclose pause 20s 供 GDB）、STEAL_DMA、STEAL_SKB、
+     ORDER3（确认前注入一个 order-3 空闲块，验证 (1,8) 识别）、AMBIG（确认中额外
+     注入 9 条 drain 消息，验证 Δ 歧义 ABORT-DRAIN-AMBIG）。
 
 4. `exploit/Makefile`
    - `ghostlock-dev-unix-null` / `ghostlock-scap-null` / `ghostlock-scap-null-d200`
@@ -93,3 +95,19 @@ ACCEPT）。实施 commit：`e96a6dd` + 后续 cgroup/test-hook/docs 修正。
   fresh-boot/空闲并预检真实可用 free_p 余量；不足会安全 abort，不硬跑。
 - 计划 §10 残余风险决策门（设备 proactive/HARMONY 路径 QEMU 不可复现）必须显式签署
   或先重建 AQ QEMU 后再上真机。
+
+## 增补：真机 memhold 塑形（rev3，两名独立审查员 ACCEPT）
+
+- 文档：`work/diag/DEVICE-FIX-PLAN-R6-ADDENDUM-MEMHOLD.md` rev3（commit `bd8fecb`）；
+  源码/二进制：`work/tmp/memhold.c` / `work/tmp/memhold`（sha256
+  `e2a28d82151008e27b7b1fe785bd7d0909d267a27893e79c870a4a065eefa6ec`）。
+- 真机 fresh boot 清后台后 free_p 会漂移到 ~320-358k（过高导致 prewarm 队列容量 abort，
+  过低导致 A0 abort）；RUNBOOK §0.1-0.5/§2.5 以 quiescence 门 [320000,390000] +
+  memhold target=160000（唯一 populated DMA 解析、target/held cap/FAIL 行）把
+  free_p 塑到 ~158-160k，预检脚本硬门校验 streamtest sndbuf、memhold sha/pid alive/
+  oom_score_adj=-1000/VmRSS>=4*held-4096/held/target/free/cma/hh、slabinfo 几何估算
+  A0_est/skbuff_est，并在启动 gl 前最后一次只读复核。
+- 设备实测预检 PASS：`MEMHOLD pid=8269 free=159941 target=160000 held=177393 zone=DMA`，
+  oom_adj=-1000，VmRSS710112kB；`work/tmp/r6-precheck-device-now.out`。
+- 残余：设备 zram swap（SwapTotal2867196k/SwapFree~2.05G）、/proc/swaps EACCES；
+  memhold 无 root 父监控；LMK 由继承 oom_score_adj=-1000 保护；均记入残余签署。

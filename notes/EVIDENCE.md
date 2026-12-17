@@ -2312,3 +2312,138 @@ buddy 合并/被偷走风险（guard-ok 首写 panic 统计为 0/10，但未证�
   `MemFree 1289228 kB`、`MemAvailable 3646728 kB`、`SwapTotal 2867196 kB`、
   `SwapFree 2050812 kB`、`/proc/swaps: Permission denied`、zone DMA `pages free
   322514`、`nr_free_cma 0`、`nr_highatomic 0`。该文件作为 addendum rev3 的实测证据。
+- **设备 r6 启动前预检在真机执行（2026-12-18 04:20，boot_id `fd170350…`，未启动 gl）**：
+  * fresh boot 新 boot id；0.1 O_PATH 非 self PASS（child=8220 same=1 uid2000）；
+    0.2 streamtest 写 `/data/local/tmp/streamtest-r6.log`：sndbuf=16777216、
+    send=36544 errno=0、peek=36544 match=1；两临时二进制已删。
+  * `am kill-all` rc=0；等待稳定读数 free_p 339754→338616（10s 差1138≤2000、
+    相对<5%）、cma=732、hh=0（在 [320000,390000] quiescence 窗口）。
+  * push gl sha `ec2b405c…` 与 memhold sha `e2a28d82…` 核对；memhold 启动
+    `MEMHOLD pid=8269 free=159941 target=160000 held=177393 zone=DMA`；
+    `ps` 单实例 `shell 8269 ... memhold`。
+  * `scripts/r6-device-precheck.py`（rev3 全门）RESULT=PASS（记录
+    `work/tmp/r6-precheck-device-now.out`）：memhold pid8269 alive、
+    oom_score_adj=-1000、VmRSS=710112 kB≥4*177393-4096=705476 kB；
+    swap SwapTotal2867196/SwapFree2085116 kB；slab geometry skbuff 25/2、
+    dma512 32/4、dma4k 8/8 ns13 F4k=0、mm 36/8；zone DMA free=158230 min2382
+    low10781 high12217 managed1436851 hh=0 cma=0 reserve=0；CPU2 pageset
+    count=388 high378 batch63；A=158230 A_FLOOR=14273 C_des=18369 scratch=36738
+    A0_req=59203；估算 F_init=116230 target=73751 N=88383 keep=11048 discard=77335
+    prewarm_pages=18120 F_after=98110 A0_est=98110 skbuff_need2=71612
+    skbuff_est=77005 sndbuf_obs=16777216；PASS。
+  * memhold 保持运行（pid8269）；尚未启动 gl（等待 QEMU gate/残余签署）。
+- **memhold 增补 rev3 独立审查**：reviewer A ACCEPT（修完非阻塞文档 nits 后）、
+  reviewer B ACCEPT（条件：RUNBOOK 前置项须实际完成；scale160000 QEMU 回归作为设备
+  前置门）。两名审查员均确认 F0=160k 数值、Phase1 最坏界（maxmsgs 到 A_FLOOR
+  fail-closed；可通过最坏 62746/A≈18369）、memhold 加固、precheck/RUNBOOK 硬门与
+  LMK/swap 残余记录；增补文件 `work/diag/DEVICE-FIX-PLAN-R6-ADDENDUM-MEMHOLD.md`
+  (commit `bd8fecb`)。
+- **QEMU v14 强制测试 `v14-forced-PCPHIGH`（CPU2 pageset.count 推到 high-1）**：按预期
+  fail-closed（419s，`work/logs/v14-forced-PCPHIGH.log`/`.gdb`；0 panic）：
+  * GDB prebaseline pause：`zone=0xffffff9f429c5c80 pageset=0xffffff9f422cba38
+    per2=0x4a5dc98000 pcp2=0xffffffe99ff63a38 count=201 high=186 batch=31`；
+    log high=186；设置 `count=high-1=185`。
+  * exploit 最终 baseline 检查：`ABORT-CAPTURE-PREP: final baseline pcp0=185
+    pageset_high=186 batch=31 (want pcp0<=high-2, batch>8)`，exit5，未 close/send/walk。
+- **设备二进制重建 .text 一致性**：加入 QEMU-only 测试 hooks 后重建
+  `ghostlock-dev-unix-null` 全文件 sha 由 `ec2b405c…` 变为
+  `845e173677f648c7439deb245c8eca5a298fd603f8683adea6edcd5118af1d61`
+  （仅 DWARF 行号随源码行移位变化）；用 objcopy 提取 .text 比对：
+  旧设备 binary（已从 `/data/local/tmp/gl` pull 到 `work/tmp/gl-device-ec2b.bin`）
+  与新 binary 的 .text sha 均为 `e38257321c0f1b591e597ec9e887507a984d03f732eb203a0b691b781ec11646`
+  `cmp` 一致。真机启动前需 push 新 845e… 并更新 RUNBOOK sha 记录（re-push 后
+  重新 precheck）。
+- **QEMU v14 强制测试 `v14-forced-FALLBACK`（GDB 强制 alloc_skb_with_frags order-3
+  返回 NULL → 8×order-0 回退）**：按预期 fail-closed（152s，0 panic，未 walk）：
+  * GDB preclose pause：`hbreak __alloc_pages_nodemask if $w1==3` 命中，
+    `[gdb-force] FRAGFALLBACK intercepted order-3 __alloc_pages_nodemask -> forcing NULL`；
+  * r6-post：mm 75/2700/2478->74/2664/2477 guard ok、skbuff/dma4k Δ=(0,0)、
+    pcp0=168->pcp1=161（want169，Δ=-7）、hh0、free19314->19315、guard=fail；
+    `ABORT-CAPTURE-VERIFY ... pcp=168->161 want=169 ... f4k_post=34` exit6；无 probe/panic。
+- **QEMU 测试加速（仅 QEMU harness）**：`-seed <n>` 控制 guest RNG/KASLR；搜索到
+  `-seed 15` → linear map base `0xffffffc240000000`（index 8/252），KernelSnitch
+  候选扫描显著缩短；已确认两次启动 memory base 一致（find-seed 0.37s/次）。后续
+  QEMU 测试用 `QEMU_SEED=15`（不改 exploit 代码；device 无关）。注意曾因修改
+  `scripts/run-v14-forced.sh` 时漏掉 `-m "$MEM"` 导致4次 128MB 启动失败（非测试
+  结果，已修复并重跑；仅记录教训）。
+- **QEMU v14 强制测试 `v14-forced-STEAL_DMA`（post-baseline 消耗 dma4k 空闲并强制新 slab）**：
+  按预期 fail-closed（91s, QEMU_SEED=15，0 panic，未 walk）：
+  * `[r6-test] STEAL_DMA filled new dma4k slab (slabs 3359 -> 3360) after 9 msgs`；
+  * r6-post：mm 75/2700/2478->74/2664/2477 guard ok、skbuff_delta=(0,0)、
+    dma4k_delta=(9,16)（非0）、pcp0=154->pcp1=139（want155）、hh0、free19333->19333、
+    guard=fail；`ABORT-CAPTURE-VERIFY ... dma4k_delta=(9,16) pcp=154->139 ...` exit6；
+    无 probe/panic。
+- **最终 QEMU 构建（含 ORDER3/AMBIG/STEAL_SKB 修复，device .text 不变）**：
+  * dev-unix-null sha `88f8c9ed3cc54511dcf14e6f24d82c7f7aabf67ada2bad267d82a79515b39d8d`
+    （.text sha `e3825732…` 与设备已测 ec2b binary/旧 845e 相同）；
+  * scap-null `6fa5b166e616fd0919a30a01191a6b5430f7f0a137baba5a2fb371e81079bf92`；
+    scap-null-d200 `60f084998731328526665a1aad26463ee70b4747b75777ffce3d93e5fc169052`；
+    initramfs-v14-d200 `275c865a55a1653dcaaad0abcc8a980a1129062cade2b3802b9f7d93c11af8b4`；
+    initramfs-v14 `0b9d5f7e1d89b1034db0c338e523084807b3cc3319fddcfbf03b501bc66cafb3`；
+  * 注：device build 不含 QEMU-only hooks；全文件 sha 变化只来自 DWARF 行号；
+    RUNBOOK-R6 已更新期望 gl sha=`88f8c9ed…`，真机启动前将重新 push 并核对。
+- **QEMU v14 最终构建强制测试 `v14-forced-STEAL_SKB`（post-baseline 消耗 skbuff 空闲并
+  填满新 slab）**：按预期 fail-closed（`work/logs/v14-forced-STEAL_SKB.log`；0 panic）：
+  * `[r6-test] STEAL_SKB filled new skbuff slab (slabs 2082 -> 2083) after 18718 msgs`
+    （free_vis+hidden 消耗到新 slab 后补24条填满；hook 初版16000上限/slabinfo每msg
+    读导致慢/假 abort，已改为 free_vis 批量 + 逐条探测/封顶19000内并重建）；
+  * r6-post：mm guard ok、skbuff_delta=(2,50)、dma4k_delta=(0,0)、pcp0=168->pcp1=169
+    （+1）、hh0、free19314->19314、guard=fail；`ABORT-CAPTURE-VERIFY ... skbuff_delta=
+    (2,50) pcp=168->169 want=169 ...` exit6；无 probe/panic。
+- **QEMU v14 强制测试 `v14-forced-ORDER3` 首版失败原因与修正**：
+  * 首版 hook 在 confirm 开始才发送 48832B dgram 试图制造 order3 块，但此时 Phase1
+    已耗尽 UMR order3，该 send 自身也回退 8×order0，故 conf_pages 仍=1（未触发
+    (1,8) 路径）；日志 `v14-forced-ORDER3.log` 仍 SUCCESS 但未验证 (1,8)。
+  * 修正：在 step0（seed/prewarm/drain 之前，UMR order3 充足时）创建两对 dgram socket，
+    各发送一条 48832B（order3 frag）并保持排队；在 Phase2a 与 final confirmation 开始
+    处各 recv 释放一对，把 order3 页释放回 buddy，再执行单条确认（应见 (1,8)）。
+- **QEMU v14 强制测试 `v14-forced-AMBIG`**：按预期 fail-closed（95s，seed15，0 panic）：
+  `[reclaim] ABORT-DRAIN-AMBIG: confirm delta=(10,10) iter=0`（Phase2a 首条确认后注入
+  9 条额外 drain 消息导致 dma4k Δ=(10,10) 非允许值），exit5，未 walk。
+- **最终 device/QEMU 构建（ORDER3 修正后，device .text 仍不变）**：
+  * ghostlock-dev-unix-null sha `c1809246a2aa1cf1f3632ec1b4025bc5c2ae5c94732f40cbad3abf49669490f1`
+    （.text sha `e3825732…` 仍与设备已测 ec2b 逐字节相同）；RUNBOOK-R6 期望 sha 已更新
+  * ghostlock-scap-null sha `11f8c2e5c5c152d3510fa9c51edec753355b453f70bd944cfc3693145f2ea7bd`；
+    ghostlock-scap-null-d200 sha `384b96463da45107272fd1832b1fe838823378c9dddd35a94d9ef5260e38d1cd`；
+    initramfs-v14-d200 sha `018f0fae08cf6602a67a9d35deafa96ddc6bbe8a51ccc434cbd7c097eea24264`；
+    initramfs-v14 sha `6ce20749e185f33af522a38eb0fbd2410f403eedaee218ad3a60ad4b06b663c0`。
+- **QEMU v14 强制测试 `v14-forced-ORDER3`（修正版，step0 预持两条 order3 frag，在 Phase2a
+  与 final confirmation 各释放一条）**：SUCCESS（seed15，0 panic）：
+  * `r6-drain` Phase2a: `confirmed_empty=1 fallback_slabs=33 conf_pages=9`
+    （=1 final fallback + 8 pages order3 slab；证明 (1,8) Δ 被正确识别并继续排空）；
+    final confirmation: `confirmed_empty=1 fallback_slabs=34 conf_pages=9`；
+  * r6-post：mm guard ok、skbuff/dma4k Δ0、pcp0=165->pcp1=166、hh0、guard=ok；
+    `r6 stream valid=1 slide=0x14a4800000`；HKIP-PID0-VERIFY PASS；
+    write2/3 rc=0/0；B_PROOF_MARKER stage=1 uid=0 euid=0；check-v14-log PASS。
+- **QEMU v14 最终门禁闭合（2026-12-18；详见 `work/diag/R6-QEMU-GATE-SUMMARY.md`）**：
+  * `v14-scale-d200` (glshape=160000, seed15): SUCCESS 125s，free=160402，
+    target=75007/N=89819/keep=11228，D=22，maxmsgs=66828/drain_msgs=62082，
+    post Δ0、pcp157→158、guard=ok、marker PASS。
+  * `v14-lowmem` (glshape=90000): fail-closed `ABORT-CAPTURE-PREP: post-prewarm
+    A0=42179 < A0_req=60259`，0 panic、无 walk。
+  * `v14-glnoise` (glnoise=1 dma4k 3776B 8/8 churn): SUCCESS 102s，post Δ0、
+    pcp175→176、guard=ok、marker PASS、0 panic。
+  * forced 最终：STEAL_DMA `dma4k_delta=(9,16)`/pcp176→161 ABORT-VERIFY；
+    STEAL_SKB `skbuff_delta=(2,50)`/new slab after18718、pcp168→169 ABORT-VERIFY；
+    AMBIG `ABORT-DRAIN-AMBIG confirm delta=(10,10)`；STEP3B SUCCESS
+    reset_kills=14/reset_drop=28；全部 0 panic、no walk。
+  * 背景压力 5 次（glstress=1，seed15，最终 initrd）：首版即刻 fork 风暴干扰
+    Ksnitch 计时（confirmed=104），invalid 日志保留 `v14-stress-1-knn-noise-invalid.log`
+    （0 panic）；helper 延迟 65s 后覆盖 R6 fixed window，有效 5 次 0 panic/walk：
+    stress-1/2/3/5 SUCCESS（pcp 168→169 / 165→166 / 178→179 / 155→156，
+    skbuff/dma4k Δ均为(0,0)，guard=ok，check PASS）；stress-4 在最终 baseline
+    fail-closed `ABORT-CAPTURE-PREP: final baseline pcp0=188 pageset_high=186
+    batch=31 (want pcp0<=high-2, batch>8)`，exit5、未 close/send、未 walk，
+    由背景 fork/exit/anon churn 导致 pageset count 偏高，属新计划允许的可解释 false abort。
+  * QEMU-only helper 修改：`scripts/qemu-init.c` 的 glstress child 增加 `sleep(65)`，
+    避免 fork 风暴破坏 Ksnitch timing；重建 `build/initramfs-v14*.cpio.gz`。
+- **最终构建哈希（2026-12-18 05:1x）**：
+  * device `ghostlock-dev-unix-null` `c1809246a2aa1cf1f3632ec1b4025bc5c2ae5c94732f40cbad3abf49669490f1`
+    （.text `e3825732…` 与设备已测 ec2b/845e 逐字节相同，无 QEMU hooks）；
+  * `ghostlock-scap-null` `11f8c2e5c5c152d3510fa9c51edec753355b453f70bd944cfc3693145f2ea7bd`；
+    `ghostlock-scap-null-d200` `384b96463da45107272fd1832b1fe838823378c9dddd35a94d9ef5260e38d1cd`；
+  * `initramfs-v14.cpio.gz` `7dae027aa078595597acecb63cb2bb680aca286cb71d52d70c7af9ac0b10c994`；
+    `initramfs-v14-d200.cpio.gz` `6ba31169c76d8d6cc62d466b019c73a6cfbcb8e772cac43efe9a2d1aab133421`；
+  * `verify-offsets.py` 121/121 passed。
+  * 在最终 initrd 上重跑 `v14-final-d200` SUCCESS 94s（pcp180→181）与
+    `v14-final-r1` SUCCESS 98s（pcp172→173），check-v14-log 均 PASS、0 panic。
