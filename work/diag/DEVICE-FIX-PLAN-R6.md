@@ -52,8 +52,9 @@ kernel panic（`notes/EVIDENCE.md` §九·三十四 §11、`work/logs/dev-v8-ful
   * pagesets：每 CPU `high: 378 batch: 63`；`vm stats threshold: 56`。
   * 反推设备 watermark sysctl（scale_factor 默认 10）：
     `delta = high-low = 1436 = managed*10/10000`；
-    `extra_free_kbytes = (low-min-delta)*4 = 6963*4 = 27852 kB`；
-    `min_free_kbytes ∈ [9076,9079]`（取 9078）。用于 QEMU harness 对齐（见 §6.3）。
+    `extra_free_kbytes ≈ (low-min-delta)*4 = 6963*4 = 27852 kB`（近似值：extra 项按
+    `zone_managed/vm_total_pages` 缩放，实际取整略小）；`min_free_kbytes ∈ [9076,9079]`
+    （取 9078）。用于 QEMU harness 对齐，QEMU 上再用 scale_factor 校准到设备 low（§4.5）。
 - `/proc/meminfo`：`MemFree 406556 kB`、`MemAvailable 2411212 kB`、
   `CmaTotal 1024000 kB`、`CmaFree 196..5824 kB`（=49..1456 页；运行时会变，必须实时读）。
 - `/proc/sys/net/core/{wmem_max,rmem_max}` 均可读，值 **8388608**。
@@ -262,8 +263,11 @@ R6 下不再调用两次 `gl_build_page`，改为调用一次 `gl_build_page_com
 
 常数（页）：
 ```
-GAP        = 6144   // tight 结束后仍需留在 A 中的余量（≥ highatomic 最大增长 4108
-                    //   + vmstat threshold/drift + post-spray 少量分配）
+max_hh     = managed/100 + 1024      // reserve_highatomic_pageblock 的理论上限
+                                      //   ((managed/100)+pageblock_nr_pages)
+GAP        = max(6144, max(0, max_hh - hh_p) + 2048)
+             // 覆盖 tight 期间 nr_highatomic 增长到 max_hh 的 worst case +
+             //   vmstat threshold/drift + post-spray 少量分配
 RCU_EXTRA  = 2048   // A_pre 之后可能新增的真实空闲页（K2-f 的 PGD/filp 释放、
                     //   close(A)、后台在 tight 期间释放的上界）
 SAFETY     = 1024   // 取整与批处理余量
@@ -274,12 +278,14 @@ C_des      = NEED_C + PAD                 // 计划释放的垫片页数（= scr
 F_a_target = low_p + reserve_p + F_MARGIN
 A0_req     = 2*C_des + F_a_target + 256
 ```
+（设备示例：managed=1436852 → max_hh=15392；hh_p=11264 → GAP=max(6144,6176)=6176；
+NEED_C=19916，PAD≈1550，C_des=21466，F_a_target=13740，A0_req=56928。）
 初始化前置检查（任意失败打印 `ABORT-CAPTURE-PREP`+flush+exit(5)，绝不 walk）：
 1. 唯一 populated zone 为 DMA；`managed*4` 与 `MemTotal` 误差 ≤4096 kB；
    字段齐全；`sysconf(_SC_PAGESIZE)==4096`。
 2. `A0 = free_p - cma_p - hh_p`（在当前阶段测量）`>= A0_req`。
-   设备示例：当前 free=110887, cma≈696, hh=11264 → A0≈98927 ≫ A0_req≈56864；
-   历史上最低观测 free=71554,cma≈49,hh=11264 → A0≈58834 ≥56864（余 1970 页）。
+   设备示例：当前 free=110887, cma≈696, hh=11264 → A0≈98927 ≫ A0_req≈56928；
+   历史上最低观测 free=71554,cma≈49,hh=11264 → A0≈60241 ≥56928（余 3313 页）。
 3. memcg：`/proc/self/cgroup` 无 `memory` 行，或 memory 行路径为 `/`；否则 abort。
 4. `/proc/sys/net/core/wmem_max` 可读；`sk_sndbuf_est = 2*min(8<<20, wmem_max)`；
    `per_sock_cap = sk_sndbuf_est / 49472`（保守向下取整；`49472 = 16064+320+320+32768`
@@ -364,17 +370,18 @@ require M >= M_need  且 M >= 1
 tight sendmmsg。
 
 （数值预估：device 当前 free=110887, cma≈696, hh=11264 → A0≈98927；
-C_des=19884+1550=21434，scratch=42868 页≈167MB，F_a_target=13740，A0_req=56864；
-priming 需消耗 A0-2C_des-F_a≈42319 页 ≈3.5k 条 48832B 报文（skb slab 开销由循环实测
-吸收）；预暖约 -1680 页 → A_pre≈12060；C_actual≈C_des-PCP/CMA 损失(≤726)≈20700；
-A_post≈32760；M_budget≈(32760-10668-6144-15)/12≈1328；
+GAP=6176，C_des=19916+1550=21466，scratch=42932 页≈168MB，F_a_target=13740，
+A0_req=56928；priming 需消耗 A0-2C_des-F_a≈42319 页 ≈3.5k 条 48832B 报文（skb slab
+开销由循环实测吸收）；预暖约 -1680 页 → A_pre≈12060；C_actual≈C_des-PCP/CMA 损失
+(≤726)≈20740；A_post≈32800；M_budget=floor((32800-10668-6176-15)/12)≈1328；
 M_need=ceil((12060+2048)/12)+1≈1177 → M≈1328（T_cap=128×339 足够）。
-若设备 free 降到历史低点 71554（cma≈49）→ A0≈60241 ≥56864 仍过（余~3.4k），
-priming 少于 300 条，A_pre/M 不变。
-QEMU glmatch（low≈10668，hh=0，cma=0）→ C_des≈21184，A0 很大（~400k 页）→
-priming≈28k 报文（R=256 对 × per_sock 339 =86k 容量足够），预暖后 A_pre≈12060，
-A_post≈32860，M_budget≈1335, M_need≈1177 → M≈1335。若 QEMU 未设 glmatch/wmem，
-R 容量/水位路径将按 §3 前置检查 fail-closed abort（不会误跑）。）
+若设备 free 降到历史低点 71554（cma≈49）→ A0≈60241 ≥56928 仍过（余~3.3k），
+priming 仅少量报文，A_pre/M 不变。
+QEMU glmatch（low≈10668，hh=0，cma=0，managed 较小 → max_hh≈6k，GAP≈8k）→
+C_des≈21-24k，A0 很大（~400k 页）→ priming 约 28-30k 报文（R=256 对 × per_sock 339
+=86k 容量足够），预暖后 A_pre≈12060，A_post≈32-35k，M_budget≈1320-1600，
+M_need≈1177 → M≈1300-1600。若 QEMU 未设 glmatch/wmem，R 容量/水位路径将按 §3
+前置检查 fail-closed abort（不会误跑）。）
 
 ---
 
@@ -495,20 +502,34 @@ T(128) tight；均设 SO_SNDBUF=8MiB；全部在第一次 `A0` 测量前创建�
   quota 校验防 EAGAIN；遇到 ENOMEM 按 §4.2 step10 处理。
 - P/R/T 都使用独立 socket，capture_unix_drain 只扫 T；P/R 永不 recv/close 直到进程结束
   （P 只 recv 14 做预暖，留 2 live；R 满载至 walk 之后，不进 readback 扫描）。
+- 实现期需显式处理的所有旧 socket 触点（R6 下 `#ifdef GL_R6_CAPTURE_PREP` 分支，避免
+  旧数组 -1/未初始化或误用）：`setup_sockets()`（改为建立 P/R/T 三组并把三组初始化 -1）、
+  `close_all_sockets()`（关闭 P/R/T）、main 开头 `spray_sockets[kind][i]=-1` 初始化循环
+  （同时初始化 r6 数组）、`send_prefill/send_burst/spray_index/burst_index`（R6 不调用；
+  refresh/send 路径用新数组或 #error 排除）、`capture_diff()`（旧 0x1550 偏移，仅非 R6
+  编译/调用；R6 只用 `capture_unix_drain` 的 compact 分支）、以及 `capture_unix_drain`
+  内 `spray_sockets[1]` 全部替换为 T 组；任何 R6 下仍被引用旧 `spray_sockets` 的路径
+  由编译/代码审查逐一清零。
 
 ### 4.5 QEMU harness 改动（`scripts/qemu-init.c`，仅 R6 QEMU 脚本启用）
 
 新增 cmdline flag `glmatch=1`；qemu-init（root，mount 完 proc/sys 后、exec `/exploit` 前）：
 - 写 `/proc/sys/net/core/wmem_max` 与 `rmem_max` = `8388608`（设备实测值）；
 - 写 `/proc/sys/vm/min_free_kbytes` = `9078`、`extra_free_kbytes` = `27852`
-  （设备 zoneinfo min=2269/low=10668/high=12104 反推：scale_factor 默认 10，
-  delta=high-low=1436=managed*10/10000，extra=(low-min-delta)*4=27852 kB，
-  min_free_kbytes≈9078）。
-- 随后读 `/proc/zoneinfo` 解析 QEMU 当前 managed_pages/min/low，计算并写
-  `/proc/sys/vm/watermark_scale_factor`（clamp 1..1000）使
-  `low = 10668`（设备实测 low；若 QEMU managed 太小导致无法精确，取最接近值并记录）；
-  再读回打印 `[qemu-init] glmatch: file low=<x> high=<y> min=<m> managed=<n>`，
-  脚本记录并要求 `|low-10668| <= 128`（否则该 run 记为 harness 偏差，需调整）。
+  （由设备 zoneinfo min=2269/low=10668/high=12104 反推：scale_factor 默认 10，
+  `delta=high-low=1436=managed*10/10000`；`extra` 项在 `__setup_per_zone_wmarks`
+  按 `extra_free_kbytes>>2 * zone_managed / vm_total_pages` 缩放，设备上
+  vm_total_pages 略大于 managed，故 27852 kB 为近似值，QEMU 上以实测校准为准）。
+- 随后读 `/proc/zoneinfo` 解析 QEMU 当前 managed/min/low；写
+  `/proc/sys/vm/watermark_scale_factor` 并读回 low，迭代（≤6 次，clamp 1..1000）
+  使 `|low - 10668| <= 128`（实测 QEMU -m2048 managed=486550、min=2269、extra=27852
+  时：scale=28→low=10195，scale=100→low=13698，故 scale≈37/38 可达 10668±128；
+  迭代按 managed/10000 步进）。每次写后读 `/proc/zoneinfo`；最终打印
+  `[qemu-init] glmatch: wmem=<n> rmem=<n> min_free_kbytes=<n> extra_free_kbytes=<n>
+  watermark_scale_factor=<n> zone=DMA min=<n> low=<n> high=<n> managed=<n>`；
+  脚本要求 `|low-10668| <= 128`，否则记录 harness 偏差（不启动该 run）。
+- 注意：QEMU 的 `nr_highatomic` 是动态值（通常 0，设备为 11264），无法用 sysctl
+  伪造；exploit 运行时读取并按 §3 公式扣除，所以设备与 QEMU 的水位约束都按实际值计算。
 - 打印一行 `[qemu-init] glmatch: wmem=... rmem=... min_free_kbytes=... extra=...`
   供日志审计。其它 QEMU 测试不加 `glmatch`，行为不变。
 - 不改 RLIMIT_NOFILE（<2600 fds 已在 4096 内）；不改 uid（root 对 SO_SNDBUF 的 cap
@@ -610,7 +631,7 @@ T(128) tight；均设 SO_SNDBUF=8MiB；全部在第一次 `A0` 测量前创建�
   * `/proc/zoneinfo`：唯一 populated zone DMA；解析 `pages free/low/min/high/
     nr_highatomic/protection`、各 CPU high/batch/vm stats threshold；计算
     `A0 = free - CmaFree/4 - highatomic`；要求 `A0 >= A0_req`（用设备当前 low 计算，
-    约 56864 页≈222MB 可分配空闲；若低于则停，等设备空闲/冷却后再试，不启动 gl）。
+    约 56928 页≈222MB 可分配空闲；若低于则停，等设备空闲/冷却后再试，不启动 gl）。
   * `/proc/meminfo`：记录 MemFree/MemAvailable/CmaTotal/CmaFree；要求 MemAvailable ≥
     1024MiB。
   * `/proc/slabinfo` 含 `skbuff_head_cache`（320/25/2 或 objperslab≥24）、`mm_struct`
