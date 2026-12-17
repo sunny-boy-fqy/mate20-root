@@ -1,542 +1,665 @@
-# 真机 v8 R6 方案：r5 PI walk panic 根因分析与 capture 确定性修复（rev3，48832B order-3 frag 方案；待复核）
+# 真机 v8 R6 方案：r5 PI walk panic 的确定性 capture 修复（rev4，紧凑 4KB 模板 + 全池消耗 + 垫片证明 + prefetch 预暖；待复核）
 
-日期：2026-12-17
+日期：2026-12-18
 前置：r5 真机（`ghostlock-dev-unix-null` sha
 `0b8cd289620b5b8f3fd33185c3c6aa15ab3b65bbf51fcf954514754a0e703743`）在首次 PI walk 处
 kernel panic（`notes/EVIDENCE.md` §九·三十四 §11、`work/logs/dev-v8-full-r5.log`）。
-已停止，未重试；R5 基线快照已提交（git `5fb5dc6`）。
+已停止，未重试；R5 基线快照已提交（git `5b5dc6`）。当前 HEAD `b41ad81` 为被拒的 rev3；
+本 rev4 **尚未实施任何源码改动**（按约定，先两名独立审查 ACCEPT 后再改代码）。
 
-> rev3 相对 rev2 的核心改动（按两轮独立审查的 REQUIRED CHANGES）：
-> 1. **tight spray 改为 48832B datagram**（head=16KiB order-2，frag=**32KiB order-3**；
->    payload 在 offset 0 与 16064 各放一份 fake page）。frag 的 order-3 请求直接取
->    `free_area[3]` 头（不受 `free_area[2]` backlog 影响），且上半区(bit15=1)目标与
->    buddy 合并为 order-4/更高阶时，有限个 tight 报文内必能拆到 S；解决 rev2 P0-3。
-> 2. **内存预算重写**：shape 256MiB；reserve 计入 `low + CmaFree + PCP + 32MiB margin
->    + tight_reserve(2048×50KiB=100MiB)`；priming 由同一 48832B 报文完成（每报文
->    1×order-2 head + 1×order-3 frag，一次流同时排空低阶与 order-3）；解决 rev2 P0-2。
-> 3. **预暖严格两阶段**（先 512×24 小报文全发完，再 512×22 收），运行时读 /proc/slabinfo
->    校验 `skbuff_head_cache` 与 `dma-kmalloc-512` 几何及实测空闲对象数
->    `num_objs-active_objs >= N + tight + 2048`；解决 rev2 P0-1。
-> 4. **禁止第二次 send_burst**（rev2 P0-1 execution）；tight 发送数必须 == SPRAY_BURST_MAX，
->    否则 `ABORT-TIGHT-SPRAY`；`SPRAY_BURST_MAX=2048`。
-> 5. **显式宏 `GL_R6_CAPTURE_PREP`** 只对 dev-unix-null / scap-null / scap-null-d200
->    开启（Makefile），显式包含 `GL_NO_SHRINK`/`GL_SPRAY_ORDER3`/`GL_HDR==0` 前提；
->    其他历史目标行为不变。
-> 6. **zoneinfo/meminfo 解析**按 `Node N, zone NAME` 分块 + 关键字状态机；要求唯一
->    populated zone 且名称为 DMA；`managed_sum*4` 与 `MemTotal` 误差≤4096 kB；读 CmaFree、
->    PCP count；所有日志/printf 在 priming 之前完成；priming 后到 close(A) 期间只允许
->    K2-f 的 close、Fix C cached slabinfo 预采样、close(A)（S 此时仍被 A memfd 钉住）。
-> 7. K2-c kill/waitpid 改为 fail-closed（EINTR 重试、校验 SIGKILL、计数）；K2-e RCU settle
->    1s（EINTR 安全）；occ stop/join 明确在 K2-c 之后、A 已死；K2-f 按 ref/数组索引关闭
->    并校验 70/16；36/35/pad0 断言；RLIMIT_NOFILE 预算显式断言。
-> 8. 版本号改 **v14**（仓库现有 v13 为外部未提交原型产物，保留不动、不作证据）；
->    QEMU 脚本/统计/门限/构建矩阵/真机 RUNBOOK-R6 预检阈值补全。
-> 9. §1.2 的 HW futex PI 措辞修正（默认 `g_hw_futex_pi_enabled=1` ⇒ is_hw=false；
->    若运行期被写为 0x3，`dynamic_qos_enqueue` 会因 `g_sysctl_qos_sched` 缺 bit 立即返回，
->    仍不影响 walk 结果）。
-
-## 0. 结论摘要
-
-1. **walk 本身在设备上的几何/结构与 QEMU 一致**（§1，逐指令复核 `Image-hma`）；r5 panic
-   与 QEMU 历史同类（guard ok=1 但 spray 未命中 S → walk 在空/脏 fake lock 上 panic）同型：
-   **walk 前 S 没有被 payload 覆盖**。
-2. **QEMU capture 延迟证据**：v8..v12 全部 11 次成功运行的
-   `[capture] unix scan: peeks=` 落在 392..1298（hit socket 27..92；QEMU 每 socket
-   ~14 个 32448B 报文），S 要等数百到 ~1300 个报文才被 split/命中。主因是 close 前
-   kill A 时释放的 1024 个 16KiB 内核栈（order-2）+ pre/post 70 + ballast 16 等低阶
-   空块先被 buddy 消耗。设备额外有：自身 `skbuff_head_cache`（order-1）slab 扩展在
-   close 后首个页分配可能直接拆 S；后台 order-3 分配直接偷 `free_area[3]` 头的 S。
-3. **rev3 机制**：
-   - K1：ksnitch 成功先 `drop_pile()`（leader 仍 park 持 mm），release 时不再集中释放
-     1025 个 order-2 栈。
-   - K2：fixed window 中先对 70 个窗口 pre/post 与 16 个 drain ballast 孩子
-     `open_mem`（mmgrab）→ kill+waitpid（栈/页表/任务结构提前释放）→ occ stop/join →
-     RCU settle 1s → K3 → 按原顺序 close 70+16 fds 产生与 r5 等价的 70 free + 16 push
-     （目标 slab 在 K3 全程 FULL inuse=36）。
-   - K3：shape 256MiB → 两阶段 skbuff 预暖（约 11264 空闲对象）→ 读 zoneinfo/
-     meminfo/wmem_max/slabinfo 计算并校验预算 → 发 N 个 48832B priming 报文（≤2048，
-     同时排空 free_area[2]/[3] 低阶）→ close fds → Fix C 预采样 → close A memfd
-     （discard S）→ tight spray 2048 个 48832B 报文 → guard → walk。
-   - 48832B 报文的两个 payload 副本（head@0、frag@16064）都建 fake page：
-     * S 未合并：close 后 S 在 free_area[3] 头；tight 第 1 个报文的 head order-2 请求
-       若 free_area[2] 空则拆 S（payload@0 落在 S），否则 frag order-3 直接取 S
-       （payload@16064 落在 S）⇒ **第 1 个报文必命中**（仅需 window 极小）；
-     * S 与 buddy 合并为 order-4（含 bit15=1 上半区）：frag 请求按 UNMOVABLE 阶扫描，
-       最坏第 2 个报文命中（上半区：第 1 个 frag 拿低半 buddy、S 被压回 free_area[3]；
-       第 2 个 frag 拿 S）；若与 order-3 残留/更高阶合并，按 priming 后的阶梯/阶数
-       上界 ≤255 个报文，tight 2048 覆盖；
-     * migratetype fallback 残留按 pageblock ≤128 个 order-3 块计，仍在 tight 余量内；
-       QEMU-only diag 记录 buddy order2/3/4 + pagetypeinfo 验证。
-4. **可证伪性**：QEMU v14 r1+d200（加跑直至覆盖一次 bit15=1 上半区，最多4次）全部
-   SUCCESS；`capture-prep` 行含 zone DMA/free/low/CmaFree/PCP/slabinfo 实测值；
-   `tight spray: af_unix=2048`；`peeks ≤64 && hit socket ≤4`；`burst_sends=0`；
-   guard `A -> A-1 ok=1` 且 total_objects −36；全链 PASS。未达门限则停止重析，不上真机。
+> rev4 相对 rev3 的**根本改动**（针对 rev3 两名审查员的 P0 全量重做）：
+>
+> 1. **紧凑 4KB fake page 模板**：所有 walk 访问的字段（fake task T、11 对 lock/waiter、
+>    哨兵 PRV、readback 字段）压进单页 0..0x9FF；48832B 报文在每个 4KB 边界各复制一份
+>    （head 区 4 个 + frag 区 8 个）。任意 order（order-0/1/2/3）与任意 head/frag/fallback
+>    4KB 页落在 S 都是合法页。**彻底消除 rev3 P0-1「order-3 frag 静默退化 order-0 后
+>    payload 不完整」**。
+> 2. **不再声称 S 在链表头/短阶梯**：证明改为「**消耗整个可分配真实池 F_a**」。priming
+>    把可分配池（`A = free - CmaFree - nr_highatomic`）压到受控值；close(A) 前用交替
+>    madvise 造出一批 **order≤2 的 MOVABLE 空闲垫片 C**（实测 8192 页 → 8016 页 order-0）。
+>    tight 48832 报文（head order-2 + frag order-3，每报文固定消耗 12 页真实池）会把
+>    U/M/R 三类、order3..10、已合并/未合并/head-insert/tail-insert 的**全部真实池**
+>    （含 S）消费掉；垫片 order≤2 在 fallback 里优先级低于任何 order≥3 块（S 恒为
+>    order≥3），故 S 被取走前垫片**一页都不会被消耗**，水位始终满足 fastpath LOW。
+>    要消耗的报文数上界 = `ceil(F_a/12)+1`，由运行时实测推导 M（约 device 1.2k、
+>    QEMU ~0.5k），而不是拍脑袋 2048。**关掉 rev3 的 tail 插入/合并/fallback pageblock/
+>    水位 min 保留全部 P0**。
+> 3. **skbuff_head_cache 预暖**：tight 每报文先分配 1 个 `sk_buff`（order-1 slab），若预暖
+>    不足，新的 slab 页分配可能先把 S 拆成 order-1 块（非 payload）→ panic。新增两阶段
+>    小报文预暖（512 对 socket × 16 发 / 14 收，留 1024 live，slabinfo 实测 free≈7168），
+>    并用规划到的 M 校验 `num_objs-active_objs >= M+1024`。QEMU 实测发 600 条 48832B
+>    后 skbuff slab 数不增（335→335）。**解决 rev3 未覆盖的 order-1 slab 抢 S 漏洞。**
+> 4. 其余 P0/P1：显式 memcg（根 cgroup/未挂载校验）、watermark 公式逐项对齐
+>    （cma/highatomic/reserve/vmstat threshold/PCP）、`__GFP_NORETRY` 早退、K2 memfd
+>    deferred-free 顺序、occ/RCU、QEMU harness 对齐设备 sysctl、abort/exit 安全。
+>
+> 注意：rev4 **不需要** rev3 的 256MiB shape、两阶段 skbuff 大报文 priming/tight 变化、
+> ashmem/pipe 载体、order-3 prewarm 池 N 公式。rev4 的 tight 仍是 48832B AF_UNIX
+> datagram，但数量 M **运行时计算**（不是固定 2048），并且**不存在第二 burst**。
 
 ---
 
-## 1. 排除 walk 几何/结构差异（`work/ota/Image-hma` 反汇编复核）
+## 0. 本次新增的实测/实验证据（均为只读或 QEMU；未动源码）
 
-### 1.1 载体/waiter 栈几何
+### 0.1 设备侧（只读查询，2026-12-18，未运行 exploit）
 
-- `SyS_setsockopt` 真体 `0xffffff8009f58a54`（帧 0x60）→ `sock_common_setsockopt`
-  `0x9f5e86c`（`sub sp,#0x40`）→ `udp_setsockopt` `0xa0acc68`（帧 0x30）→
-  `do_ip_setsockopt` `0xa06cd44`（`sub sp,#0x1b0`）；MCAST_JOIN_SOURCE_GROUP(0x2e) 在
-  `0xa06cfac` 验 `optlen==0x108`、`0xa06cfe8` `add x0,sp,#0x38; mov w2,#0x108`
-  ⇒ copy 目标 = E−(0x60+0x40+0x30+0x1b0)+0x38 = **E−0x248**。
-- `SyS_futex` `0x82b1320`（帧 0xa0）→ `do_futex` 真体 `0x82aaf7c`（`-96`+`0x1c0`
-  =0x220，futex_wait_requeue_pi 内联）；cmd=11 在 `0x82ac204` `add x2,sp,#0xd0` 调
-  `rt_mutex_wait_proxy_lock` `0x82450c4` ⇒ waiter=**E−0x1f0**。
-- 偏移 0x58 = `GL_WAITER_OFF`，`GL_CARRIER_LEN=0x108` 覆盖 waiter 到 0xb8；与
-  `glstage.c` 静态断言一致；设备 r1 `--carrier-only` PASS。
+- `/proc/zoneinfo`（唯一 populated zone：DMA；Normal/Movable managed=0）：
+  * `pages free` 在 71.5k..110.9k 页之间波动（286..444MB）；`managed 1436852`；
+    `min 2269` `low 10668` `high 12104` `protection: (0,0,0)`；
+  * **`nr_highatomic 11264`**（=11 个 pageblock，44MB；watermark 对普通分配会扣除它，
+    rev3 预算未计入——这是 r5 期间 free 看似够但 fastpath 可能已失效/走 slowpath 或
+    order-3 NORETRY 失败退化 order-0 的重要来源）；
+  * pagesets：每 CPU `high: 378 batch: 63`；`vm stats threshold: 56`。
+  * 反推设备 watermark sysctl（scale_factor 默认 10）：
+    `delta = high-low = 1436 = managed*10/10000`；
+    `extra_free_kbytes = (low-min-delta)*4 = 6963*4 = 27852 kB`；
+    `min_free_kbytes ∈ [9076,9079]`（取 9078）。用于 QEMU harness 对齐（见 §6.3）。
+- `/proc/meminfo`：`MemFree 406556 kB`、`MemAvailable 2411212 kB`、
+  `CmaTotal 1024000 kB`、`CmaFree 196..5824 kB`（=49..1456 页；运行时会变，必须实时读）。
+- `/proc/sys/net/core/{wmem_max,rmem_max}` 均可读，值 **8388608**。
+- `ulimit -n` = `ulimit -Hn` = **32768**。
+- `/proc/self/cgroup` 含 `5:memory:/`（根 memory cgroup）；
+  `/dev/memcg/memory.limit_in_bytes` 与 `memory.kmem.limit_in_bytes` 均为
+  `9223372036854771712`，`memory.kmem.usage_in_bytes=0`。内核
+  `memcg_kmem_charge()` 对 root memcg 直接 return 0（`mm/memcontrol.c:2485`），
+  故本进程 `__GFP_ACCOUNT` 分配不会因 memcg 失败。
+- `/dev/ashmem` crw-rw-rw- `ashmem_device`，uid 2000 **可 open**（但 rev4 不使用 ashmem）。
+  `/dev/ion` 为 system:system 664，shell 无写权限且 SELinux 会拦（不依赖）。
+- `/proc/slabinfo`：
+  * `skbuff_head_cache 320B 25 obj/slab 2 pages/slab`（order-1）；
+  * `mm_struct 896B 36 obj/slab 8 pages/slab`（order-3）；
+  * `dma-kmalloc-512 512B 32 obj/slab 4 pages/slab`（order-2）；
+  * `dma-kmalloc-4k 4096B 8 obj/slab 8 pages/slab`（order-3）。
+  * 实例：`skbuff_head_cache 3815/3975`（free=160）→ 必须预暖。
+- `stat` 读 `/proc/self/status` 的 CapEff=0；`/proc/buddyinfo`、`/proc/pagetypeinfo`、
+  `/proc/vmstat`、`/proc/kpageflags` 仍被 SELinux 拒读；`/proc/zoneinfo`、`/proc/meminfo`、
+  `/proc/slabinfo`、`/proc/sys/net/core/{w,r}mem_max` 可读。
 
-### 1.2 设备 PI walk 真实路径/偏移（与 payload 对齐）
+### 0.2 QEMU 诊断（本次运行，未改源码）
 
-- `rt_mutex_adjust_pi` `0x8244b38`：pi_lock `+0x87c`、pi_blocked_on `[x0,#2208]=0x8a0`、
-  waiter->prio `[x23,#80]=0x50`、waiter->lock `[x23,#56]=0x38`；`0x8244cf0..d04` 调
-  `rt_mutex_adjust_prio_chain(W,0,NULL,next_lock,NULL,W)`。
-- `rt_mutex_adjust_prio_chain` `0x8243e68`：`wait_lock=[lock+0]`、owner `[lock+0x18]`、
-  top_waiter `[lock+0x10]`→`w->lock=[w+0x38]==lock`（`0x82441ac`）；rb_erase_cached
-  写原语；`pi_waiters=0x888`、leftmost `0x890`、`pi_top_task=0x898`、
-  `pi_blocked_on=0x8a0`；`rt_mutex_enqueue` `0x82449e4`；enqueue_pi `0x82434c8` 用
-  `[FT+0x888]`/写 `FT+0x890`；`rt_mutex_setprio` 调用 `0x82444c8`。
-- `rt_mutex_setprio` `0x81e12e0`：`normal_prio 0x148`、`prio 0x140`、`sched_class 0x150`、
-  `on_rq 0x13c`、`cpu 0x11c`、`pi_top_task 0x898`、`vip_prio 0x6c`、`usage 0x28`、
-  `pi_lock 0x87c`。`0x81e17fc` 写 `&rt_sched_class` 到 FT+0x150；`0x81e1800` 写 prio；
-  `check_class_changed` `0x81e1af4..1b9c`：旧类 `[PRV+0x90]`（S+0x1890，payload 清零区）
-  =0 ⇒ 跳过；新类 `switched_to` 走 CFI 跳表调用 `switched_to_rt` 读 `on_rq=0` 返回；
-  `0x81e16c0..16ec` 旧类 dequeue 间接调用被 `on_rq==1` 跳过（payload FT+0x13c=0）。
-- HW futex PI：默认 `g_hw_futex_pi_enabled=1`（仅 SUPPORT 位，`futex.c:4215`）⇒
-  `is_hw_futex_pi_enabled()` = false，`rt_mutex_calculate_vip_prio` 走 `p->vip_prio=0`；
-  若运行期被写 0x3，`rt_mutex_adjust_and_return_qos` 可能进入
-  `dynamic_qos_enqueue`，但 `g_sysctl_qos_sched=0x281` 缺 0x2 位默认立即返回；两种
-  情况 walk 结果一致（prio=30 与 W->prio≥100 使 mix/equal 比较相同）。
-- 结论：S 上是 payload 时设备 walk 应完成写原语 + 写 FT+0x150，不因结构/偏移/CFI 崩。
-  r5 panic 最可能 S 非 payload（QEMU 历史同类 miss：`NULL pointer dereference at 0x38`）。
-
-### 1.3 payload 布局核对（GL_HDR=0）
-
-- 当前 32448B：head payload[0..16063]→S..S+0x3EBF；frag payload[16064..32447]→
-  S..S+0x3FFF；关键字段均在 S+0x0..S+0x1890（<0x3EC0）。
-- R6 48832B：head 16064 字节不变；frag payload[16064..48831]（32768 字节）→
-  S..S+0x7FFF；在 payload+16064 以 len=32768 重建 fake page（相对偏移 0..0x1558），
-  PRV 区（相对 0x1800）为零；capture 候选偏移不变（head 0x1550 / frag 0x5410）。
-- `rb_erase_cached` 分支写 `*(target)=S`、读 `S+0x10=0` 写 `S+0x8=target`（清零区）。
-
----
-
-## 2. 根因、zone/内存与释放时序证据（实测）
-
-### 2.1 QEMU capture 延迟（v8..v12）
-
-- 表同 rev2：peeks 392..1298，hit socket 27..92。QEMU `sysctl_wmem_max=SK_WMEM_MAX
-  = SKB_TRUESIZE(256)*256 = 229376`，`sk_sndbuf=2×=458752`；32448B 报文 truesize
-  = `(16064+320+320)+16384 = 33088`，每 socket 允许 14 条（13×33088=430144<458752；
-  14×33088=463232≥458752 拒绝下一条），与 `peeks=800, hit socket=57`（57×14=798）吻合。
-- 设备 `wmem_max=8388608`，`sk_sndbuf=16MiB`；每 socket 容量远大于本方案用量。
-
-### 2.2 设备 zone 布局（实测；`work/dev/device-info/proc-dump.txt:47,68-107`）
-
-- `MemTotal 5747408 kB`；`Node 0, zone DMA managed=1436852 pages`；
-  1436852×4=5747408 kB = MemTotal ⇒ **所有 managed 页都在单一 populated zone DMA**；
-  设备当前 `/proc/zoneinfo` 中 Normal/Movable 均 `managed 0` 且 `pages free 0`
-  （即使被打印也 managed=0）；`low=10668 pages≈42.7MiB`、`min=2269`、`high=12104`。
-- `CONFIG_ZONE_DMA=y`、`CONFIG_MEMORY_AFFINITY` 未开；`arch/arm64/mm/init.c:
-  max_zone_dma_phys()/zone_size_config()` 支持此布局；QEMU `-m 2048` 内存全部 <4GiB，
-  `arch/arm64/mm/init.c` 的 `arm64_dma_phys_limit=min(4GiB,end)=2GiB` ⇒ Normal managed=0，
-  同样单 DMA zone（工作日志 `work/logs/lp-layout-r1.log:1012-1014` 可证）。
-- 源码：`__kmalloc_reserve` 无条件 `flags |= __GFP_DMA`（`net/core/skbuff.c:141`），
-  `skbuff_head_cache` 是 `SLAB_CACHE_DMA`；大报文 head（order-2）走 DMA zone；
-  frag 在 `alloc_skb_with_frags` 用 `sk->sk_allocation=GFP_KERNEL`（`net/core/sock.c:
-  2863`，无 DMA/MOVABLE/ACCOUNT），在单 DMA zone 下与 head 落同一 zone，且两者
-  都是 `MIGRATE_UNMOVABLE`（无 `__GFP_MOVABLE`），与 mm_struct slab 页同 free lists。
-- CMA：`CONFIG_CMA=y`、`cma=32MB` config；设备实测 `CmaTotal=1024000 kB`（1 GiB CMA
-  reserve）、`CmaFree=0 kB`（随时间可变）。`pages free` 含 `NR_FREE_CMA_PAGES`，而
-  UNMOVABLE watermark 会扣除 CMA 页 ⇒ 预算必须减 `CmaFree`；同时计入 zoneinfo 中
-  各 CPU pageset `count:` 之和（PCP pages）。
-- slab 几何（设备 `/proc/slabinfo` 实测）：
-  - `skbuff_head_cache` 320B, 25 对象, 2 页/slab（order-1）；
-  - `dma-kmalloc-512` 512B, 32 对象, 4 页/slab（**order-2**；小报文 data 走这个
-    `__GFP_DMA` cache；`kmalloc-512` 同名几何但非小报文所用）；
-  - `task_struct` 3776B, 8 对象/8 页（order-3）；`mm_struct` 896B, 36 对象/8 页；
-    `kmalloc-8k` 4 对象/8 页；`kmalloc-1k` 32 对象/8 页。
-- 设备 `/proc/buddyinfo`、`/proc/pagetypeinfo`、`/proc/cmdline` 被 SELinux 拒读；
-  `/proc/zoneinfo`、`/proc/meminfo`、`/proc/slabinfo`、`/proc/sys/net/core/wmem_max`
-  可读（实测）。
-
-### 2.3 现有 R4 释放顺序关键事实
-
-- 目标 slab SL1 burst 后 FULL（36 对象）；A 的 mm 对象由 kill A 前打开的 `leak_mem_fd`
-  （proc_mem_open mmgrab）保持分配。
-- prefill 13 个 ballast push 在 open A memfd 前完成；`s->cpu_partial=13`（mm_struct
-  896B<1024）；`put_cpu_partial` 旧 `pobjects>13`（`mm/slub.c:2462-2510`, 严格大于）
-  触发 `unfreeze_partials`；16 个 drain push 提供余量（即使链被背景清空也能 drain）。
-- 一旦 70 个 pre/post 对象开始 free，目标 slab 可能在几十次 free 内被 thaw 到 node
-  partial（inuse>0，所有 CPU 可见）⇒ **priming 必须在它们都还活着（目标 FULL）时做**，
-  故需 K2 的 fd pin deferred-free。
-
-### 2.4 释放时序事实（rev3 修正）
-
-- 内核栈：`!VMAP_STACK`, `THREAD_SIZE_ORDER=2`, `THREAD_INFO_IN_TASK`；任务 TASK_DEAD
-  切换时 `finish_task_switch` → `put_task_stack(prev)` → stack_refcount 0 →
-  `free_thread_stack` → `__free_pages(page,2)`（`sched/core.c:3540`，`fork.c:370-388`）。
-  子进程 pin CPU2，waitpid 返回前栈已释放（K2-c 阶段，早于 priming）。
-- task_struct：`release_task()` 经 `call_rcu(delayed_put_task_struct)`（`exit.c:175-225`）
-  异步 `__put_task_struct` → `free_task`（含 `signal_struct` 等）；70 个连续 burst 孩子
-  最多约 8-9 个 order-3 task_struct slab 可能整块归还；K2-e 留 1s settle，残余才会在
-  priming 后出现（且 48832 priming/tight 会按 order-3 消耗）。
-- K2-f 的 `close(fd)`：`mem_release` → `mmdrop` → `__mmdrop` →
-  `mm_free_pgd`（PGD 页 `free_page` 进 PCP，不立即合并；`arch/arm64/mm/pgd.c`）→
-  `free_mm` → `kmem_cache_free`；同时释放 86 个 `struct file`（filp 320B/25/2 页 order-1）
-  以及 proc inode/dentry（若 dcache 不保留）。最坏释放量以 order-1/2 页计在数十页内，
-  会被 tight 的 48832 请求与 2048 报文余量吸收。
+1. **S 的 pageblock 类型 / zone 状态**（基于现有 v12 流程 + `GL_HOLD_AFTER_SPRAY=240`
+   的临时构建 `work/tmp/gl-diag`，QEMU gdb 在 HOLD 点读 struct page/pageblock/usemap）：
+   - target S=0xffffffd5f3db8000；`struct page` flags=0x40020000、ref=1、mapping=0、
+     PG_head（说明被我们某条 skb 的 compound 页拿到；页面首字=marker）。
+   - pfn=0xb3d58，section=2，`get_pfnblock_migratetype` 位图实测 **mt=0 (UNMOVABLE)**。
+   - zone（DMA）当时 watermark: min=1393, low=1878, high=2363, highatomic=0；
+     各 order `free_area[o].nr_free`（全 migratetype 合计）：
+     o0=542, o1=352, o2=270, o3=94, o4=25, o5=14, o6=10, o7=7, o8=7, o9=3, o10=377。
+     fa[3][U/M/R] 首节点均为 `private(order)=3`、ref=0、正常挂在链表。
+     结论：QEMU 里 r5 失败不在 S 的类型；r5 真机失败最可能的两个原因
+     （a）设备 highatomic=11264 下 order-3 NORETRY 走慢路径/退化 order-0，而 32448B
+     payload 的 fake page 跨两个 4KB 页，order-0 页只覆盖一部分 → walk 踩空；
+     （b）S 的 pageblock 为 MOVABLE/RECLAIMABLE 或位于长链表尾，4096 条 order-2 报文
+     在 8192 次 order-2 请求内吃不完 500MB 的 M/R 真实池。rev4 对两者都给出闭式。
+2. **垫片可行性（QEMU root 读 /proc/pagetypeinfo，commands 见 `work/tmp/pt_test.c`）**：
+   - anon 64MB（16384 页）顺序 touch（单线程）后 `madvise(MADV_DONTNEED)` 奇数页
+     （8192 页）：pagetypeinfo 显示 `DMA, type Movable` 的 order0 从 0→**8016**，
+     order1 仅 1，order2+ 无新增；pageblock 类型计数不变（U 6/M 504/R 2）。
+     => 交替 madvise 产生 order0/1 MOVABLE 垫片（PCP 约 176 页不计入）。
+   - 16064B AF_UNIX 报文（每报文 head data 16KB=order-2；512 对 socket 每对 4 条，
+     共 2048 条）发送后：U pageblock 数 6→24（+18，fallback 偷 order-10 Movable 后
+     `change_pageblock_range` 转 UNMOVABLE）；释放一半 socket（2048 个 order-2 块=8192
+     页）后：U order2 从 1→**2049**，order3+ 无新增。=> 报文/页块按 socket 交替释放能
+     得到干净 order-2 的 U 空闲块；同时验证被 fallback 偷的 M order-10 块确实被转 U。
+3. **skbuff_head_cache 预暖**（`work/tmp/prewarm_test.c`，QEMU）：
+   - 512 对 socket × 16 条 128B 小报文（共 8192）→ 每对 recv 14（留 2 live=1024）：
+     `skbuff_head_cache active=1331 num=8375`（free=7044，slab=335）；
+     `dma-kmalloc-512 active=1360 num=8416`（slab=263）。
+   - 随后用 128 对新 socket 发 600 条 48832B：`skbuff_head_cache` num/slab 数
+     **仍为 8375/335（无新 slab 页分配）**，active 1331→1815。
+   - QEMU `/proc/self/cgroup` 无 memory 行；`CmaTotal/CmaFree` 均打印 0 kB。
 
 ---
 
-## 3. R6 修复方案（rev3）
+## 1. rev3 审查 P0 在 rev4 中的闭合方式（逐条）
 
-改动：`exploit/Makefile`（给 3 个 R6 目标加宏/调整 SPRAY 参数）、
-`exploit/tools/ksnitch.c`（K1）、`exploit/tools/ghostlock.c`（K2/K3/48832/capture）、
-新增 `work/tmp/run-v14-qemu.sh`、`handoff/RUNBOOK-R6.md`、initramfs v14。
+| rev3 缺陷 | rev4 处理 |
+|---|---|
+| `__free_one_page` tail 插入/高阶合并导致 S 不在链表头，tight 2048 吃完 | 不依赖链表位置。证明改为：可分配真实池所有块（U/M/R、任意 order≥3、任意合并形态）在 `F_a` 页以内；每报文在 S 被取走前**必然**从真实池分配 `4+8=12` 页（head order-2 + frag order-3）；`M > F_a/12` 报文内必取到 S。tail/合并只会改变同一池内顺序，不影响总页数上界。 |
+| order-3 frag `__GFP_NORETRY` 失败后 `alloc_skb_with_frags` 静默退化 8×order-0，rev3 payload 跨页失效 | 紧凑模板**每个 4KB 边界一份完整 fake page**；order-0 页落在 S 页也完全有效。且证明在 S 被取走前 frag order-3 **不会失败**（watermark fastpath 通过 + `__zone_watermark_ok` 循环必然看到 order≥3 的 S 块）；order-0 退化只可能发生在 S 已被取走之后，无害。 |
+| `__GFP_ACCOUNT` memcg 可能使分配失败并释放页 | 运行时校验：`/proc/self/cgroup` 无 memory 行，或 memory 行路径为 `/`（root memcg，`memcg_kmem_charge` 直接返回 0）；否则 ABORT exit(5)。设备实测 root；QEMU 未挂 memory。 |
+| 水位：CMA/highatomic/lowmem_reserve/PCP 未算；`__zone_watermark_ok` order>0 还需 order≥3 适合块 | 显式定义 `A = pages_free - CmaFree_pages - nr_highatomic`（与内核 fastpath 扣除项逐项一致，lowmem_reserve=protection[0]=0 计入）；垫片 C 保证 S 取走前 `A >= C > low + reserve + 6151`，且 S 本身即为 U/M/R 链表中 order≥3 块，second condition 恒真 → 每个报文 head/frag 均走 fastpath LOW 成功，不触发 slowpath/kswapd/direct reclaim/compaction。 |
+| migratetype 为 MOVABLE/RECLAIMABLE 时 fallback 按最高阶扫描，S 被高阶块压后 | 我们的 tight 就消耗所有真实池：U 直接扫描/head order-2 直接扫描 + 两类 fallback 都只会取出真实池的页（≤F_a）；垫片 order≤2 在 fallback 中排在任何 order≥3 块之后，S（order≥3）取走前垫片不被消耗。U/M/R 三型均被覆盖（QEMU 将用 GDB 强制改 S pageblock 类型验证）。 |
+| 设备不可读 buddyinfo，tight 用 zoneinfo/meminfo 读不到当前池 | 不需要读 buddy 结构；只用可读的 zoneinfo（free/low/min/highatomic/protection/pageset high/batch/threshold）+ meminfo（CmaFree）+ slabinfo（skbuff free/mm guard）。 |
+| guard 假阳性、active_objs、prefetch 池语义 | guard 保持 slabs 降≥1 且 total_objects 降≥36，新增 active_objs 降≥1；prewarm 只为 sk_buff 对象，直接用 slabinfo `num_objs-active_objs >= M+1024`（node partial free 的下界语义见 mm/slub.c get_slabinfo）。 |
+| 70 refs/occ/RCU/K2 顺序、RLIMIT、日志位置、第二 burst、ABORT EOF | 见 §4/§5/§6；M 计算完成后 close(A)→sendmmsg 之间无任何 syscall/printf/malloc；ABORT exit(5/6) 在 RUNBOOK 定义人工停 capture。 |
 
-### 0. 编译门控与参数（Makefile）
+---
 
-- 仅以下目标定义 `-DGL_R6_CAPTURE_PREP=1 -DSPRAY_BYTES=48832 -DSPRAY_BURST_MAX=2048`：
-  - `ghostlock-dev-unix-null`（设备，另保留 GL_PREWALK_DELAY_MS 等）
-  - `ghostlock-scap-null`、`ghostlock-scap-null-d200`（QEMU）
-  - 其余历史目标（unixprobeq/captureq/unixcapture/scap/unixcapture/nosym/neg/hkipneg 等）
-    **不加**该宏，编译行为保持原样（仅 K1 的 ksnitch 改动全局生效）；仍全量编译回归。
-- `ghostlock.c` 顶部（GL_R6_CAPTURE_PREP 下）：
-  `#if !defined(GL_FIXED_GEOM) || !defined(GL_FORCE_UNIX_SPRAY) ||
-   !defined(GL_SPRAY_ORDER3) || !defined(GL_NO_SHRINK) || GL_HDR != 0 → #error`；
-  `_Static_assert(SPRAY_BYTES == 48832)`、`SPRAY_BURST_MAX == 2048`。
-- payload 布局（R6）：
-  - `XATTR_PAYLOAD` 默认 49152（R6）；`SPRAY_FRAG_LEN = PAGE_ALIGN(SPRAY_BYTES-SKB_MAX_ALLOC)
-    = 32768`，`SPRAY_FRAG_OFF = SPRAY_BYTES - SPRAY_FRAG_LEN = 16064`；
-    `_Static_assert(SPRAY_FRAG_OFF == 16064 && SPRAY_FRAG_LEN == 32768)`；
-    `GL_SPRAY_HAS_FRAG_COPY` 下第二次 `gl_build_page(g_xattr_payload+SPRAY_FRAG_OFF,
-    SPRAY_FRAG_LEN, ...)`；`SPRAY_FRAG_OFF+SPRAY_FRAG_LEN <= XATTR_PAYLOAD`。
-  - 32448 路径保持原断言（非 R6 目标编译不变）。
-- 48832 报文分配（源码核对）：`len>SKB_MAX_ALLOC(16064)` ⇒ `data_len=PAGE_ALIGN(32768)
-  =32768`, `header_len=16064`；head `alloc_skb(16064)`→16384B **order-2**（`__GFP_DMA`）；
-  frag `alloc_skb_with_frags(..., max_page_order=3)`：npages=8≥8 → `alloc_pages(order=3,
-  GFP_KERNEL&~DIRECT_RECLAIM|COMP|NOWARN|NORETRY)` 成功时为 **32KiB order-3 连续块**
-  （失败才退化 order1/0；预算保证 free>low+margin，成功）。truesize =
-  `(16064+320+320)+32768 = 49472`。
-- `SPRAY_BURST_MAX=2048` 用于 R6 tight 计数；第二次 `send_burst` 在 R6 下禁用。
+## 2. 紧凑 4KB fake page 模板（仅 `GL_R6_CAPTURE_PREP` 构建）
 
-### K1（必需）：ksnitch 成功先 `drop_pile()` 再发布 state=1
+### 2.1 单 fake task T 同时充当 owner 与被 boost 的 pi_task（简化 donor/pair 布局）
 
-`exploit/tools/ksnitch.c` `model_ok` 分支：
+设备默认 `g_hw_futex_pi_enabled=1` 仅有 SUPPORT 位，`is_hw_futex_pi_enabled()==false`；
+QEMU 同（既有 capture 一直工作）。此时：
+- `rt_mutex_setprio(p, pi_task)` 的 `prio = min(p->normal_prio, pi_task->prio)`；
+  `rt_mutex_mix_prio_equal` 只比较 `prio == p->prio && !dl_prio(prio)`。
+- 若让 `pi_task == p == T`（T 同时是 lock->owner，且 forged waiter 的 `task` 字段
+  也是 T），取 `T->prio=140`，`T->normal_prio=90`：
+  `prio=min(90,140)=90`（RT），旧 `oldprio=140` → `prio != oldprio`，
+  走 `rt_prio(prio)` 分支写 `T->sched_class = &rt_sched_class`（capture 值），
+  `T->prio=90`；`check_class_changed(rq,T,PRV,140)` 读 `*(PRV+0x90)==0`（skip
+  switched_from），调用 `p->sched_class->switched_to` = `rt_sched_class->switched_to`
+  = `switched_to_rt`，其 `task_on_rq_queued(p)` 读 `T->on_rq=0` 即返回。
+- 对 owner=0 的写 pair（0/6/1/3/4/9）：`[9]` 调
+  `wake_up_process(rt_mutex_top_waiter(lock)->task)`，此时 top waiter 为 forged waiter，
+  `task=T`；`try_to_wake_up(T)` 先 `raw_spin_lock_irqsave(&T->pi_lock)`，再读
+  `T->state`（0）→ 立即 `goto out` 解锁返回。因此 T 的 `pi_lock`（设备 0x87c /
+  QEMU 0x974）、`state`（0x18）位于模板内且为 0 即可。
+- `rt_mutex_adjust_prio(FT)` 需要 `task_has_pi_waiters(T)` 为真才能进入 owner 分支：
+  `[11] rt_mutex_dequeue_pi(T, prerequeue_top_waiter=W0)`（T->pi_waiters 初始空，
+  W0->pi_tree_entry 为 0，rb_erase 将其清成空树并执行 `RB_CLEAR_NODE(W0+0x18)`；
+  既有 QEMU v12 diff 显示 `0xE98` 变成指向自身即此步）+ `rt_mutex_enqueue_pi(T, forged)`
+  （树根 0 → rb_link 设 `T+pi_waiters.rb_node=&forged.pi_tree_entry`，leftmost 同），
+  于是 `task_top_pi_waiter(T)->task` = forged waiter 的 `task` 字段 = T（自指）。
+  `rt_mutex_adjust_prio_chain` 走完 `rt_mutex_setprio` 后 `task_blocked_on_lock(T)` 读
+  `T->pi_blocked_on`（0）→ NULL → `out_put_task` → `put_task_struct(T)`（usage 0x100→0xFF? 
+  之前 get_task_struct 0x101→0x100）安全。
+- 结论：不再需要 0x1000 donor + 0x1400 FT 两套结构；所有 walk 访问字段压进 1 页。
 
-```c
-if (model_ok) {
-    free(slow); free(cand); free(cons);
-    munmap(arena, arena_len);
-    /* R6: join 1024 waiter threads; leader keeps mm (mm_users=1) parked. */
-    drop_pile();
-    if (g_shared_mm_result && g_shared_mm_state) {
-        *g_shared_mm_result = best;
-        __atomic_store_n(g_shared_mm_state, 1, __ATOMIC_RELEASE);
-    }
-    printf("[ks] MM_LEAKED=%#llx\n", (unsigned long long)best);
-}
+### 2.2 模板布局（页内偏移，device/QEMU 共用；字段偏移见 §2.3）
+
+- `0x000..0x0FF`：T 前部：`0x18 state=0`、`0x28 usage=0x100`、`0x6c vip_prio=0`；
+  其余 0。**注意不写旧 `0x4d4d...` marker 到 offset 0**（避免污染
+  thread_info；marker 改放 0x700）。
+- `0x11c cpu=0`、`0x13c on_rq=0`、`0x140 prio=140`、`0x148 normal_prio=90`、
+  `0x150 sched_class=PRV`（8B）。
+- `0x160..0x6DF`：11 个 pair，stride 0x80：
+  * lock = base + 0x160 + idx*0x80：`+0x00 wait_lock=0(4B)`、`+0x08 rb_root.rb_node=0`、
+    `+0x10 rb_leftmost=W0`、`+0x18 owner = (idx==10 ? S : 0)`（pair 10 是 capture
+    probe；其他 owner=0）。
+  * W0 = lock + 0x20（0x60 字节）：全 0，`+0x38 lock ptr = lock`，`+0x50 prio=0`
+    （enqueue 时 rb_root.rb_node=0，不比较 W0->prio；置 0 即可）。
+  * 复刻既有 11 pair 语义；设备只用 0/1/3/4/6/9/10 号 pair，保留 11 个以兼容编号。
+- `0x700..0x797`：PRV 目标区（全 0；marker 8B 可放 0x700，PRV+0x90=0x790 必须为 0）。
+  `PRV = S + 0x700`；`T+0x150 = PRV`；`check_class_changed` 只读 `PRV+0x90`。
+- `0x798..0x9FF`：全 0。覆盖设备 T 的 pi 区（`pi_lock 0x87c`、`pi_waiters 0x888/0x890`、
+  `pi_top_task 0x898`、`pi_blocked_on 0x8a0`）和 QEMU 离线布局（`0x974/0x980/0x988/0x990/0x998`）。
+- 模板总有效长度 `GL_R6_TPL_LEN = 0xA00`（2560B）。
+
+### 2.3 已核对/待核对字段表
+
+- 设备（`work/ota/Image-hma` 反汇编 §1.2 of rev3 + `notes/EVIDENCE.md`）：
+  `state` 未在 §1.2 单列，但同源离线布局 `0x18`，且 0x00..0x27 全 0；
+  `usage 0x28`、`vip_prio 0x6c`、`cpu 0x11c`、`on_rq 0x13c`、`prio 0x140`、
+  `normal_prio 0x148`、`sched_class 0x150`、`pi_lock 0x87c`、`pi_waiters 0x888`、
+  `leftmost 0x890`、`pi_top_task 0x898`、`pi_blocked_on 0x8a0`。
+  实施前用 `objdump/REA` 对 `Image-hma` 的 `try_to_wake_up`/`rt_mutex_setprio`/
+  `rt_mutex_adjust_prio_chain`/`check_class_changed` 做一次只读复核并写入日志
+  （尤其 state 偏移与 `rt_mutex_calculate_vip_prio` 在 hw=false 时只读 vip_prio）。
+- QEMU（`build/kout-arm64/vmlinux` debug info，已查）：
+  `state 0x18 usage 0x28 vip 0x6c cpu 0x11c on_rq 0x13c prio 0x140 normal 0x148 class 0x150
+  pi_lock 0x974 pi_waiters 0x980 leftmost 0x988 pi_top_task 0x990 pi_blocked_on 0x998`。
+  模板对两者通用（所有 pi 区均 0）。
+- `struct sched_class.switched_from` 偏移：device / QEMU 均 **0x90**（QEMU gdb 查；
+  device §1.2 `[PRV+0x90]`）。
+
+### 2.4 4KB 复刻与 readback
+
+- `gl_build_page_compact(p, len, S, out)`：先建 4KB 模板 `tpl[0xA00]`（含 S 依赖字段
+  PRV=S+0x700、pair10 owner=S、locks/waiter 地址），然后 memset 整个 payload 0，再对下列
+  起点复制 `GL_R6_TPL_LEN` 字节（要求不越界）：
+  * 48832B 报文 user payload 的 head 区 `[0,16064)`：offset `0, 4096, 8192, 12288`
+    （最后一份 12288+2560=14848 <16064）；
+  * frag 区 `[16064,48832)`：offset `16064 + i*4096`，i=0..7
+    （最后一份 44736+2560=47296 <48832）。
+  * 断言：`SPRAY_BYTES==48832`、`SPRAY_FRAG_OFF==16064`、`SPRAY_FRAG_LEN==32768`、
+    `XATTR_PAYLOAD>=48832`、`GL_R6_TPL_LEN<=4096`、模板不跨任何 4KB 边界。
+- 覆盖性：任意 tight 报文产生的、地址为 S（S 32KB 对齐）的页：
+  * head order-2 块基址=S：head payload offset0 在 S → 模板 chunk0；
+  * frag order-3 块基址=S：frag payload offset16064 在 S → chunk0；
+  * frag 退化 order-0 的第 i 页落到 S：该页内容 = frag chunk i → 模板 chunk i；
+  * 从高阶块切出的任何 order-0/2/3 页：S 只要被分配，必为某个 4KB 模板 chunk 的页首
+    （S 与 order3/order2 对齐一致；order0 页首=S）。
+- `capture_unix_drain`（R6 专用改动）：只扫描 tight 组 T sockets（不扫 prime/P sockets）；
+  `len=SPRAY_BYTES`；候选 sched_class 偏移 9 个（或 12 个，含 head 4+frag 8）：
+  `cand = base + 0x150`，`base ∈ {0,4096,8192,12288} ∪ {16064+i*4096, i=0..7}`；
+  对每个候选读 v/期望 sent 值（均为 PRV=S+0x700），合法条件：
+  `v >= 0xffff000000000000 && v != sent && ((v - GL_LINK_RT_SCHED_CLASS) & 0x1fffff)==0`；
+  要求 **valid==1**，否则 fail-closed（不进入链）；命中后扫描停在被写报文（保持
+  queue 不 recv），后续 pair 写继续用该页。
+- 差异打印：对 changed word 计算其所在 chunk：chunk base = 所在区间（head 或 frag）向下
+  4KB 对齐；打印 kernel offset = `(k - chunk_base) + 0`（模板内页内偏移）。
+- `gl_park_safe` 的 scrub 值：R6 下由 `base+0x2000` 改为 `base+0x700`（PRV 区，页内；
+  `rb_change_child` 读 `scrub+0x10`、写 `scrub+0x18`→ 落在 S+0x718，安全；boot_id
+  读 S+0x700 的零区，无害）。非 R6 不变。
+
+### 2.5 编译门控
+
+`exploit/Makefile` 仅给 `ghostlock-dev-unix-null`、`ghostlock-scap-null`、
+`ghostlock-scap-null-d200` 增加：
+`-DGL_R6_CAPTURE_PREP=1 -DSPRAY_BYTES=48832 -DSPRAY_BURST_MAX=2048`（`SPRAY_BURST_MAX`
+仅作 M 硬上限 `GL_R6_M_CAP`；其他历史目标 flags 不变）。`ghostlock.c` 顶部
+`#ifdef GL_R6_CAPTURE_PREP`：
 ```
-
-- leader 在 `start_ksnitch_child` 的 park 循环（`ghostlock.c:2604-2658`）保持 mm；
-  waiter 退出仅 mm_users 1025→1；mm 地址/slab、`mm->owner` 不变；K1 对 A/B 均生效；
-  `pin_threads` 断言 `nthr>0 && npin==nthr` → `1 of 1` 通过；更新 975-995 注释。
-- 对 standalone `ksnitch` / `mm_reclaim_probe` 行为变化：成功即 join 1024 线程后返回/停驻；
-  纳入编译与（可选）一次运行回归。
-
-### K2：deferred mm-free + 显式计数 + occ stop + RCU settle
-
-位置：fixed release window（当前约 5044-5180 行）；R6 改动全部包在
-`#ifdef GL_R6_CAPTURE_PREP` 内。
-
-固定顺序（A 相关保持原样）：
-
-1. 现有：`report_mm_cache("DIAG before fixed release window")`；
-   `open leak_mem_fd(A)`；打印 A memfd；kill A + waitpid；usleep 50ms；`drop_active_mm()`；
-   usleep 100ms；`drop_active_mm()`。（occ 线程此时仍运行。）
-2. **K2-a/b（open，全量先验）**：
-   - 断言 `objects_per_slab==36 && pre_count==35 && g_pad_n==0`，否则打印
-     `ABORT-CAPTURE-PREP` + fflush + exit(5)。
-   - 构造 70 个窗口 ref 数组：k=win_first(0)..win_last(70)，跳过 a_pos(35)：
-     `pre[0..34]`（k=0..34）与 `post[0..34]`（k=36..70 → post[k-36]）；要求数量精确
-     ==70、每个 ref 非空、`pid>0 && mem_fd==-1`（GL_NO_SHRINK 初值 -1）；否则 fail-closed。
-   - 对每个 ref 依序 `open_mem(pid)` 存 `r->mem_fd`；任何失败打印 ref/pid/errno 并
-     exit(5)（退出时 close 已开 fds、PDEATHSIG 收孩子；未 close A、未 walk）。
-   - 16 个 drain ballast：`idx(k)=1+(GL_FIXED_PREFILL+k)*objects_per_slab`，k=0..15
-     （max 1009<1152）；校验 `g_ballast && idx<g_ballast_n && pid>0 && mem_fd==-1`；
-     数量必须 ==16；逐个 `drain_fds[k]=open_mem(pid)`；失败 exit(5)。
-3. **K2-c（kill+waitpid，fail-closed）**：
-   - 对 70 refs 与 16 ballast：`int kr=kill(pid,SIGKILL);` 允许 `kr==0 || errno==ESRCH`；
-     `waitpid(pid,&st,0)` 循环重试 EINTR；要求 `WIFSIGNALED(st) && WTERMSIG(st)==SIGKILL`；
-     任一不符打印明细并 exit(5)。然后 `pid=-1`。
-   - 此时 86 孩子已死，其内核栈/页表/任务结构释放（prio 参照 §2.4），但 mm_struct 对象
-     仍被 fd 的 mm_count 钉住 ⇒ 目标 slab **FULL inuse=36**，不在任何 partial 链上。
-4. **K2-d（occ stop/join）**：`__atomic_store_n(&g_occ_stop,1); for(i<occ_made)
-   pthread_join(occ_tids[i],NULL); occ_made=0;`（occ 在 A kill/churn 与 K2-c 期间存活；
-   A 已死后停止；8 个线程的 order-2 栈在 priming 前释放）。确认变量作用域（occ_tids/
-   occ_made 声明在 fixed block 之前），后续原 5486 行 stop/join 因 `occ_made==0` 为 no-op。
-5. **K2-e（RCU settle）**：`r6_sleep_ms(1000)`（usleep 循环处理 EINTR，累计 1000ms）；
-   让 `delayed_put_task_struct`（task_struct order-3、signal_struct 等）回调在
-   shape/prewarm/priming 前完成。
-6. **K3（捕获准备；目标仍 FULL）**（见下）。
-7. **K2-f（按序 close 70+16 fds）**：
-   - 按窗口 ref 数组顺序（原 pre0..34→post0..34，跳过 A）：若 `r->mem_fd>=0`，
-     `int cr=close(r->mem_fd); r->mem_fd=-1; if(cr==0) hit++;` 统计；要求 `hit==70`；
-     再按 k=0..15 close `drain_fds[k]`（返回0才计数）要求 `drain_pushes==16`；
-     任一不符打印并 exit(5)（不 close A、不 walk；循环内不 printf）。
-   - 这 70 次 close 在 CPU2 父上下文执行 `mem_release→mmdrop→__mmdrop→free_mm→
-     kmem_cache_free`，对象集合/顺序与 r5 child-exit free 等价；16 次 close 等价原 16
-     ballast push 的 `put_cpu_partial`。`fixed_hit=hit; fixed_drain_pushes=drain_pushes`。
-   - 之后现有 Fix C pre-sample（GL_DEVICE_BUILD 下 cached `/proc/slabinfo` fd 读取；
-     此时 S 仍被 A memfd 钉住，允许；再之后除 close A 外无 /proc/printf/malloc）。
-8. 现有 `close(leak_mem_fd)` → discard S；返回后直接 tight spray。
-
-### K3：capture-prep（K2-e 之后、K2-f 之前；目标 FULL）
-
-R6 新增 helper（设备与 QEMU 共用，非 R6 目标不编译）：
-
-#### K3-0 shape 256MiB（设备与 QEMU 均执行）
-
-- `int r6_shape_mem(unsigned mb)`：要求 `mb==256`；读 `/proc/meminfo`：
-  `MemFree>=16MB && MemAvailable>=512MB`（且 `mb <= ma/2048` 同条件）；`mmap` 256MiB
-  `MAP_PRIVATE|MAP_ANONYMOUS`，逐页触碰，`munmap`；打印
-  `[reclaim] capture-prep: shape 256MB: MemFree <a> -> <b> kB`；mmap/条件失败 →
-  `ABORT-CAPTURE-PREP` exit(5)。（QEMU 也执行，使预算/路径被实际覆盖；时间在 TCG
-  下可接受。）
-- 目标 FULL，shape 不分配 mm_struct/order-3；其匿名页为 MOVABLE/CMA，munmap 后释放，
-  随后的 priming 排空低阶。
-
-#### K3-1 预暖（严格两阶段；`spray_sockets[0]`）
-
-- `spray_sockets[0]` 在 `GL_SPRAY_ORDER3` 下空闲（`prefill_dma_cache` 提前 return，
-  `send_prefill` 不调用；tight/capture 只用 `[1]`）。
-- **阶段 1**：对所有 i=0..511 的 socket `pair=spray_sockets[0][i]`：
-  `sendmmsg(pair[0], mmsg24, 24, MSG_DONTWAIT)`，每个消息 iov=64B 静态 buffer；
-  要求返回 24；共 12288 个小报文同时排队（峰值 live=12288）。**全部 512 个 socket
-  发完后才开始阶段 2；两阶段之间不得有任何 sk_buff/dma-kmalloc 分配。**
-- **阶段 2**：对所有 i=0..511：`recvmmsg(pair[1], mmsg22, 22, MSG_DONTWAIT, NULL)`
-  （iov 128B），要求返回 22；共释放 11264；每 socket 留下第 23、24 个（2 live）。
-- 对应对象：每个小报文 `__alloc_skb(64)` → sk_buff（skbuff_head_cache，order-1）
-  + data `SKB_DATA_ALIGN(64)+320=384` → **`dma-kmalloc-512`**（512B/32 对象/4 页，
-  order-2）。`sizeof(sk_buff)=272` 对齐 320，`skb_shared_info=320`；小报文 truesize
-  = `(192+320+320)=832`（`skb_put` len=64，`SKB_WITH_OVERHEAD(512)=192`）。
-- 保留对象全局下标 `24i+22, 24i+23`，最大相邻间隔 23：
-  * skbuff_head_cache 25 对象/slab（order-1）：23<25 ⇒ 每 slab ≥1 live，全部
-    partial；理论空闲 = 12288−1024 = **11264**（另有未分配空槽/已有 partial 另计，
-    以实测为准）。
-  * dma-kmalloc-512 32 对象/slab（order-2）：23<32 ⇒ 每 slab ≥1 live，也不归还页。
-  * 内存：skbuff slabs ≈492×8KiB≈3.9MiB；dma-kmalloc-512 slabs ≈384×16KiB≈6MiB；
-    live data 1024×512B=0.5MiB；合计 ≈10.4MiB（在预算读取前已消耗）。
-  * QEMU 每 socket wmem：24×832=19968B（阶段1峰值，远<458752）；阶段2后剩 2×832；
-    后续 priming ≤4×49472=197888B；合计 ≤199552B <458752（设备 16MiB）。tight 在
-    `[1]` 独立 socket，不受影响。
-
-#### K3-2 运行时读取与预算（预暖后、priming 前；全部日志在此打印）
-
-- 解析 `/proc/zoneinfo`（**按 `Node N, zone NAME` 分块**；块内关键字 `pages free`、
-  `low`、`managed`、以及各 cpu pageset 行 `count:`）：
-  * 只统计 `managed>0` 的 zone；要求恰好 1 个且 name == `DMA`（head 用 `__GFP_DMA`；
-    若唯一 populated zone 非 DMA 则 head 分配无法满足 → fail-closed）；
-  * 计算 `zone_free_pages`、`low_pages`、`managed_pages`、`pcp_pages=Σ count`；
-  * 失败/字段缺失/条件不符 → 打印并 exit(5)。
-- 解析 `/proc/meminfo`（关键字 `MemTotal`, `MemFree`, `MemAvailable`, `CmaTotal`,
-  `CmaFree`，单位 kB；字段缺失 → exit(5)）：
-  * 校验 `|managed_pages*4 - MemTotal| <= 4096 kB`（页面大小由 `sysconf(_SC_PAGESIZE)`
-    取并记录，要求 4096；否则 fail-closed）；
-  * `cma_free_kB = CmaFree`；`pcp_kB = pcp_pages*4`；`low_kB = low_pages*4`。
-- 解析 `/proc/slabinfo`（单次 open/read/close；文件小）：
-  * 查找 `skbuff_head_cache`：要求 `objperslab >= 24`（保证间隔23< objperslab 的
-    每 slab≥1 live 论证）、`objsize` 与 320 相近（记录）、`num_objs/active_objs`
-    解析成功；`free_skb = num_objs - active_objs`（该值仅计 node partial，是保守下界）。
-  * 查找 `dma-kmalloc-512`：要求存在、`objsize==512`、`objperslab>=24`（记录 values）。
-  * 任一缺失/解析失败 → exit(5)。
-- 读 `/proc/sys/net/core/wmem_max`：`sk_sndbuf_est = 2*min(8<<20, wmem_max)`；
-  要求 `sk_sndbuf_est >= 204800`（覆盖 2 小 + 4 大：2×832+4×49472=199552，含余量）；
-  失败 exit(5)。
-- 预算公式（kB；每报文保守 50 KiB = 16KiB head + 32KiB frag + skb/对齐余量）：
-  ```
-  margin_kB        = 32 * 1024
-  tight_reserve_kB = SPRAY_BURST_MAX * 50     // 2048*50 = 102400 kB = 100 MiB
-  reserve_kB       = low_kB + cma_free_kB + pcp_kB + margin_kB + tight_reserve_kB
-  avail_kB         = zone_free_pages*4 - reserve_kB
-  rawN             = avail_kB / 50
-  if rawN < 512:  ABORT-CAPTURE-PREP (打印全部字段)
-  N = min(rawN, GL_R6_PRIME_MAX=2048)
-  ```
-  * 校验 `free_skb >= N + SPRAY_BURST_MAX + 2048`（priming+tight+后台余量；实测
-    预暖约 11264，N≤2048、tight=2048 ⇒ RHS≤6144，余量充足）；不足 → exit(5)。
-- 打印并 `fflush`（全部在 priming 前）：
-  * `[reclaim] capture-prep: shape 256MB ...`（K3-0 已打）
-  * `[reclaim] capture-prep: zone=DMA managed=<p> free=<kB> low=<kB> pcp=<kB> CmaFree=<kB> MemTotal=<kB> MemAvailable=<kB>`
-  * `[reclaim] capture-prep: wmem_max=<n> sk_sndbuf_est=<n>`
-  * `[reclaim] capture-prep: prewarm ok sent=12288 drained=11264; skbuff_head_cache objperslab=<n> free=<n>; dma-kmalloc-512 objperslab=<n>`
-  * `[reclaim] capture-prep: tight_reserve=<kB> margin=<kB> rawN=<n> N=<n> free_pool_need=<n> free_pool_ok=1`
-  * QEMU-only：`buddy order2/3/4` 与 `pagetypeinfo`（各 migratetype order2..4）摘要
-    （读 `/proc/buddyinfo`/`/proc/pagetypeinfo` 在 priming 前；`#ifndef GL_DEVICE_BUILD`）。
-
-#### K3-3 priming burst（48832B，`spray_sockets[0]`）
-
-- 分配 `q=N/SPRAY_SOCKS (≤4); r=N%SPRAY_SOCKS;` socket i 发 `k_i=q+(i<r)` 个
-  48832B 报文（iov 指向 `g_xattr_payload`，len=SPRAY_BYTES）；
-  `sendmmsg(pair[0], mmsg[k_i], k_i, MSG_DONTWAIT)` 返回必须 == k_i（部分成功/失败：
-  打印已发总数并 exit(5)）。
-- 机制：每个 priming 报文做 1 次 order-2 head 请求 + 1 次 **order-3 frag 请求**：
-  * frag 直接检查 UNMOVABLE `free_area[3]`（不受 free_area[2] backlog 影响），
-    消耗/拆分 order-3+ 块；N≤2048 可排空/阶梯化大量 order-3 残留；
-  * head order-2 请求同时排空 free_area[2] 及低阶；
-  * 目标 slab 此时仍 FULL（A memfd 钉住 S），priming 页不可能命中 S。
-- **priming 完成后直到 `close(leak_mem_fd)` 之前**：只做 K2-f 的 close(70+16)、
-  Fix C 预采样（cached fd）、close(A)；**不得 printf/fflush/malloc/open /proc**。
-  （Fix C 读 cached /proc/slabinfo 发生在 S 尚未释放时，允许。）
-
-### K4：tight spray / 48832 capture / 禁止第二 burst / 守护门
-
-- **预构建 mmsghdr/iov**：在 `g_xattr_payload` 构建后（release window 之前）预填
-  R6 tight 用 16 个 mmsghdr/iov（iov_base=g_xattr_payload, len=SPRAY_BYTES）；close(A)
-  后紧邻的 tight spray 块不做任何用户态初始化，直接 sendmmsg。
-- tight spray（现有循环，`SPRAY_SOCKETS[1]`）：发送最多 `SPRAY_BURST_MAX=2048` 个
-  48832B 报文（sendmmsg 批量）；捕获 sent 到 `r6_tight_sent`。
-  * QEMU 每 socket 容量：truesize 49472，sk_sndbuf 458752 ⇒ 可接受 10 个/socket
-    （检查在分配前：9×49472=445248<458752 允许第10个；之后拒绝），512 sockets 容量
-    5120 ≥2048；设备 16MiB 容量更大。循环按 sock 递增，最多用到 205 sockets（QEMU）。
-  * 日志：`[reclaim] tight spray: af_unix=%d (48832B order-3 datagrams, ...)`；
-    R6 设备 build **不调用** `buddy_order3()`（避免 open /proc/buddyinfo）；QEMU 可调用。
-- 捕获证明（48832 双副本）：
-  * 未合并 S（free_area[3] 头）：tight 第1报文 head order-2：若 free_area[2] 非空取
-    其一块，随后 frag order-3 直接取 S（payload@16064→S）✓；若 free_area[2] 空，head
-    拆 free_area[3] 头 S（payload@0→S）✓。⇒ 第1报文命中。
-  * 合并 order-4（S 为低半）：frag/head 拆 order-4 返回 S 低半（head 或 frag）✓；
-    S 为高半：第1报文 frag 得低半 buddy、S 压回 free_area[3]；第2报文 frag/head 取 S。
-  * 合并 order-5..MAX_ORDER(10)：frag 按 UNMOVABLE 最小阶扫描，受 priming 阶梯化 +
-    每阶残留上界（≤1/阶 + 最近 fallback pageblock ≤128 个 order-3 块）；最坏拆到
-    order-10 全块的 order-3 分片数 ≤2^(10-3)=128，加低阶残留 ≤127 与 fallback
-    ≤128（上界较粗，总计 <~512）< tight 2048；QEMU 诊断记录 order2/3/4 与
-    pagetypeinfo 实测。
-  * 后台 post-close 的 order-3 释放只会成为 decoy（在 S 前）；每个 decoy 消耗 1 个
-    tight 报文的 frag 请求；tight 2048 提供余量。
-- **第二 `send_burst` 禁用**：R6 下 `burst_sends=0;` 跳过 `for(; burst_sends<
-  SPRAY_BURST_MAX; ...) send_burst(...)`，打印
-  `[reclaim] second burst: skipped (R6_CAPTURE_PREP)`（一次 printf/fflush，位于 tight
-  spray/guard 之后、walk 之前；不新增分配）。
-- **tight 发送门**：在进入 GhostLock walk 前（`g_reclaim_ok` 检查附近）增加
-  `if (r6_tight_sent != SPRAY_BURST_MAX) { printf("[groom] ABORT-TIGHT-SPRAY: sent=%d
-  want=%d\n",...); fflush; exit(6); }`（干净失败，不 walk；`r6_tight_sent` 在
-  `g_xattr_armed` 块内赋值，否则为 -1）。guard 判据本身不改。
-
-### 失败路径/设备安全
-
-- 新增 `ABORT-CAPTURE-PREP`（exit 5）：K2-a/b open/kill/waitpid 校验失败、K2-f close
-  计数失败、shape 失败、zoneinfo/meminfo/slabinfo/wmem_max 解析/条件失败、rawN<512、
-  free_skb 不足、prewarm/priming 计数错误。`ABORT-TIGHT-SPRAY`（exit 6）在 close(A)
-  之后、walk 之前。
-- exit(5) 时：目标 slab 仍 FULL（至少部分 fd 钉住；未 close A）；未 walk；父进程退出
-  → PDEATHSIG 清掉所有 zombie/存活子进程；无 panic/boot_id 变化/marker。
-- exit(6) 时：S 已 discard、tight 不完整；未 walk；干净退出（无 panic）。
-- 既有窗口内 `for(;;) pause()` 失败路径（open A memfd、pre_count invariant）保留；
-  RUNBOOK-R6 分别定义退出码/EOF vs pause（需人工停 capture）。
-- 不改：`GL_WAITER_OFF=0x58`、`GL_CARRIER_LEN=0x108`、mcast carrier、`GL_FIXED_*`
-  几何/align/burst、`GL_OFF_*`/`GL_TASK_HKIP_INDEX_OFF`、fake page 结构布局、
-  HKIP/credential 链、`GL_PREWALK_DELAY_MS`、guard 判据、成功判据。
-
-### RLIMIT / fd 预算
-
-- 启动处现有 `getrlimit(RLIMIT_NOFILE)` 提 soft 到 max；R6 下增加硬断言：
-  `need = 4*SPRAY_SOCKS(2048) + SEED_SLABS*36(576) + 86 + 128 = 2838`；若
-  `rlim_cur != RLIM_INFINITY && rlim_cur < 3000` → 打印 fatal 并 return 1（不 fork）。
-  设备预检另要求 `ulimit -n ≥ 4096`。
+#if !defined(GL_FIXED_GEOM) || !defined(GL_FIXED_OBJS) || GL_FIXED_OBJS != 36 || \
+    !defined(GL_FIXED_OBJ_SIZE) || GL_FIXED_OBJ_SIZE != 896 || \
+    !defined(GL_FORCE_UNIX_SPRAY) || !defined(GL_SPRAY_ORDER3) || \
+    !defined(GL_NO_SHRINK) || GL_HDR != 0 || !defined(GL_CHAIN_PROBE) || \
+    !defined(GL_CHAIN_CRED) || !defined(GL_CAPTURE_OWNER) || \
+    !defined(GL_SCHED_CAPTURE) || !defined(GL_NO_KALLSYMS) || \
+    !defined(GL_HKIP_PID_ZERO_COLLAT)
+#error "R6_CAPTURE_PREP requires the device-shape fixed-geometry feature set"
+#endif
+```
+`XATTR_PAYLOAD` 默认在 R6 下 49152；`GL_R6_TPL_LEN 0xA00`；旧 32448 断言保留在非 R6 分支；
+R6 下不再调用两次 `gl_build_page`，改为调用一次 `gl_build_page_compact`（函数声明加
+`#ifdef`）。
 
 ---
 
-## 4. QEMU 回归计划（v14；实施后、上真机前）
+## 3. 内存预算与捕获证明（rev4 核心）
 
-1. 构建/记录 sha256：
-   - R6：`ghostlock-dev-unix-null`（设备）、`ghostlock-scap-null`、
-     `ghostlock-scap-null-d200`（QEMU）。
-   - 编译矩阵回归（不加 R6 宏，确认 K1/头断言不破）：`ghostlock`、`ghostlock-memfd`、
-     `ghostlock-dev-unix-nosym`、`ghostlock-scap-null-neg`、`ghostlock-scap-null-hkipneg`、
-     `ghostlock-unixprobeq`、`ghostlock-captureq`、`ghostlock-unixcapture`、
-     `ghostlock-scap`、`ksnitch`、`mm_reclaim_probe`、`order3_probe`（不 include ksnitch）。
-   - `scripts/verify-offsets.py` 110/110。
-2. 新版本 **v14**：`build/initramfs-v14.cpio.gz` / `-d200.cpio.gz`（保留 v12 与外部
-   v13 不动；v13 标注为未提交原型、不作证据）；核对内嵌 exploit sha 与构建产物 MATCH；
-   `work/tmp/run-v14-qemu.sh`（不覆盖 run-v12/v13）。
-3. `run-v14-qemu.sh` 要求：
-   - 顺序运行，每次独立超时 ≥1800s（record elapsed；区分 host hang/guest timeout）；
-   - 早停：`Kernel panic|BUG: |Unable to handle|MARK_UID0 uid=0|B_PROOF_MARKER stage=0|
-     hkip-before-fail|DRAIN-CAPTURE-FAIL|ABORT-NO-ORDER3|ABORT-NO-DISCARD|
-     ABORT-CAPTURE-PREP|ABORT-TIGHT-SPRAY|FATAL: `；
-   - 统计/日志解析：outcome、elapsed、marker、hit_copy、target half bit15、
-     align OK、burst OK、leaker early pin、capture-prep shape/zone/wmem/prewarm/
-     prime N/free_pool、guard slabs+total_objects、spray armed、tight spray sent、
-     `peeks`/`hit socket`、second burst skipped、`burst_sends=0`、QEMU buddy diag；
-   - 运行 r1+d200；**若两次目标均 bit15=0，则再补跑至出现 bit15=1（最多共4次）**。
-4. 通过条件（所有已跑 run 均须满足；另外至少一次 bit15=1 通过）：
+记（全部页，PAGE=4096，sysconf 校验 4096，否则 abort）：
+- 单单 populated zone（要求 name==DMA；否则 abort）解析：
+  `free_p = pages free`、`low_p = low`、`min_p = min`、`high_p = high`、
+  `hh_p = nr_highatomic`、`reserve_p = protection 第一个数`（设备 0）、
+  `pcp_high_max = max(各 cpu high)`、`vmthr_max = max(各 cpu vm stats threshold)`；
+  `pcp_count_sum = Σ 各 cpu count`（仅报告，不入 A）。
+- meminfo：`CmaFree_kB`（必须存在；否则 abort）；`cma_p = CmaFree_kB / 4`。
+- 定义 **可分配空闲** `A = free_p - cma_p - hh_p`（与 `__zone_watermark_ok` 对
+  !ALLOC_CMA/!ALLOC_HARDER 分配的扣除项一致）。
+
+常数（页）：
+```
+GAP        = 6144   // tight 结束后仍需留在 A 中的余量（≥ highatomic 最大增长 4108
+                    //   + vmstat threshold/drift + post-spray 少量分配）
+RCU_EXTRA  = 2048   // A_pre 之后可能新增的真实空闲页（K2-f 的 PGD/filp 释放、
+                    //   close(A)、后台在 tight 期间释放的上界）
+SAFETY     = 1024   // 取整与批处理余量
+F_MARGIN   = 3072   // priming 结束时的可分配池目标 = low+reserve+3072
+PAD        = pcp_high_max + vmthr_max + 512 + (cma_p+1)/2 + 256 // 垫片经 PCP/CMA 损失
+NEED_C     = low_p + reserve_p + GAP + RCU_EXTRA + SAFETY
+C_des      = NEED_C + PAD                 // 计划释放的垫片页数（= scratch 页数的一半）
+F_a_target = low_p + reserve_p + F_MARGIN
+A0_req     = 2*C_des + F_a_target + 256
+```
+初始化前置检查（任意失败打印 `ABORT-CAPTURE-PREP`+flush+exit(5)，绝不 walk）：
+1. 唯一 populated zone 为 DMA；`managed*4` 与 `MemTotal` 误差 ≤4096 kB；
+   字段齐全；`sysconf(_SC_PAGESIZE)==4096`。
+2. `A0 = free_p - cma_p - hh_p`（在当前阶段测量）`>= A0_req`。
+   设备示例：当前 free=110887, cma≈696, hh=11264 → A0≈98927 ≫ A0_req≈56864；
+   历史上最低观测 free=71554,cma≈49,hh=11264 → A0≈58834 ≥56864（余 1970 页）。
+3. memcg：`/proc/self/cgroup` 无 `memory` 行，或 memory 行路径为 `/`；否则 abort。
+4. `/proc/sys/net/core/wmem_max` 可读；`sk_sndbuf_est = 2*min(8<<20, wmem_max)`；
+   `per_sock_cap = sk_sndbuf_est / 49472`（保守向下取整；`49472 = 16064+320+320+32768`
+   为 48832B 报文 truesize）；要求 R/T socket 容量足够（§4.4）。
+5. `skbuff_head_cache` 在 `/proc/slabinfo` 中 objsize≈320、objperslab>=24；存在
+   `mm_struct` 行（objperslab=36, objsize=896）。
+
+### 3.1 垫片（cushion）为什么不会被提前消耗（proof sketch）
+
+- 垫片由 anon mmap `2*C_des` 页（顺序 touch，CPU2 单线程）后对**奇数虚页**执行
+  `madvise(MADV_DONTNEED, 4096)` 得到。保留的偶数页始终 allocated，保证同一 PCP
+  refill run 内相邻物理页交替（QEMU 实测 64MB：释放 8192 页 → 8016 页 order-0、1 页
+  order-1、无 order≥2 新增）。memcg/CMA/PCP 造成的可用垫片损失已由 `PAD` 覆盖并在
+  `C_actual` 实测校验。
+- 设 tight 只发 head(order-2, gfp GFP_KERNEL_ACCOUNT|RETRY_MAYFAIL|DMA|NOMEMALLOC|
+  NOWARN) 与 frag(order-3, gfp (GFP_KERNEL_ACCOUNT&~DIRECT_RECLAIM)|COMP|NOWARN|NORETRY)，
+  两者 migratetype 均为 UNMOVABLE。
+- 任何 order≤2 的 MOVABLE 垫片块：
+  * 对 frag(order-3)：`__rmqueue_smallest(U,3)` 只扫 order≥3；`__rmqueue_fallback(U)`
+    的 `for (current_order=MAX_ORDER-1; current_order>=3; --current_order)` 也只看
+    order≥3 —— 垫片永不被 frag 选中；
+  * 对 head(order-2)：直接扫 U[2..]；仅当 U 无 order≥2 时才 `__rmqueue_fallback(U)`
+    扫 order≥2（最低到 2）；只要 S（order≥3 且在 U/M/R 之一）还未被取走，
+    `__rmqueue_smallest(U,order)` 或 fallback 的降序扫描在到达 order2 之前就会先选中
+    order≥3 的真实块（含 S 及其合并块/被拆分残余块），所以垫片在 S 之前不被消耗。
+- 因此，在 S 被取走之前的每条 tight 报文：
+  * head 分配 4 页真实池（若 U[2] 空则拆真实 order≥3 块；若拆到 S 则 4KB 模板已命中），
+  * frag 分配 8 页真实池（`__zone_watermark_ok` 的 order>0 第二条件由 S 自身保证；
+    `rmqueue` 找到 order≥3 真实块或拆之；若把 S 块拆下，chunk 模板命中）。
+  * 每报文**净减少真实池 12 页**（12 页均为真实池块；引用的页数计入 F_a）。
+- 定义 `F_real` = close(A) 时真实池页数（= A_close - C_actual，其中 A_close 为 close
+  前的 A）。由 `A_pre` 实测 + RCU_EXTRA 上界：`F_real <= A_pre + RCU_EXTRA`。
+  若 `M >= ceil((A_pre+RCU_EXTRA)/12)`，则至多 M 条报文必然把 S 取走（取走发生在真实池
+  被耗尽之前；S 属于真实池且 size 8 页，被计入上界）。
+- 对每条报文（包括 S 被取之后），只要 `12*M <= A_post - (low_p+reserve_p+GAP+7+8)`，
+  分配前 `A >= A_post - 12*(M-1) - 12 > low_p+reserve_p+GAP+7`：
+  * head order-2 fastpath 条件：`A - 3 > low_p+reserve_p` 成立（GAP≥6144）；
+  * frag order-3 fastpath 条件：`A - 7 > low_p+reserve_p` 成立；
+  * 如果 S 已被取走且真实池已没有 order≥3 块，frag fastpath 的第二条件失败 →
+    slowpath MIN 同样无 order≥3 块 → `goto nopage` → `alloc_page(gfp)` order-0：
+    fastpath order-0 条件 `A > low_p+reserve_p` 成立，`rmqueue(U,0)` 可直接从
+    垫片 order0/1（U 空时 fallback 扫到 order0/1 的 M 块）拿到 8 页，**不会失败**；
+  * 若真实池无 order≥2 块，head order-2 失败（`-ENOMEM`）→ 由下一条规则处理。
+- **ENOMEM 等价于 S 已被取走**：若 S 还在 U/M/R 链表 order≥3，则 head 的 fastpath
+  watermark 通过且 `__zone_watermark_ok` 循环看到 S 块 → rmqueue 必成功（拆 S 即命中），
+  所以 head 分配不可能失败。frag/order0 fallback 失败只可能同样在无任何可用块/垫片耗尽时
+  发生，而 `A > low+GAP` 保证垫片可用。因此任何 `-ENOMEM` 都意味着 S 已不在空闲链表
+  （被前面的报文取走），可安全进入 walk；其他 errno（如 EAGAIN）则 fail-closed exit(6)。
+- **S 已取走后、M 条报文末尾若真实池 order≥2 块耗尽**：head 进入 slowpath 也不会 OOM：
+  head gfp 含 `__GFP_DMA`（`gfp_zone=ZONE_DMA`，`ac->high_zoneidx=0 < ZONE_NORMAL`，
+  `__alloc_pages_may_oom` 因 lowmem 直接跳过 OOM killer）且含 `__GFP_RETRY_MAYFAIL`
+  （`mm/page_alloc.c:3589` 再次跳过 OOM）；frag gfp 无 `__GFP_DIRECT_RECLAIM`，slowpath
+  `if (!can_direct_reclaim) goto nopage` 直接失败并走 order-0 垫片 fallback。此时 S 已被
+  前面的报文（skb）持有，慢路径的直接 reclaim/kswapd 只会增加/改变空闲页，不会释放或改写
+  S；公式取 `M <= M_need+256` 把 post-S 多余报文压到 ≤256 条以降低该残余开销。
+- 残留风险（文档化）：close(A) 到首条 sendmmsg 的微秒级窗口内，其他 CPU 上的后台
+  order≥3/order-1 分配可能先取走 S；rev4 无法消除，按原纪律通过“computed M 足够贴紧 +
+  无 syscall 间隔 + 预暖”将窗口最小化，并在 QEMU 用后台压力测试评估。若后台 wins，可能
+  walk 踩非 payload（残余风险，与 R5 同级，非 rev4 证明变量）。
+
+### 3.2 精确 M 计算（close 前完成，纯算术）
+
+在 priming/预暖/垫片释放之后、K2-f 之前：
+```
+A_pre  = zoneinfo_free - cma - highatomic   (reading 1)
+madvise odd scratch pages (逐页 4096; 任一失败 abort)
+A_post = zoneinfo_free - cma - highatomic   (reading 2, 用同一 cached zoneinfo fd)
+C_actual = A_post - A_pre
+```
+要求：
+```
+A_pre  >= low_p + reserve_p + 256
+C_actual >= NEED_C
+M_need   = ceil((A_pre + RCU_EXTRA)/12) + 1
+M_budget = floor((A_post - (low_p + reserve_p + GAP + 7 + 8))/12)
+T_cap    = T_pairs * per_sock_cap
+M        = min(M_budget, M_need + 256, GL_R6_M_CAP(2048), T_cap)
+require M >= M_need  且 M >= 1
+```
+若 `M_budget < M_need`（等价于垫片不足/水位被后台吃）或 `T_cap < M_need` → ABORT exit(5)。
+`M` 通过后不再做任何分配性 syscall，只做 §4 的 K2-f / preclose slabinfo 读 / close(A) /
+tight sendmmsg。
+
+（数值预估：device 当前 free=110887, cma≈696, hh=11264 → A0≈98927；
+C_des=19884+1550=21434，scratch=42868 页≈167MB，F_a_target=13740，A0_req=56864；
+priming 需消耗 A0-2C_des-F_a≈42319 页 ≈3.5k 条 48832B 报文（skb slab 开销由循环实测
+吸收）；预暖约 -1680 页 → A_pre≈12060；C_actual≈C_des-PCP/CMA 损失(≤726)≈20700；
+A_post≈32760；M_budget≈(32760-10668-6144-15)/12≈1328；
+M_need=ceil((12060+2048)/12)+1≈1177 → M≈1328（T_cap=128×339 足够）。
+若设备 free 降到历史低点 71554（cma≈49）→ A0≈60241 ≥56864 仍过（余~3.4k），
+priming 少于 300 条，A_pre/M 不变。
+QEMU glmatch（low≈10668，hh=0，cma=0）→ C_des≈21184，A0 很大（~400k 页）→
+priming≈28k 报文（R=256 对 × per_sock 339 =86k 容量足够），预暖后 A_pre≈12060，
+A_post≈32860，M_budget≈1335, M_need≈1177 → M≈1335。若 QEMU 未设 glmatch/wmem，
+R 容量/水位路径将按 §3 前置检查 fail-closed abort（不会误跑）。）
+
+---
+
+## 4. 实施顺序与 K1/K2/K3 细节
+
+### 4.1 K1（ksnitch，必需，同 rev3）
+
+`exploit/tools/ksnitch.c` `model_ok` 分支在发布 `state=1` 前调用 `drop_pile()`（join 1024
+waiter 线程；leader 仍 park 持 mm；`pin_threads` `nthr=1` 通过）；更新注释。避免 A 被杀时
+集中释放 1024 个 order-2 栈（虽已被后续测量吸收，但让 kill 时内存抖动最小、K2 可预测）。
+
+### 4.2 固定释放窗口流水线（替换现有 5044..5180 顺序；全在 `GL_R6_CAPTURE_PREP`）
+
+前置：`setup_sockets` 改为 R6 创建三组 socketpair（§4.4）：P(512) prewarm、R(256) prime、
+T(128) tight；均设 SO_SNDBUF=8MiB；全部在第一次 `A0` 测量前创建。payload 在更早的
+`g_xattr_payload` 构建阶段用 `gl_build_page_compact` 建好（此时 target_page 已知）。
+
+0. `report_mm_cache("DIAG before fixed release window")`；`buddy_order3` 等诊断调用在
+   device build 下全部去掉（禁止 /proc/buddyinfo；QEMU 也放在 close 前且仅诊断）。
+1. **A memfd**：`open_mem(leak.pid)`（失败 fail-closed pause 保留）；kill A + waitpid
+   （EINTR 重试），`usleep 50ms`，`drop_active_mm()`，`usleep 100ms`，`drop_active_mm()`
+   （81 线程 churn；目标 slab 仍 FULL：A 对象被 memfd 钉住，35 邻对象仍 alive）。
+2. **K2-a/b（open 全量先验）**：
+   - 断言 `objects_per_slab==36 && pre_count==35 && g_pad_n==0`（否则 exit 5）。
+   - 70 refs：k=win_first(0)..win_last(70) 跳 `a_pos=35` → pre[0..34] 与 post[0..34]；
+     逐个 `open_mem(r->pid)` 存 `r->mem_fd`；不符（pid<=0 或已 close）exit 5。
+   - 16 drain ballast：`idx=1+(GL_FIXED_PREFILL+k)*36`, k=0..15（max 1009<1152）；校验
+     `g_ballast && idx<n && pid>0`；`drain_fds[k]=open_mem(pid)`；失败 exit 5。
+3. **K2-c（kill+waitpid，fail-closed）**：70 refs + 16 ballast children 逐个
+   `kill(SIGKILL)`（允许 ESRCH）→ `waitpid` 重试 EINTR → 要求 `WIFSIGNALED &&
+   WTERMSIG==SIGKILL`，否则 exit 5；`r->pid=-1`。此时 86 孩子栈/页表/任务结构已释放；
+   其 mm 对象由 86 个 memfd 钉住 → **目标 slab FULL（inuse=36）**，不在任何 partial 链。
+   （番外：这 86 个 memfd 的 PGD 页在 K2-f 才随 __mmdrop 释放，符合现有 R4 证据。）
+4. **K2-d（occ stop/join）**：`__atomic_store(&g_occ_stop,1); join 全部 occ_tids;
+   occ_made=0;`（A 已在 step1 死亡且 borrows 已清；occ 全程保护了 A 的退出窗口；
+   之后到 tight/close 之间不再有 occ stop 类 syscall）。
+5. **K2-e（RCU settle）**：`r6_sleep_ms(1000)`（usleep 循环 EINTR 安全），让
+   `delayed_put_task_struct`/signal_struct 等异步释放落到 A0/prime 之前。
+6. **K3（内存准备，全在 target slab FULL 下进行，见 §3/§4.3）**：
+   a. 读 zoneinfo/meminfo/slabinfo/wmem 做 §3 前置检查；算 `C_des/F_a_target`；要求
+      `A0 >= A0_req`。
+   b. `mmap(2*C_des*PAGE, MAP_PRIVATE|MAP_ANONYMOUS)`（失败 exit5）；CPU2 单线程顺序写
+      每页首字节 touch 全部；`munmap` 之前保持映射。
+   c. **priming**：用 R sockets 轮询发送 48832B 报文（iov 指向 compact payload），
+      sendmmsg 批量 16；每 64 条读一次缓存的 `/proc/zoneinfo` fd 算 A；当 `A <= F_a_target`
+      停止；要求最终 `A >= low_p + reserve_p + 512` 且 `A <= F_a_target + 64`
+      （若一次 batch 过冲超过 64 页则记录并仅要求不低于 low+512；batch 上限 192 页）。
+      R socket 配额（`ceil(sent/R_pairs) <= per_sock_cap`）预先校验；send 失败 exit5。
+      任何过程中 zoneinfo/slabinfo fd 均已提前 open 并做过一次完整 read（seq buffer
+      已在 prime 前分配好；后续 lseek+read 复用）。
+   d. **prewarm skbuff_head_cache**：P=512 对 socket 各发 16 条 128B 小报文（共 8192；
+      超过 per_sock cap 则 abort），再对每对 recv 14 条（留 2 live=1024）。发送/接收使用
+      静态 128B/256B buffer；无 malloc。
+   e. 读缓存 zoneinfo：`A_pre`；要求 `A_pre >= low_p + reserve_p + 256`。
+   f. 对 scratch 奇数虚页逐页 `madvise(MADV_DONTNEED)`（EINTR 重试）；任一次失败 exit5。
+   g. 读缓存 zoneinfo：`A_post`；按 §3.2 计算 `C_actual/M`；失败 exit5。
+7. **K2-f（deferred mm-free，CPU2，严格顺序）**：
+   - 先按窗口 ref 数组顺序 close 70 个 `r->mem_fd`（`cr=close; r->mem_fd=-1;
+     if(cr==0) hit++`；不得 printf/malloc）；次按 k=0..15 close `drain_fds[k]`；
+     要求 `hit==70 && drains==16`（否则 exit5；该路径在 close A 前，安全）。
+     预期效果：目标 slab 35 邻对象释放→首次空出冻结到 CPU2 cpu_partial；16 个 ballast
+     释放（各自 full slab 第 1 个对象释放提供 push）使 `pobjects > cpu_partial` 触发
+     `unfreeze_partials`，目标 slab 变为 node partial inuse=1（A 对象仍被 A memfd 钉住）。
+   - 这里 K2-f 的 PGD/filp 释放对 A 的增量很小（≤几十页，napkin 上界 RCU_EXTRA=2048
+     覆盖；K2-f 不分配页）。
+8. **Fix C preclose 采样（缓存 slabinfo fd，单次 read）**：解析 `mm_struct` 的
+   `num_slabs/num_objs/active_objs` 存为 `pre_mi`；同时解析 `skbuff_head_cache` 的
+   `free_objs = num_objs - active_objs`；要求 `pre_mi` 有效且
+   `skbuff free_objs >= M + 1024`，否则 `ABORT-CAPTURE-PREP` exit(5)（A memfd 仍开，
+   walk 未发生；进程退出会清理）。任何失败不得 close A 后继续。
+9. **close(A memfd)**：`close(leak_mem_fd)`；从此刻到首条 sendmmsg **禁止任何 syscall /
+   printf / malloc / open / lseek**（preclose slabinfo 读已拿到全部所需值，M/mmsg 数组已就绪）。
+10. **tight sendmmsg**：M 条 48832B 报文发在 T sockets（quota 分配见 §4.4）；若
+    sendmmsg 返回 `-ENOMEM`（或部分成功后下一次 `-ENOMEM`）置 `tight_alloc_fail=1` 并停止
+    （按 §3.1 证明 S 已被取走）；若返回 `EAGAIN`/其他错误 → 退出码 6
+    `ABORT-TIGHT-SPRAY`（不 walk）；若成功发满 M 条 → `tight_sent=M`。
+11. **post-tight guard（缓存 slabinfo，安全：S 已被 skb 持有）**：比较 `pre_mi` 与
+    post `mm_slabinfo_read`：要求 `post.num_slabs <= pre.num_slabs - 1` 且
+    `pre.num_objs - post.num_objs >= 36` 且 `pre.active_objs - post.active_objs >= 1`；
+    否则 `g_reclaim_ok=0` → 后续 `ABORT-NO-DISCARD` exit(3)（现逻辑保留）。打印 guard 行。
+12. **禁用第二 burst**：R6 下把后续 `for(; burst_sends<...; ) send_burst(...)` 跳过，
+    `burst_sends=0`，打印 `[reclaim] second burst: skipped (R6_CAPTURE_PREP)`；现有
+    `GL_CHAIN_PROBE` 前的 `g_reclaim_ok` 检查、probe walk、capture_unix_drain（§2.4）、
+    `SLIDE-CHAIN`、写链全部保持不变（pair 地址来自 compact out）；更新 `gl_park_safe`
+    scrub 偏移（§2.4）。
+
+### 4.3 priming/垫片操作的并发与顺序注意
+
+- 所有触摸/madvise/发送在 CPU2（已有 `sched_setaffinity(CPU2)`；加 `sched_getcpu` 校验）。
+- scratch 的 `mmap` 本身在没有 prefault 前不分配页；顺序写每页 1 字节触发 fault，分配
+  MIGRATE_MOVABLE/CMA 页（设备 CmaFree 小，取 MOVABLE；fault 用 CPU2 PCP）。不可用
+  `MAP_POPULATE`（无法控制分配线程/PCP 顺序且之后还要写）。
+- 垫片释放用**逐页 4096 madvise** 而非整段（整段会物理合并成高阶块，被 fallback 优先取走，
+  破坏证明）。
+- madvise 前不 `munmap` scratch；保留 mapping 防止页被复用到任何分配（kept half 一直 allocated）。
+- K2-f 之后的 preclose slabinfo read 只要用已完整预读过的缓存 fd（lseek+read，seq buffer
+  复用）即可；即使 seq_read 内部有 4KB 分配，此时目标 slab 仍 allocated（inuse=1），
+  不可能是 S；但该读发生在 close(A) 前，安全。
+
+### 4.4 socket 组与 fd/容量预算
+
+- 新数组（R6）：`r6_p_socks[512][2]`、`r6_r_socks[256][2]`、`r6_t_socks[128][2]`
+  （均为 AF_UNIX SOCK_DGRAM socketpair，SO_SNDBUF=8MiB；setsockopt 失败可忽略因为
+  per_sock_cap 用 wmem_max 保守公式；但记录）。
+- 总 fds：socket 对 (512+256+128)=896 对=1792 fds；seed memfds 576；K2 memfds 86；
+  A memfd 1；probe/stat 等 <100；合计 <2600 < QEMU 默认 hard 4096（实测 v12 已能开
+  1024 对=2048 fds + seeds）。运行时从 `getrlimit(RLIMIT_NOFILE)` 重新读取（setrlimit
+  之后）并要求 `rlim_cur >= 4096` 或 ≥ `2*(P+R+T)+SEED_SLABS*objects_per_slab+256`
+  （=~2650），否则 fatal return 1（不 fork）。
+- per_sock_cap 见 §3；priming R 容量校验 `ceil(PRIME_sent/R_pairs) <= per_sock_cap`
+  在循环中动态检查（设计上 device 512→3223 / QEMU glmatch 与 device 同 wmem）；
+  tight T 容量校验 `ceil(M/T_pairs) <= per_sock_cap`（device M~1328/128=11 ≤339；
+  QEMU glmatch（wmem=8MB）per_sock 339 → M≤2048 时 2048/128=16 ≤339 ✓）。
+  若 QEMU 未设 glmatch：per_sock=9，R 的 priming 容量先不足（28k/256=110 >9）→
+  按 §3 前置检查 fail-closed abort；不会误跑。
+- per-sock quota 发送算法：q=M/T_pairs, rem=M%T_pairs；socket i quota=q+(i<rem)；
+  for each socket send sendmmsg chunks of ≤16 with exact iovec指向 g_xattr_payload；
+  quota 校验防 EAGAIN；遇到 ENOMEM 按 §4.2 step10 处理。
+- P/R/T 都使用独立 socket，capture_unix_drain 只扫 T；P/R 永不 recv/close 直到进程结束
+  （P 只 recv 14 做预暖，留 2 live；R 满载至 walk 之后，不进 readback 扫描）。
+
+### 4.5 QEMU harness 改动（`scripts/qemu-init.c`，仅 R6 QEMU 脚本启用）
+
+新增 cmdline flag `glmatch=1`；qemu-init（root，mount 完 proc/sys 后、exec `/exploit` 前）：
+- 写 `/proc/sys/net/core/wmem_max` 与 `rmem_max` = `8388608`（设备实测值）；
+- 写 `/proc/sys/vm/min_free_kbytes` = `9078`、`extra_free_kbytes` = `27852`
+  （设备 zoneinfo min=2269/low=10668/high=12104 反推：scale_factor 默认 10，
+  delta=high-low=1436=managed*10/10000，extra=(low-min-delta)*4=27852 kB，
+  min_free_kbytes≈9078）。
+- 随后读 `/proc/zoneinfo` 解析 QEMU 当前 managed_pages/min/low，计算并写
+  `/proc/sys/vm/watermark_scale_factor`（clamp 1..1000）使
+  `low = 10668`（设备实测 low；若 QEMU managed 太小导致无法精确，取最接近值并记录）；
+  再读回打印 `[qemu-init] glmatch: file low=<x> high=<y> min=<m> managed=<n>`，
+  脚本记录并要求 `|low-10668| <= 128`（否则该 run 记为 harness 偏差，需调整）。
+- 打印一行 `[qemu-init] glmatch: wmem=... rmem=... min_free_kbytes=... extra=...`
+  供日志审计。其它 QEMU 测试不加 `glmatch`，行为不变。
+- 不改 RLIMIT_NOFILE（<2600 fds 已在 4096 内）；不改 uid（root 对 SO_SNDBUF 的 cap
+  与设备相同，因为 `SO_SNDBUF` 对 root 也按 `sysctl_wmem_max` 截断，见
+  `net/core/sock.c:779`）。
+
+---
+
+## 5. 失败路径 / 日志 / 退出码
+
+- 所有新增检查失败统一打印 `[reclaim] ABORT-CAPTURE-PREP: <reason>` + `fflush` +
+  `exit(5)`；tight 发送异常打印 `[reclaim] ABORT-TIGHT-SPRAY: ...` + exit(6)。
+- exit(5) 安全：发生在 close(A) 前（步骤0..8）时目标 slab 仍 FULL（A memfd+86 memfds
+  钉住）；进程退出关 fd 会把 S 释放回 buddy，但不触发 walk，无 panic。发生在 step9 后
+  的检查已不存在（只有 exit6/guard exit3，均不 walk）。
+- FAIL-CLOSED 与既有 pause 路径：`g_reclaim_ok=0` 仍 `ABORT-NO-DISCARD` exit(3)；
+  open A memfd 失败/geometry invariant 失败保留 `for(;;) pause()`（RUNBOOK 需人工停
+  capture）。exit(5/6/3)：设备侧 `adb shell ... tail -f` 在 gl 退出后不会 EOF（旧 log
+  末尾会留 `tail -f` 阻塞），RUNBOOK-R6 规定 host watcher 见到 `ABORT-*` 行后 1s 手动
+  stop capture（`scripts/device-capture.py` 的 stop 流程），并记录最后一行。
+- 新增日志行（全部在 close(A) 前输出，tight 后只输出既有固定/walk 行）：
+  * `[reclaim] capture-prep: zone=DMA free=<p> min=<p> low=<p> high=<p> hh=<p> cma=<p> reserve=<p> pcp_high=<p> vmthr=<p> A0=<p> C_des=<p> F_a_target=<p> A0_req=<p>`
+  * `[reclaim] capture-prep: prewarm ok sent=8192 drained=7168 skbuff_free=<n>`
+  * `[reclaim] capture-prep: scratch pages=<2C> madvised=<C> A_pre=<p> A_post=<p> C_actual=<p> NEED_C=<p>`
+  * `[reclaim] capture-prep: wmem_max=<n> sk_sndbuf_est=<n> per_sock_cap=<n> T_cap=<n> M_need=<n> M_budget=<n> M=<n>`
+  * `[reclaim] capture-prep: preclose skbuff_free=<n> need=<n> mm_pre slabs=<n> objs=<n> active=<n>`
+  * tight 后：`[reclaim] tight spray: af_unix=<sent> want=<M> alloc_fail=<0/1> (R6 48832B compact template)`
+    （**不再调用 buddy_order3()**）
+  * `[groom] discard guard: ...`（含 active_objs）；`[reclaim] second burst: skipped (R6_CAPTURE_PREP)`
+- `main` 末尾返回值/`burst_sends`：R6 下 `burst_sends=0`；审查并修正 6722 行
+  `return burst_sends == SPRAY_SOCKS ? 0 : 1` 语义（R6 下成功链会 park/不返回；失败
+  路径统一由隧道退出/exit，确保不会因 `burst_sends==0` 误报 1——按实际到达路径处理）。
+
+---
+
+## 6. QEMU v14 回归与验证计划（实施后、上真机前）
+
+1. 构建/记录 sha256：R6 三目标 `dev-unix-null / scap-null / scap-null-d200`（含新 flags）；
+   编译矩阵非 R6 目标（ghostlock/memfd/dev-unix-nosym/scap-null-neg/hkipneg/unixprobeq/
+   captureq/unixcapture/scap/ksnitch/mm_reclaim_probe/order3_probe 等）；`scripts/verify-offsets.py`
+   110/110；记录 `gcc` 命令与 flags diff。
+2. 新版本 **v14**：`build/initramfs-v14.cpio.gz` / `-d200.cpio.gz`（保留 v12 与外部 v13
+   原型不动）；核对内嵌 exploit sha MATCH；新 `work/tmp/run-v14-qemu.sh`（不复用 v12/v13
+   脚本/日志）。
+3. `run-v14-qemu.sh`：
+   - 使用 `glmatch=1` 使 QEMU zoneinfo/wmem/rmem 对齐设备 profile；脚本解析并记录
+     `capture-prep` 行与 `zoneinfo` low/high。
+   - 顺序运行 r1 + d200；每次独立 timeout ≥1800s；早停：`Kernel panic|BUG: |Unable to handle|
+     MARK_UID0 uid=0|B_PROOF_MARKER stage=0|hkip-before-fail|DRAIN-CAPTURE-FAIL|
+     ABORT-NO-DISCARD|ABORT-NO-ORDER3|ABORT-CAPTURE-PREP|ABORT-TIGHT-SPRAY|FATAL: `。
+   - 统计：outcome/elapsed/marker/hit_copy/align/burst/leaker early pin/capture-prep 全字段/
+     preclose skbuff/mm/guard slabs+total+active/tight spray sent&M/alloc_fail/second burst/
+     peeks/hit socket/second burst skipped/burst_sends=0/panic。
+   - 至少一次 `hit_copy=head` 或 `frag`（v12 出现过两种）；若两次都未覆盖某情形可按需补跑。
+4. **通过门限**（所有已跑 run）：
    - outcome=SUCCESS；`B_PROOF_MARKER stage=1 uid=0 euid=0`；`HKIP-PID0-VERIFY ... PASS`；
-     `write2/3 rc=0/0`；无 panic/BUG/Unable to handle；
-   - A、B 均 `MM_LEAKED`；`align: OK`；`burst ... OK`；
-   - `leaker early pin: 1 of 1 thread(s)`；
-   - `capture-prep` 行齐全：zone=DMA、prewarm ok（实测 free_skb ≥ need）、
-     prime N（512≤N≤2048）、free_pool_ok=1；
-   - `fixed window: released=70 ... drain pushes=16`；
-   - guard `mm slabs A -> A-1 ok=1` 且 `total_objects` 降 ≥36；
-   - `spray armed=1`；`tight spray: af_unix=2048`；`second burst: skipped`；
-   - **capture 延迟硬门：`peeks <= 64` 且 `hit socket <= 4`**（基线 392..1298/27..92）；
-   - 若任一不满足 → 停止分析，不上真机。
+     `write2/3 rc=0/0`；无 panic/BUG/Unable；
+   - A、B `MM_LEAKED`；align OK；burst OK；leaker early pin 1 of 1；
+   - capture-prep 行齐全且数值满足 §3 不等式；M 由运行时算出（记录 M_need/M_budget/M）；
+   - preclose slabinfo：`skbuff_free >= M+1024`；post-tight `skbuff_free` 减少约 sent
+     且 `skbuff_head_cache slabdata num_slabs` **不变**（tight 未新建 skbuff slab，证明
+     预暖有效；如有新 slab 需分析/修）。
+   - guard `mm slabs A -> A-1 (<=)` 且 total_objects 降 ≥36 且 active 降 ≥1；
+   - `tight spray: af_unix=<M> alloc_fail=0`（或 alloc_fail=1 时 sent≥1 且其后 ENOMEM）；
+   - `second burst: skipped`；
+   - capture：`valid=1`、`DRAIN-CAPTURE-OK slide=... 2MB_aligned=1`；
+   - **诊断期望（非安全证明）**：`peeks <= 64` 且 `hit socket <= 4`（记录但不作为 aborted
+     条件？rev3 审查要求写明；R6 的 M ~0.5-1.3k，若 S 位于链表头常见 1-2 socket；若
+     诊断期望不满足但完整链 SUCCESS，仍允许，但需记录并在真机前复核）。
+5. **QEMU 诊断/压力/强制场景（GDB/pagetypeinfo）**，作为 rev4 证明的实证：
+   - D1：诊断构建（`GL_R6_DIAG_HOLD`，仅 QEMU，不用于 device）在 close(A) 后 tight 前
+     hold；GDB/pagetypeinfo 检查：S 的 pageblock 类型、S 落在哪个 free_area 链/order、
+     madvise 后 M 垫片 order 分布（0/1 占比，新增 order≥3 计数须为 0）、A_pre/A_post
+     与 M 计算值。
+   - D2：**强制 migratetype**：在 preclose 用 GDB 改写 S 页 pageblock bitmap 为
+     MIGRATE_MOVABLE、MIGRATE_RECLAIMABLE（两次 run），继续 close/tight/walk，验证仍
+     SUCCESS 且 hit_copy/peeks 在 M 内。
+   - D3：**强制合并/尾插**：GDB 在 close 前确保 S 的 order-3/4 buddy 空闲（或直接置
+     S 所在页 block 的合并形态），验证合并后仍被在 M 内取走（模板 chunk 命中）。
+   - D4：**后台压力**：QEMU 同时运行 N 个 fork/exit + anon churn 进程（另一组 init 子进程
+     或 exploit 内额外线程 he 不可—用 qemu-init 起 helper 进程）重复 r1 3 次，验证
+     capture/guard/完整链通过且垫片 order≥3 新增=0（或量化）。
+   - D5：**低内存**：`-m 1024`（或 glmatch 下减小 F_a_target）跑至少一次，验证预算
+     检查、M 计算和完整链。
+   - 任一 D 场景失败 → 停止修改分析，不进入真机。
 
-## 5. 真机 r6 计划（QEMU ACCEPT 后）
+---
 
-- 新建 `handoff/RUNBOOK-R6.md`（不覆盖 RUNBOOK-R5 及 r2–r5 日志）；二进制新 sha；
-  日志 `/data/local/tmp/gl-full-r6.log`、`work/logs/dev-v8-full-r6.*`。
-- 预检门槛（不符则停止、不启动 gl）：
-  * USB adb 在线（serial `HJS5T18A24021273`）、boot_id 记录、无 marker/proof/gl 残留；
-    r2–r5 日志保留；`/data/local/tmp/gl` 旧 sha 记录。
-  * `ulimit -n`（soft/hard）≥4096。
-  * `/proc/sys/net/core/wmem_max` 可读且 `2*min(8MiB,wmem_max) >= 204800`。
-  * `/proc/zoneinfo` 可读：唯一 populated zone 名为 DMA，`managed*4` 与 `MemTotal`
-    误差≤4096 kB；记录 DMA 的 managed/free/low 与各 CPU pageset count 原始行。
-  * `/proc/meminfo`：记录 MemTotal/MemFree/MemAvailable/CmaTotal/CmaFree；要求
-    `MemAvailable ≥ 1024MiB`（shape 256 需 ≥512MiB，留余量；实际 ~2.2GiB）。
-  * `/proc/slabinfo` 含 `skbuff_head_cache`（320/25/2 或至少 objperslab≥24）与
-    `dma-kmalloc-512`（512/32/4）并记录原始行。
-  * `setsid`/`tail` 存在；`/data/local/tmp` 可写。
-- 启动/捕获/READY 握手/运行期只看主机日志/不轮询设备/仅 USB/panic 即停 同 R5。
+## 7. 真机 r6 计划（QEMU ACCEPT 后）
+
+- 新 `handoff/RUNBOOK-R6.md`（不覆盖 RUNBOOK-R5/r2-r5 日志）；二进制新 sha；日志
+  `/data/local/tmp/gl-full-r6.log`、`work/logs/dev-v8-full-r6.*`。
+- 预检（不符则不启动 gl；只读命令）：
+  * USB serial `HJS5T18A24021273` 在线；记录 boot_id、无旧 marker/proof/gl 残留；
+    r2..r5 日志保留；`/data/local/tmp/gl` 旧 sha 记录。
+  * `ulimit -n` soft/hard ≥4096（实测 32768）。
+  * `cat /proc/sys/net/core/wmem_max /proc/sys/net/core/rmem_max` 可读且 ≥ 所需的
+    `per_sock_cap` 值（实测 8388608；记录）。
+  * `/proc/zoneinfo`：唯一 populated zone DMA；解析 `pages free/low/min/high/
+    nr_highatomic/protection`、各 CPU high/batch/vm stats threshold；计算
+    `A0 = free - CmaFree/4 - highatomic`；要求 `A0 >= A0_req`（用设备当前 low 计算，
+    约 56864 页≈222MB 可分配空闲；若低于则停，等设备空闲/冷却后再试，不启动 gl）。
+  * `/proc/meminfo`：记录 MemFree/MemAvailable/CmaTotal/CmaFree；要求 MemAvailable ≥
+    1024MiB。
+  * `/proc/slabinfo` 含 `skbuff_head_cache`（320/25/2 或 objperslab≥24）、`mm_struct`
+    （896/36/8）；记录原始行。
+  * `/proc/self/cgroup` 含 `5:memory:/`（root memcg）；`/dev/memcg/memory.kmem.limit_in_bytes`
+    等记录（可读）。
+  * `setsid`/`tail` 存在；`/data/local/tmp` 可写；设备空闲（loadavg 记录）。
+- 启动/捕获/READY 握手/仅 USB/运行期间只看主机日志不轮询设备/panic 即停 同 R5。
 - 成功判据：`HKIP-PID0-VERIFY ... PASS`、`write2/3 rc=0/0`、
-  `B_PROOF_MARKER stage=1 uid=0 euid=0`，无 panic/重启/ADB 断连；并出现：
-  * `align: OK` 与 `burst ... OK`；A/B `MM_LEAKED`；
-  * `leaker early pin: 1 of 1 thread(s)`；
-  * `capture-prep`（zone=DMA/free/low/pcp/CmaFree；prewarm ok 实测 free_skb；
-    prime N≥512；free_pool_ok=1）；
-  * `fixed window: released=70 ... drain pushes=16`；
-  * guard `ok=1` 且 `total_objects` 降 ≥36；
-  * `spray armed=1`；`tight spray: af_unix=2048`；`second burst: skipped`；
-  * 记录 `[capture] unix scan: peeks=... hit socket=...`（walk 成功后）与 QEMU 对比；
-  * 若 `tight spray: af_unix<2048` 则不进入成功判定（程序自己会 ABORT-TIGHT-SPRAY）。
-- 失败判读：`ABORT-CAPTURE-PREP`(exit5)、`ABORT-TIGHT-SPRAY`(exit6)（capture EOF）
-  记录具体行并停止；pause 型需人工停 capture；`ABORT-NO-DISCARD`/`ABORT-NO-ORDER3`/
-  `DRAIN-CAPTURE-FAIL`/panic 同 R5 纪律。
+  `B_PROOF_MARKER stage=1 uid=0 euid=0`，无 panic/重启/ADB 断连；并记录：
+  * align OK、burst OK、A/B MM_LEAKED、early pin 1 of 1；
+  * capture-prep 行（A0/C_des/F_a_target/prewarm/scratch/A_pre/A_post/C_actual/M 等）；
+  * preclose skbuff_free/mm；guard slabs/total/active；tight sent==M；
+    second burst skipped；
+  * `[capture] unix scan: peeks=... hit socket=...`、`hit_copy`、`DRAIN-CAPTURE-OK`。
+- 失败判读：
+  * `ABORT-CAPTURE-PREP` (exit5)：读具体 reason 行；目标未 walk；记录 boot_id 未变；
+    host 手动停 capture；按 reason 修正（可能重跑，不盲目）。
+  * `ABORT-TIGHT-SPRAY` (exit6)：未 walk；检查 errno（仅 EAGAIN 等非 ENOMEM 才
+    会到 exit6）与 socket quota/wmem。
+  * `ABORT-NO-DISCARD` (exit3)/`ABORT-NO-ORDER3`/`DRAIN-CAPTURE-FAIL`/panic：同 R5
+    纪律，立即停、记录、分析。
 - 成功即停：不 kill B/父、不 reboot、不清 boot-once、不重跑同 boot；停 host capture；
-  记录证据并更新 `notes/EVIDENCE.md`/`notes/CURRENT-STATE.md`/`handoff/`。
-- 每次改动/节点及时 git commit（已建立 R5 基线 `5fb5dc6`）。
+  更新 `notes/EVIDENCE.md`/`notes/CURRENT-STATE.md`/`handoff/`；每节点 git commit。
 
-## 6. 请审查员重点检查（rev3）
+---
 
-1. 48832B 报文布局/分配语义：`data_len=32768`、frag order-3、双副本偏移 16064、
-   head/frag 任一拿到 S 时 fake page 字段/PRV 清零是否都对齐；`capture_unix_drain`
-   与 `gl_build_page`/XATTR_PAYLOAD/静态断言改动是否完整；`SPRAY_BURST_MAX=2048`
-   与 socket 容量（QEMU 10/socket、设备）是否成立。
-2. 捕获证明：未合并/合并 order-4（含 bit15=1）/高阶合并/初始碎片/fallback pageblock/
-   free_area[2] backlog 下，tight 2048 + priming 2048 的界是否站得住；有无反例；
-   `priming` 用 48832 流排空 order-3 的推导（含 head 与 frag 交错）是否正确。
-3. 预算公式：shape256 + reserve(low+CmaFree+PCP+32MiB+tight_reserve) + 50KiB/报文；
-   设备实测 CMA 1GiB reserve/CmaFree 0、low 42.7MiB、MemAvailable 2.2GiB；是否安全、
-   是否可能误 abort/仍不足；QEMU 是否覆盖 shape/预算代码路径，还缺什么验证。
-4. 预暖两阶段/ slabinfo 校验（skbuff 25、dma-kmalloc-512 32、free_skb 下界）与
-   max-gap-23 证明；priming 消耗后余量；后台干扰。
-5. K2 顺序/计数/fail-closed/occ/RCU settle/RLIMIT/exit code/日志位置（priming 后到
-   close(A) 无 printf /proc）与 r5 SLUB 等价性。
-6. K1 必需性与 ksnitch 注释/回归；gating 宏与 Makefile 三目标；v14 命名与 v13 处理；
-   QEMU 脚本/真机 RUNBOOK 阈值/判据/文档/commit 纪律。
+## 8. 待审查员重点检查
+
+1. **紧凑布局正确性**：单 T 自指是否在所有 pair（owner=0 与 owner=T）路径上满足
+   `rt_mutex_adjust_prio_chain`/`rt_mutex_setprio`/`check_class_changed`/`try_to_wake_up`
+   的每一步访问；模板 0x9FF 是否覆盖设备/QEMU 全部被读字段（state/usage/vip/cpu/on_rq/
+   prio/normal/class/pi_lock/pi_waiters/pi_top_task/pi_blocked_on/PRV+0x90，以及
+   `is_hw_futex_pi_enabled()` 两个分支/`switched_to_rt`/tracepoint off）；pair/lock/waiter
+   stride 0x80 与 `rb_erase_cached` 写原语兼容性；PAIR 编号与 `s1_pair` 映射；
+   capture candidates 数量/判定/sentinel PRV 是否可能误判；gl_park_safe scrub 0x700 安全性。
+2. **证明闭合性**：`A = free-cma-highatomic` 与 `__zone_watermark_ok` 逐项（ALLOC_WMARK_LOW、
+   ALLOC_CMA 未置、ALLOC_HARDER 未置、reserve、order 差、第二条件 U/M/R order≥3）；
+   “每报文消耗 12 页真实池”在 head/frag 被拆分/合并/尾插/fallback pageblock 下是否恒成立；
+   垫片 order≤2 不被提前消耗的论证及“交替 madvise 不产生 order≥3”假设（设备不可读
+   pagetypeinfo 的残余风险与 D1/D4 验证）；`F_real <= A_pre+RCU_EXTRA` 的上界（K2-f、
+   close A、PGD/filp、后台）；`ENOMEM => S 已取走` 的例外（memcg charge 失败、frag 失败
+   后 kfree_skb 释放 S 的路径、head 成功后 frag 失败、GFP_DMA/zone、cpuset、hwpi 分支）；
+   M 公式取整/边界；PCP/vmstat threshold/highatomic 漂移 margin。
+3. **顺序/并发**：K2-a..f、occ、RCU、prime、prewarm、A_pre/madvise/A_post、preclose
+   slabinfo 读、close A、tight 之间是否存在任何可能分配或破坏垫片/目标的 syscall；
+   target slab 在 long priming 阶段保持 FULL 的 memfd 逻辑（86 fds）与现有 R4 证据的
+   兼容性；K2-f 关闭顺序与预暖后 tight 的 skbuff free 校验；R/T/P socket 隔离与
+   quota/errno 处理；QEMU glmatch 改动是否可接受。
+4. **QEMU/真机验证充分性**：D1-D5 覆盖、日志门限、RUNBOOK 预检阈值（A0_req 推导、
+   设备 low/hh/cma 波动、ABORT 后 capture EOF 处理）、v14 命名/v13 隔离、非 R6 目标
+   编译回归、commit 纪律。
