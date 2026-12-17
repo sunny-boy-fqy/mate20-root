@@ -2147,3 +2147,98 @@ buddy 合并/被偷走风险（guard-ok 首写 panic 统计为 0/10，但未证�
          fake lock/waiter/task 在设备上不满足 walk 的读取（几何/结构差异）；(c) 其它
          device-specific（HKIP/HHEE 等）。
   3. 按纪律：panic 后停止、不自动重试；先分析再改代码。
+
+### 12. R6 实现与 QEMU v14（进行中，2026-12-18）
+
+- R6 rev5.4 方案（commit `280ddf6`）经两名独立审查员 ACCEPT；实施 checkpoint
+  commit `e96a6dd`（后续测试 hook/审计修正另 commit）。
+- 设备 `Image-hma`（只读静态反汇编，CFI thunk `.cfi` 实体）复核 compact fake-page
+  字段：
+  * `rt_mutex_adjust_prio_chain` @`0xffffff8008243e68`：`add x21,x19,#0x87c`
+    (`pi_lock`)、`add x1,x19,#0x888` (`pi_waiters` rb_root)、`[x19,#2184]`/`#2192`
+    (`pi_waiters.rb_root` / `rb_leftmost`=`0x890`)、`[x19,#2208]` (`pi_blocked_on`
+    =`0x8a0`)、`[x19,#0x28]` (`usage`)。
+  * `rt_mutex_setprio.cfi` @`0xffffff80081e12e0`：`[x19,#108]`=`vip_prio` 0x6c、
+    `[x19,#284]`=`cpu` 0x11c、`[x19,#316]`=`on_rq` 0x13c、`[x19,#320]`=`prio` 0x140、
+    `[x19,#328]`=`normal_prio` 0x148、`[x19,#336]`=`sched_class` 0x150、
+    `[x19,#2192]`=`pi_waiters.rb_leftmost` 0x890、`[x19,#2200]`=`pi_top_task` 0x898。
+  * `__put_task_struct.cfi` @`0xffffff800817af70`：`[x19,#40]`=`usage` 0x28；
+    `try_to_wake_up` @`0xffffff80081d5f38`：`[x0,#0x87c]` `pi_lock`、
+    `[x2,#0x8a0]` `pi_blocked_on`；`__schedule` @`0xffffff800a32d170`：task state
+    0x18 路径；`mm_update_next_owner.cfi`：`[x0,#808]`=`mm->owner` 0x328。
+  * `state/usage/vip_prio/cpu/on_rq/prio/normal_prio/sched_class` 及
+    `pi_lock/pi_waiters/leftmost/pi_top_task/pi_blocked_on/switched_from(0x90)` 与
+    rev4 复核一致；`scripts/verify-offsets.py` 增补 compact 字段后 **121/121** 通过
+    （QEMU rebuilt-kernel 布局）。
+- 设备预检（前轮已记录，小测试二进制均已从 `/data/local/tmp` 删除）：netlink
+  `NETLINK_USERSOCK` socket 被 SELinux EACCES 拒绝（改用 AF_UNIX stream）；AF_UNIX
+  stream `send(36544)` + `recv(MSG_PEEK)` 回读 36544 字节 OK（SO_SNDBUF 8MiB →
+  getsockopt 16MiB）；`open("/proc/self/mem", O_PATH)` OK；`/proc/sys/vm/*` 读取
+  EACCES；`/proc/slabinfo`、`/proc/zoneinfo` 可读。
+- 实施中发现并修正：
+  1. `gl_build_page_compact` 模板只复制到 payload offset 0 与 `3776+i*4096`
+     （不得按通用 4096 倍数复制，否则会落在 S+320 破坏 page0 模板）。
+  2. `r6_zone_read` protection 元组解析在行尾 `)` 后越界读到下一行导致 QEMU
+     `reserve` 被误读为 264192（A_FLOOR 误报 276769）；修正循环在 `)`/NUL 停止。
+  3. R6 编译门控排除旧 `gl_build_page`/`capture_unix_drain`/`buddy_order3` 调用
+     与旧 spray_sockets 初始化；device build 不含 QEMU 测试 hooks。
+- QEMU v14 harness（`scripts/qemu-init.c` + `scripts/run-v14-qemu.sh`）：
+  `glmatch=1` 写 wmem/rmem_max=8388608、min_free_kbytes=9078、
+  extra_free_kbytes=27852，迭代 watermark_scale_factor 使 low≈10668±128；
+  `glshape=1` fork OOM-1000 helper 消耗匿名页至 free_p≈117k 后 pause，parent
+  ready 握手并监控 helper 存活（死亡则 abort run）。
+  首轮 r1（修复前）实测：managed=357781，min=2269，extra=6963，scale=54 →
+  low=10637/high=12569，glshape free=117052；因 protection 越界 bug 在 early
+  precheck 安全 abort（exit5），未 fork/未泄漏/未 walk。
+- QEMU v14 中间调试记录：
+  * `v14-r1-d200`：protection 解析越界 bug 在 `r6-early` 安全 abort（exit5，未 fork）。
+  * `v14-r2-d200`：runner 脚本在后台运行时被宿主编辑导致 bash 读脚本中途语法错误，
+    QEMU 被杀，无有效结果（教训：后台脚本运行期间不得编辑该脚本）。
+  * `v14-r3-d200`：修复 protection 后流程走到 `r6-guards: A memfd=649 pathfd=84
+    refs=70 ballast=16`（说明 O_PATH/fstat 非 self、A memfd、70+16 memfd、kill 86、
+    occ stop、step3b reset 均通过），在 step4a 因 QEMU 无 cgroup 挂载时
+    `/proc/self/cgroup` 为空被 `r6_memcg_root` 误判 rc=-1 安全 abort（exit5，
+    未 prewarm、未 walk）。修复：cgroup 文件可读但 0 字节按“QEMU 无 memory 行”返回 1；
+    非 root memory 路径仍 abort。
+- **QEMU v14 `v14-r4-d200` 基本回归：SUCCESS（130s）**
+  （`work/logs/v14-r4-d200.log`，binary `scap-null-d200` sha `7f1ce7d8…`，initrd
+  `ad9dffa4…`；`scripts/check-v14-log.py` PASS）：
+  * glmatch：scale=54 low=10637 high=12569 managed=357781；glshape free=117052。
+  * `r6-early`: hh0=0 free=116953 A=116953 floor=14625 batch=31 high=186。
+  * `r6-guards`: A memfd=649 pathfd=84 refs=70 ballast=16（O_PATH/fstat 非 self 通过）。
+  * `reset_kills=13 reset_drop=28`（step3b 在 13 次 kill 观测到 active 下降 28 并停止）。
+  * `r6-prep`: free=64395 A=64395 max_hh_eff=5120 A_FLOOR=14625 C_des=18721 scratch=37442
+    A0=64395 A0_req=60259（margin 4136）。
+  * `r6-prewarm`: target=41455 N=51474 keep=6435 freed=45039 skbuff_free=45010
+    （≥target）；`r6-params`: F_init=74949 F_after=64395 A_post=45583 pad=256 dummy=376
+    seed=8 D=16 per_sock_cap=3268 maxmsgs=31049 drain_msgs=26306 seed_dma_free=6
+    seed_f4k=10。
+  * `r6-drain` Phase1: sent=26304 A=19266 F4k=8 skbuff_free=18747；
+    Phase2a: confirmed_empty=1 fallback_slabs=9 conf_pages=1 A_conf0=19348 A_min=19348；
+    final: confirmed_empty=1 fallback_slabs=10 conf_pages=1 A_conf0=19348 A_min=19348
+    seeded=8。
+  * `r6-post`: mm=76/2736/2514->75/2700/2513（精确 -1 slab/-36 objs/active-1），
+    skbuff_delta=(0,0)，dma4k_delta=(0,0)，pcp0=179->pcp1=180，hh 0->0，
+    free 19348->19348，guard=ok；pcp0=179 ≤ pageset_high-2=184。
+  * probe write rc=0；`r6 stream: len=36544 peek=36544 valid=1 slide=0xf3e800000
+    2MB_aligned=1`；`HKIP-PID0-VERIFY ... PASS`；`write2/3 rc=0/0`；
+    `B_PROOF_MARKER stage=1 uid=0 euid=0`；CLEANUP(bootid-restore) rc=0；无 panic；
+    日志无旧 tight spray/order3 spray/second burst。
+- 设备只读预检（2026-12-18 03:56，boot_id `16e7715d-089e-4423-9667-8ef41a2264fc`，
+  uptime 23596s，**非 fresh-boot**）：`scripts/r6-device-precheck.py` RESULT=PASS
+  （记录 `work/tmp/r6-precheck-test.out`）：wmem/rmem_max=8388608 可读；cgroup
+  `5:memory:/` root；RLIMIT_NOFILE=32768、RLIMIT_MEMLOCK=67108864；dma-kmalloc-4k
+  active/num=82/112 ns=14 F4k=0；skbuff_head_cache 4092/4225 ns169；mm_struct 432/432
+  ns12（36 objs/slab）；zone DMA free=99695 min2269 low10668 high12104 managed1436852
+  hh=11264 cma=312 reserve=0；CPU2 pageset count161 high378 batch63；A=88119,
+  A_FLOOR=14160, C_des=29832, scratch=59664, A0_req=82016（A0≥A0_req 仅差6103 页）。
+  注意：设备当前非 fresh-boot 且 free_p 低于计划 §7 的 ~117k 页量级；真机 run 前须按
+  RUNBOOK-R6 §0 做 fresh-boot 空闲预检，并对 setup+prewarm 消耗留出余量（不足则
+  fail-closed 不启动/等待空闲，不硬跑）。
+- 设备小测试（2026-12-18 04:0x，boot_id `16e7715d…`，二进制仅写 `/data/local/tmp` 后即删）：
+  * `work/tmp/opathtest`：`child=10210 mem_fd=3 path_fd=4 fstat=0/0 dev=5/5 ino=417936/417936
+    same=1 uid=2000`（O_PATH 非 self 硬门 PASS，与 memfd 同 st_dev/st_ino）。
+  * `work/tmp/streamtest`：`sndbuf=16777216 send=36544 errno=0 nr_skb 1652->1652`，
+    `peek=36544 errno=0 match=1`，`opath mem fd=5 errno=0`（SO_SNDBUF≥16MiB 与
+    AF_UNIX stream 36544 send/MSG_PEEK 回读 PASS）。
+  * 两临时文件已从 `/data/local/tmp` 删除（`ls` 报 No such file）。

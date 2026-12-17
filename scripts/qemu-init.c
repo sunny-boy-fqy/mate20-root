@@ -426,6 +426,70 @@ static pid_t q_glshape_start(int *status_out)
     return pid;
 }
 
+/* Background fork/exit + anon-churn + compaction noise generator (QEMU only,
+ * enabled by glstress=1).  Its mm_struct allocations and anon free/alloc
+ * churn exercise the R6 residual-risk window; it is OOM-protected. */
+static pid_t q_stress_start(void)
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        q_write_str("/proc/self/oom_score_adj", "-500");
+        unsigned long seed = (unsigned long)getpid();
+        for (;;) {
+            pid_t c = fork();
+            if (c == 0)
+                _exit(0);
+            if (c > 0)
+                waitpid(c, NULL, 0);
+            size_t pages = 16 + (seed % 64);
+            size_t len = pages * 4096;
+            volatile unsigned char *p = mmap(NULL, len,
+                                             PROT_READ | PROT_WRITE,
+                                             MAP_PRIVATE | MAP_ANONYMOUS,
+                                             -1, 0);
+            if (p != MAP_FAILED) {
+                for (size_t i = 0; i < pages; i++)
+                    p[i * 4096] = (unsigned char)seed;
+                munmap((void *)p, len);
+            }
+            seed++;
+            usleep(1000 + (int)(seed % 4000));
+        }
+    }
+    if (pid > 0) {
+        printf("[qemu-init] glstress: pid=%d\n", (int)pid);
+        fflush(stdout);
+    }
+    return pid;
+}
+
+static void cmdline_setenv(const char *key, const char *envname)
+{
+    int fd = open("/proc/cmdline", O_RDONLY);
+    if (fd < 0)
+        return;
+    char buf[1024];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0)
+        return;
+    buf[n] = 0;
+    char *p = strstr(buf, key);
+    if (!p)
+        return;
+    p += strlen(key);
+    size_t i = 0;
+    char val[128];
+    while (*p && *p != ' ' && *p != '\n' && i + 1 < sizeof(val))
+        val[i++] = *p++;
+    val[i] = 0;
+    if (i) {
+        setenv(envname, val, 1);
+        printf("[qemu-init] env %s=%s\n", envname, val);
+        fflush(stdout);
+    }
+}
+
 int main(void)
 {
     attach_console();
@@ -472,8 +536,10 @@ int main(void)
     }
     mount("tmpfs", "/tmp", "tmpfs", 0, NULL);
 
+    cmdline_setenv("gltest=", "GL_R6_TEST");
     int glmatch_fail = 0;
     pid_t glshape_pid = -1;
+    pid_t glstress_pid = -1;
     if (cmdline_has("glmatch=1")) {
         if (q_glmatch_setup() != 0) {
             printf("[qemu-init] glmatch: ABORT setup failed\n");
@@ -489,6 +555,8 @@ int main(void)
             glmatch_fail = 1;
         }
     }
+    if (!glmatch_fail && cmdline_has("glstress=1"))
+        glstress_pid = q_stress_start();
 
     printf("\n\n");
     banner("HMA-AL00 vendor kernel under QEMU");
@@ -562,11 +630,25 @@ int main(void)
                     waitpid(p, &st, 0);
                     break;
                 }
+                if (glstress_pid > 0) {
+                    int xs = 0;
+                    pid_t xr = waitpid(glstress_pid, &xs, WNOHANG);
+                    if (xr == glstress_pid) {
+                        printf("[qemu-init] glstress: ABORT helper died "
+                               "status=%d\n", xs);
+                        fflush(stdout);
+                        kill(p, SIGKILL);
+                        waitpid(p, &st, 0);
+                        break;
+                    }
+                }
                 usleep(100000);
             }
         } else {
             waitpid(p, &st, 0);
         }
+        if (glstress_pid > 0)
+            kill(glstress_pid, SIGKILL);
         printf("\n===== exploit exited: status=%d %s =====\n", st,
                WIFEXITED(st) ? "exited" : (WIFSIGNALED(st) ? "signaled" : "?"));
         if (WIFSIGNALED(st))
