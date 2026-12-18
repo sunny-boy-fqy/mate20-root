@@ -2454,3 +2454,56 @@ buddy 合并/被偷走风险（guard-ok 首写 panic 统计为 0/10，但未证�
   zram/swap/父无法运行期监控残余可能造成 walk-on-stale panic（panic 会重启设备，不
   刷机/不改系统分区，设备写仅限 /data/local/tmp 与既定临时标记清理）。后续按
   RUNBOOK-R6 执行一次性真机 r6；成功即停，ABORT/panic 停止记录分析、不自动重试。
+- **真机 r6 执行与 panic 记录（2026-12-18，boot_id `db5a8fa9-09e0-42a0-9fba-0c24396dc626`）**：
+  * 前置：因 fresh-boot 后 `hh=1024` 不清除 reboot 一次得 boot `50c0d300…`；又因 UI 输入意外拉起用户
+    app 致 free 过低、hh=2048，再 restart 得最终 boot `db5a8fa9…`（kill-all 后 free 自然升至
+    ~500k、cma 偏高）；单次 `KEYCODE_WAKEUP` 使 cma 降至≤8192、hh=0。free 仍高于 RUNBOOK
+    §0.3 窗口时，用户中途明确指示“如果free pages没降下来，你就自己写脚本占用啊？”，
+    遂写 `work/tmp/r6fill.c`/`work/tmp/r6fill`（sha256
+    `864af88668094a40d3162f9b1ca3472bbd832b295d693b07a83dba715ad220d7`，仅 anon mmap+touch
+    至目标 prehold free，不写文件/不改 sysctl；继承 adb shell oom_score_adj=-1000），
+    启动 `R6FILL pid=6862 free=369999 target=370000 held=82949 zone=DMA`（oom -1000，
+    VmRSS332328kB≥4*82949-4096）；两次间隔10s读数 free370344→370223（差121≤2000），
+    cma19→57≤8192、hh=0，在[320000,390000]窗口。
+  * memhold：`MEMHOLD pid=6891 free=159998 target=160000 held=209774 zone=DMA`，
+    oom_score_adj=-1000、VmRSS839472kB≥4*209774-4096=835000kB；
+    `python3 scripts/r6-device-precheck.py` **RESULT=PASS**（`work/tmp/r6-precheck-final.out`）：
+    free159702、cma37、hh0、A=159665、A_FLOOR14273、C_des18406、A0_req59277、
+    F_init_est117702/target74827/N89613/keep11202/discard78411/prewarm_pages18374/
+    F_after99328/A0_est99291/skbuff_need272756/skbuff_est78081/sndbuf16777216；
+    gl sha `c1809246…`、memhold sha `e2a28d82…`、streamtest sndbuf16777216/send36544/peek
+    36544 match1、无 marker/proof 残留。§2.5 复核 MH_ALIVE/FILL_ALIVE、oom -1000、
+    VmRSS 839472/332328kB、free161587、cma899、hh0。
+  * 捕获与启动：host capture READY_OK（raw/log `work/logs/dev-v8-full-r6.{raw,log}`）；
+    18:03:11 启动最终 `gl 0xffffffc000000000 0xffffffc080000000`（之后未再发 adb shell）。
+  * host 日志：`r6-early: hh0=0 free=162065 cma=1140 A=160925 floor=14273 batch=63 high=378
+    managed=1436852`；Ksnitch `full match at base 0xffffffc000000000 after 1/252`；
+    `leak S=0xffffffc00cae8000 slot=25/36 stride=896 full=0`、`mm=0xffffffc00caed780
+    target_page=0xffffffc00cae8000`；`r6-guards: A memfd=649 pathfd=84 refs=70 ballast=16`；
+    `r6-prep: free=99034 cma=0 hh=0 A=99034 ... A_FLOOR=14273 C_des=18369 scratch=36738
+    A0=99034 A0_req=59203`；`r6-prewarm: target=74591 N=89343 keep=11168 freed=78175
+    skbuff_free=78080`；`r6-drain: sent=57248 A=23367 F4k=24 skbuff_free=20934 phase=1`；
+    Phase2a `confirmed_empty=1 fallback_slabs=25 conf_pages=1 A_conf0=23424 seeded=0`；
+    final `fallback_slabs=26 conf_pages=1 A_conf0=23424 seeded=8`；`r6-params: F_init=117322
+    F_after=99034 A_post=80539 pad=256 dummy=376 seed=8 reset_kills=16 reset_drop=14 D=22
+    per_sock_cap=3268 maxmsgs=66392 drain_msgs=57250 seed_dma_free=6 seed_f4k=26`；
+    `r6-post: mm=83/2988/2766->82/2952/2765 skbuff_delta=(0,0) dma4k_delta=(0,0)
+    pcp0=340->pcp1=341 (want +1) hh=0->0 free=23424->23424 guard=ok`。
+  * **失败点**：r6-post guard=ok 之后进入 GhostLock stage（`mknod /dev/ashmem: Permission
+    denied`、`helper staged: FAILED`、`hwlog fd=85 errno=2`、`boot_id(before)=db5a8fa9…`、
+    `[probe] mm_b=0xffffffc121b1c280 S=0xffffffc00cae8000 start_stack(before)=0x2188000`），
+    首轮 carrier walk：`carrier landed on tid 15168; triggering walk` 后 **无
+    `sched_setattr(...)` 行、无 `[probe] write rc=0`、无 capture/slide/marker**，host capture
+    立即 EOF（+64.997s）；ADB 消失约34s 后重新枚举。
+  * 重启后取证：新 boot_id `8288b274-ea4c-4d32-9725-d2ac5c68ad2f`，uptime42.63s；
+    `sys.boot.reason=kernel_panic,fatal_exception`，`sys.boot.reason.last` 同，
+    `sys.resettype=abnormal:AP_S_PANIC`，`ro.boot.bootreason=abnormal`，
+    `persist.sys.boot.reason.history` 首项 `kernel_panic,fatal_exception,1797588257`；
+    无 `.gl-boot-once`/proof 残留；`gl`/`memhold`/`r6fill` 均无残留进程；`/data/local/tmp/gl`
+    sha 仍 `c1809246…`、memhold `e2a28d82…`、r6fill `864af886…`；设备 `gl-full-r6.log`
+    3204B 全零（f2fs 最后 checkpoint 未含数据页，已 pull 到
+    `work/tmp/devpull/full-v8-r6.devicefile`）；host raw 8214B（含完整 pre-panic 日志）。
+  * 初步判读：确定性 R6 门（mm slab -1/-36/active↓、skbuff/dma4k Δ0、pcp+1、hh 不变、
+    F4k>0）全部通过，仍发生在首轮 post-send walk 的 kernel panic，说明设备上 S-page
+    capture/identity 残余已实际触发（walk-on-stale），或设备 stream layout/背景
+    order3 行为与 QEMU 存在差异；需独立分析并出新的经审查方案，禁止盲目重试。

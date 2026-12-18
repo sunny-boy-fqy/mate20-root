@@ -441,6 +441,23 @@ task 指针、实测 `owner(+0x18)` 恒为 0 ⇒ 没有路径写 task 指针 ⇒
   跑一次真机 r6（推荐）”**（接受 device proactive/HARMONY、background
   S-identity/alias/PCP-mask、memhold zram/swap/父无法运行期监控可能导致
   walk-on-stale panic 的残余；成功即停，ABORT/panic 停止分析不自动重试）。
-- **下一步**：按 RUNBOOK-R6 §0-§5 执行一次性真机 r6（先清理旧 memhold/清后台、
-  quiescence 门、push 最终 `c1809246…` gl、memhold target160000、预检 PASS、
-  capture READY、§2.5 只读复核、启动 gl；运行期只看 host 日志）。
+- **真机 r6 执行（2026-12-18，boot_id `db5a8fa9-09e0-42a0-9fba-0c24396dc626`）**：
+  * 用户指示下用 `work/tmp/r6fill`（sha `864af886…`）把高 free_p 塑到 prehold
+    `R6FILL pid=6862 free=369999 target=370000 held=82949`；随后 memhold
+    `MEMHOLD pid=6891 free=159998 target=160000 held=209774 zone=DMA`；
+    `scripts/r6-device-precheck.py` **RESULT=PASS**（`work/tmp/r6-precheck-final.out`）。
+  * capture READY 后启动最终 `gl c1809246…`；host 日志显示完整 R6 门通过：
+    `r6-post guard=ok`（mm 83/2988/2766→82/2952/2765、skbuff/dma4k Δ0、pcp340→341、
+    hh0、free23424→23424、F4k26）。
+  * 进入 GhostLock stage 后首轮 carrier walk：
+    `carrier landed on tid 15168; triggering walk` 后无 `sched_setattr`/无
+    `[probe] write rc=0`/无 capture/slide/marker，host capture 立即 EOF，设备重启；
+    新 boot_id `8288b274-ea4c-4d32-9725-d2ac5c68ad2f`，
+    `sys.boot.reason=kernel_panic,fatal_exception`，`sys.resettype=abnormal:AP_S_PANIC`，
+    `persist.sys.boot.reason.history` 首项 `kernel_panic,fatal_exception,1797588257`；
+    无 marker/proof 残留，设备日志 3204B 全零；host raw/log 保留
+    `work/logs/dev-v8-full-r6.{raw,log}`，详见 EVIDENCE。
+- **下一步（停止重试，先分析）**：真机 r6 在 r6-post guard=ok 后首轮 walk panic
+  （walk-on-stale 残余/设备 capture 差异待定）；按约束不自动重试、不改代码，先结合
+  `notes/2026-12-18-R5-review.md`（用户提示的独立 R5 审查发现）做根因分析；任何新
+  修复/计划须经两名独立审查员 ACCEPT 后才能再上真机。

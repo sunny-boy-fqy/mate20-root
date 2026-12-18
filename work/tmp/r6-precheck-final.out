@@ -1,0 +1,359 @@
+uid=2000(shell) gid=2000(shell) groups=2000(shell),1004(input),1007(log),1011(adb),1015(sdcard_rw),1028(sdcard_r),3001(net_bt_admin),3002(net_bt),3003(inet),3006(net_bw_stats),3009(readproc),3011(uhid) context=u:r:shell:s0
+Fri Dec 18 18:02:45 CST 2026
+333.46 2330.73
+db5a8fa9-09e0-42a0-9fba-0c24396dc626
+Linux localhost 4.14.116 #1 SMP PREEMPT Wed Jan 24 01:16:33 CST 2024 aarch64
+32768
+MemTotal:        5747408 kB
+MemFree:          638524 kB
+MemAvailable:    2537304 kB
+SwapTotal:       2867196 kB
+SwapFree:        2062588 kB
+cat: /proc/swaps: Permission denied
+Limit                     Soft Limit           Hard Limit           Units     
+Max cpu time              unlimited            unlimited            seconds   
+Max file size             unlimited            unlimited            bytes     
+Max data size             unlimited            unlimited            bytes     
+Max stack size            8388608              unlimited            bytes     
+Max core file size        0                    unlimited            bytes     
+Max resident set          unlimited            unlimited            bytes     
+Max processes             18173                18173                processes 
+Max open files            32768                32768                files     
+Max locked memory         67108864             67108864             bytes     
+Max address space         unlimited            unlimited            bytes     
+Max file locks            unlimited            unlimited            locks     
+Max pending signals       18173                18173                signals   
+Max msgqueue size         819200               819200               bytes     
+Max nice priority         40                   40                   
+Max realtime priority     0                    0                    
+Max realtime timeout      unlimited            unlimited            us        
+CGROUP_BEGIN
+10:pids:/
+9:freezer:/
+8:workingset:/
+7:iolimit:/
+6:schedtune:/
+5:memory:/
+4:cpuset:/
+3:cpuacct:/uid_0/pid_5136
+2:cpu:/
+1:blkio:/
+0::/
+CGROUP_END
+WMEM_BEGIN
+8388608
+8388608
+WMEM_END
+SLAB_BEGIN
+slabinfo - version: 2.1
+# name            <active_objs> <num_objs> <objsize> <objperslab> <pagesperslab> : tunables <limit> <batchcount> <sharedfactor> : slabdata <active_slabs> <num_slabs> <sharedavail>
+ext4_groupinfo_4k     78     78    152   26    1 : tunables    0    0    0 : slabdata      3      3      0
+bio-3                448    448   4032    8    8 : tunables    0    0    0 : slabdata     56     56      0
+dm_verity_fec_buffers    104    104   4048    8    8 : tunables    0    0    0 : slabdata     13     13      0
+slub_track_cache       0      0     40  102    1 : tunables    0    0    0 : slabdata      0      0      0
+ip6_dst_cache        168    168    384   21    2 : tunables    0    0    0 : slabdata      8      8      0
+RAWv6                200    200   1280   25    8 : tunables    0    0    0 : slabdata      8      8      0
+UDPv6                161    161   1408   23    8 : tunables    0    0    0 : slabdata      7      7      0
+tw_sock_TCPv6        124    124    264   31    2 : tunables    0    0    0 : slabdata      4      4      0
+request_sock_TCPv6      0      0    336   24    2 : tunables    0    0    0 : slabdata      0      0      0
+TCPv6                104    104   2496   13    8 : tunables    0    0    0 : slabdata      8      8      0
+nf_conntrack_expect      0      0    224   36    2 : tunables    0    0    0 : slabdata      0      0      0
+nf_conntrack         224    224    256   32    2 : tunables    0    0    0 : slabdata      7      7      0
+exfat_inode_cache      0      0    832   39    8 : tunables    0    0    0 : slabdata      0      0      0
+ashmem_area_cache    260    260    312   26    2 : tunables    0    0    0 : slabdata     10     10      0
+kcopyd_job             9      9   3312    9    8 : tunables    0    0    0 : slabdata      1      1      0
+dm_uevent              0      0   2632   12    8 : tunables    0    0    0 : slabdata      0      0      0
+dm_rq_target_io      272    272    120   34    1 : tunables    0    0    0 : slabdata      8      8      0
+zs_handle         108902 123392      8  512    1 : tunables    0    0    0 : slabdata    241    241      0
+cfq_io_cq              0      0    112   36    1 : tunables    0    0    0 : slabdata      0      0      0
+cfq_queue              0      0    240   34    2 : tunables    0    0    0 : slabdata      0      0      0
+bsg_cmd                0      0    216   37    2 : tunables    0    0    0 : slabdata      0      0      0
+hmdfs_dentry_cache      0      0    160   25    1 : tunables    0    0    0 : slabdata      0      0      0
+hmdfs_inode_cache      0      0    904   36    8 : tunables    0    0    0 : slabdata      0      0      0
+erofs_compress      2304   2304    112   36    1 : tunables    0    0    0 : slabdata     64     64      0
+erofs_inode         3344   4752    672   24    4 : tunables    0    0    0 : slabdata    198    198      0
+f2fs_extent_tree    4895   5763     80   51    1 : tunables    0    0    0 : slabdata    113    113      0
+discard_cmd         1564   1564    120   34    1 : tunables    0    0    0 : slabdata     46     46      0
+discard_entry        506    506     88   46    1 : tunables    0    0    0 : slabdata     11     11      0
+f2fs_inode_cache    1380   5460   1232   26    8 : tunables    0    0    0 : slabdata    210    210      0
+ovl_inode            161    161    712   23    4 : tunables    0    0    0 : slabdata      7      7      0
+fuse_request           0      0    408   20    2 : tunables    0    0    0 : slabdata      0      0      0
+fuse_inode             0      0    832   39    8 : tunables    0    0    0 : slabdata      0      0      0
+cifs_request           4      4  16640    1    8 : tunables    0    0    0 : slabdata      4      4      0
+cifs_inode_cache       0      0    800   20    4 : tunables    0    0    0 : slabdata      0      0      0
+sdcardfs_inode_data_cache   2380   2380     24  170    1 : tunables    0    0    0 : slabdata     14     14      0
+sdcardfs_inode_cache    120    120    664   24    4 : tunables    0    0    0 : slabdata      5      5      0
+ecryptfs_key_record_cache    252    252    576   28    4 : tunables    0    0    0 : slabdata      9      9      0
+ecryptfs_sb_cache      0      0   1472   22    8 : tunables    0    0    0 : slabdata      0      0      0
+ecryptfs_inode_cache      0      0   1024   32    8 : tunables    0    0    0 : slabdata      0      0      0
+ecryptfs_auth_tok_list_item      0      0    832   39    8 : tunables    0    0    0 : slabdata      0      0      0
+fat_inode_cache        0      0    776   21    4 : tunables    0    0    0 : slabdata      0      0      0
+fat_cache              0      0     40  102    1 : tunables    0    0    0 : slabdata      0      0      0
+jbd2_journal_head    272    272    120   34    1 : tunables    0    0    0 : slabdata      8      8      0
+jbd2_revoke_table_s    512    512     16  256    1 : tunables    0    0    0 : slabdata      2      2      0
+jbd2_revoke_record_s   8064   8576     32  128    1 : tunables    0    0    0 : slabdata     67     67      0
+ext4_inode_cache     560    560   1136   28    8 : tunables    0    0    0 : slabdata     20     20      0
+ext4_extent_status   1836   1836     40  102    1 : tunables    0    0    0 : slabdata     18     18      0
+mbcache             1679   1679     56   73    1 : tunables    0    0    0 : slabdata     23     23      0
+fscrypt_info        5265   6552     72   56    1 : tunables    0    0    0 : slabdata    117    117      0
+fscrypt_ctx          765    765     48   85    1 : tunables    0    0    0 : slabdata      9      9      0
+dio                   25     25    640   25    4 : tunables    0    0    0 : slabdata      1      1      0
+UNIX                 672    672   1152   28    8 : tunables    0    0    0 : slabdata     24     24      0
+RAW                  240    240   1088   30    8 : tunables    0    0    0 : slabdata      8      8      0
+UDP                  234    234   1216   26    8 : tunables    0    0    0 : slabdata      9      9      0
+tw_sock_TCP            0      0    264   31    2 : tunables    0    0    0 : slabdata      0      0      0
+request_sock_TCP       0      0    336   24    2 : tunables    0    0    0 : slabdata      0      0      0
+TCP                    0      0   2304   14    8 : tunables    0    0    0 : slabdata      0      0      0
+fscache_cookie_jar      0      0     88   46    1 : tunables    0    0    0 : slabdata      0      0      0
+inotify_inode_mark    408    408     80   51    1 : tunables    0    0    0 : slabdata      8      8      0
+dax_cache             78     78    832   39    8 : tunables    0    0    0 : slabdata      2      2      0
+request_queue         66     66   2928   11    8 : tunables    0    0    0 : slabdata      6      6      0
+blkdev_requests      270    270    592   27    4 : tunables    0    0    0 : slabdata     10     10      0
+blkdev_ioc          1092   1092    104   39    1 : tunables    0    0    0 : slabdata     28     28      0
+sock_inode_cache     782    782    704   23    4 : tunables    0    0    0 : slabdata     34     34      0
+skbuff_fclone_cache    224    224    576   28    4 : tunables    0    0    0 : slabdata      8      8      0
+skbuff_head_cache   3794   3925    320   25    2 : tunables    0    0    0 : slabdata    157    157      0
+configfs_dir_cache   1806   1806     96   42    1 : tunables    0    0    0 : slabdata     43     43      0
+file_lock_cache      160    160    200   20    1 : tunables    0    0    0 : slabdata      8      8      0
+fsnotify_mark_connector   1360   1360     24  170    1 : tunables    0    0    0 : slabdata      8      8      0
+task_delay_info     4131   4131     80   51    1 : tunables    0    0    0 : slabdata     81     81      0
+taskstats            184    184    344   23    2 : tunables    0    0    0 : slabdata      8      8      0
+proc_inode_cache    5937   5980    704   23    4 : tunables    0    0    0 : slabdata    260    260      0
+sigqueue             200    200    160   25    1 : tunables    0    0    0 : slabdata      8      8      0
+bdev_cache           180    180    896   36    8 : tunables    0    0    0 : slabdata      5      5      0
+shmem_inode_cache   1694   1694    720   22    4 : tunables    0    0    0 : slabdata     77     77      0
+kernfs_node_cache  78336  78336    128   32    1 : tunables    0    0    0 : slabdata   2448   2448      0
+mnt_cache           3524   3996    448   36    4 : tunables    0    0    0 : slabdata    111    111      0
+filp               18104  20625    320   25    2 : tunables    0    0    0 : slabdata    825    825      0
+inode_cache        24895  26250    632   25    4 : tunables    0    0    0 : slabdata   1050   1050      0
+dentry             38385  58926    192   21    1 : tunables    0    0    0 : slabdata   2806   2806      0
+iint_cache             0      0     80   51    1 : tunables    0    0    0 : slabdata      0      0      0
+avc_xperms_data     1024   1024     32  128    1 : tunables    0    0    0 : slabdata      8      8      0
+avc_node            7504   7504     72   56    1 : tunables    0    0    0 : slabdata    134    134      0
+selinux_file_security  23040  23040     16  256    1 : tunables    0    0    0 : slabdata     90     90      0
+selinux_inode_security  37342  59772     40  102    1 : tunables    0    0    0 : slabdata    586    586      0
+buffer_head         2518   3042    104   39    1 : tunables    0    0    0 : slabdata     78     78      0
+nsproxy             5913   5913     56   73    1 : tunables    0    0    0 : slabdata     81     81      0
+mm_struct            360    360    896   36    8 : tunables    0    0    0 : slabdata     10     10      0
+files_cache          322    322    704   23    4 : tunables    0    0    0 : slabdata     14     14      0
+signal_cache         864    864   1024   32    8 : tunables    0    0    0 : slabdata     27     27      0
+sighand_cache        765    765   2112   15    8 : tunables    0    0    0 : slabdata     51     51      0
+task_struct         2867   3712   3776    8    8 : tunables    0    0    0 : slabdata    464    464      0
+cred_jar          120198 130473    192   21    1 : tunables    0    0    0 : slabdata   6213   6213      0
+anon_vma_chain     73553  80256     64   64    1 : tunables    0    0    0 : slabdata   1254   1254      0
+anon_vma           39726  43797    104   39    1 : tunables    0    0    0 : slabdata   1123   1123      0
+pid                 4032   4032    128   32    1 : tunables    0    0    0 : slabdata    126    126      0
+trace_event_file    2254   2254     88   46    1 : tunables    0    0    0 : slabdata     49     49      0
+ftrace_event_field  17976  18275     48   85    1 : tunables    0    0    0 : slabdata    215    215      0
+radix_tree_node    26207  38920    584   28    4 : tunables    0    0    0 : slabdata   1390   1390      0
+dma-kmalloc-8k        28     28   8192    4    8 : tunables    0    0    0 : slabdata      7      7      0
+dma-kmalloc-4k        80    104   4096    8    8 : tunables    0    0    0 : slabdata     13     13      0
+dma-kmalloc-2k       336    336   2048   16    8 : tunables    0    0    0 : slabdata     21     21      0
+dma-kmalloc-1k       416    512   1024   32    8 : tunables    0    0    0 : slabdata     16     16      0
+dma-kmalloc-512     1088   1088    512   32    4 : tunables    0    0    0 : slabdata     34     34      0
+dma-kmalloc-256        0      0    256   32    2 : tunables    0    0    0 : slabdata      0      0      0
+dma-kmalloc-128       64     64    128   32    1 : tunables    0    0    0 : slabdata      2      2      0
+dma-kmalloc-64         0      0     64   64    1 : tunables    0    0    0 : slabdata      0      0      0
+dma-kmalloc-192      168    168    192   21    1 : tunables    0    0    0 : slabdata      8      8      0
+kmalloc-rcl-8k         0      0   8192    4    8 : tunables    0    0    0 : slabdata      0      0      0
+kmalloc-rcl-4k         0      0   4096    8    8 : tunables    0    0    0 : slabdata      0      0      0
+kmalloc-rcl-2k         0      0   2048   16    8 : tunables    0    0    0 : slabdata      0      0      0
+kmalloc-rcl-1k         0      0   1024   32    8 : tunables    0    0    0 : slabdata      0      0      0
+kmalloc-rcl-512        0      0    512   32    4 : tunables    0    0    0 : slabdata      0      0      0
+kmalloc-rcl-256      320    320    256   32    2 : tunables    0    0    0 : slabdata     10     10      0
+kmalloc-rcl-192      168    168    192   21    1 : tunables    0    0    0 : slabdata      8      8      0
+kmalloc-rcl-128     2240   2240    128   32    1 : tunables    0    0    0 : slabdata     70     70      0
+kmalloc-rcl-64      7040   7040     64   64    1 : tunables    0    0    0 : slabdata    110    110      0
+kmalloc-8k           297    320   8192    4    8 : tunables    0    0    0 : slabdata     80     80      0
+kmalloc-4k          1304   1328   4096    8    8 : tunables    0    0    0 : slabdata    166    166      0
+kmalloc-2k          1894   3232   2048   16    8 : tunables    0    0    0 : slabdata    202    202      0
+kmalloc-1k          4800  12000   1024   32    8 : tunables    0    0    0 : slabdata    375    375      0
+kmalloc-512         7796   8832    512   32    4 : tunables    0    0    0 : slabdata    276    276      0
+kmalloc-256         3768   3872    256   32    2 : tunables    0    0    0 : slabdata    121    121      0
+kmalloc-192        12982  21777    192   21    1 : tunables    0    0    0 : slabdata   1037   1037      0
+kmalloc-128        28361  30240    128   32    1 : tunables    0    0    0 : slabdata    945    945      0
+kmalloc-64        141130 148672     64   64    1 : tunables    0    0    0 : slabdata   2323   2323      0
+kmem_cache_node      192    192     64   64    1 : tunables    0    0    0 : slabdata      3      3      0
+kmem_cache           147    147    384   21    2 : tunables    0    0    0 : slabdata      7      7      0
+SLAB_END
+ZONE_BEGIN
+Node 0, zone      DMA
+  per-node stats
+      nr_inactive_anon 390172
+      nr_active_anon 66703
+      nr_inactive_file 302126
+      nr_active_file 177263
+      nr_unevictable 36532
+      nr_slab_reclaimable 17247
+      nr_slab_unreclaimable 34149
+      nr_isolated_anon 0
+      nr_isolated_file 0
+      workingset_refault_anon 28097
+      workingset_refault_file 9328
+      workingset_activate_anon 28097
+      workingset_activate_file 9317
+      workingset_restore_anon 5536
+      workingset_restore_file 0
+      workingset_nodereclaim 0
+      nr_anon_pages 394452
+      nr_mapped    275886
+      nr_file_pages 615493
+      nr_dirty     21
+      nr_writeback 0
+      nr_writeback_temp 0
+      nr_shmem     1014
+      nr_shmem_hugepages 0
+      nr_shmem_pmdmapped 0
+      nr_anon_transparent_hugepages 0
+      nr_unstable  0
+      nr_vmscan_write 131632
+      nr_vmscan_immediate_reclaim 0
+      nr_dirtied   39477
+      nr_written   170270
+  pages free     159702
+        min      2382
+        low      10781
+        high     12217
+        spanned  4194304
+        present  1488368
+        managed  1436852
+        protection: (0, 0, 0)
+      nr_free_pages 159702
+      nr_zone_inactive_anon 390172
+      nr_zone_active_anon 66703
+      nr_zone_inactive_file 302126
+      nr_zone_active_file 177263
+      nr_zone_unevictable 36532
+      nr_zone_write_pending 21
+      nr_mlock     37397
+      nr_page_table_pages 11975
+      nr_kernel_stack 45312
+      nr_bounce    0
+      nr_zspages   35154
+      nr_free_cma  37
+      nr_ioncache_pages 9680
+      nr_mali_pages 0
+      nr_swapcache 98499
+      nr_skb_pages 1024
+      nr_vmalloc_pages 16552
+      nr_lslab_pages 7996
+      nr_buddy_pages 0
+      nr_highatomic 0
+  pagesets
+    cpu: 0
+              count: 244
+              high:  378
+              batch: 63
+  vm stats threshold: 56
+    cpu: 1
+              count: 292
+              high:  378
+              batch: 63
+  vm stats threshold: 56
+    cpu: 2
+              count: 305
+              high:  378
+              batch: 63
+  vm stats threshold: 56
+    cpu: 3
+              count: 278
+              high:  378
+              batch: 63
+  vm stats threshold: 56
+    cpu: 4
+              count: 336
+              high:  378
+              batch: 63
+  vm stats threshold: 56
+    cpu: 5
+              count: 340
+              high:  378
+              batch: 63
+  vm stats threshold: 56
+    cpu: 6
+              count: 311
+              high:  378
+              batch: 63
+  vm stats threshold: 56
+    cpu: 7
+              count: 60
+              high:  378
+              batch: 63
+  vm stats threshold: 56
+  node_unreclaimable:  0
+  start_pfn:           0
+  node_inactive_ratio: 0
+Node 0, zone   Normal
+  pages free     0
+        min      0
+        low      0
+        high     0
+        spanned  0
+        present  0
+        managed  0
+        protection: (0, 0, 0)
+Node 0, zone  Movable
+  pages free     0
+        min      0
+        low      0
+        high     0
+        spanned  0
+        present  0
+        managed  0
+        protection: (0, 0, 0)
+ZONE_END
+STREAM_BEGIN
+sndbuf=16777216 send=36544 errno=0 nr_skb 1128->1128
+peek=36544 errno=0 match=1
+opath mem fd=5 errno=0
+STREAM_END
+MEMHOLD_BEGIN
+MEMHOLD pid=6891 free=159998 target=160000 held=209774 zone=DMA
+MEMHOLD_END
+MEMHOLD_SHA
+e2a28d82151008e27b7b1fe785bd7d0909d267a27893e79c870a4a065eefa6ec  /data/local/tmp/memhold
+MEMHOLD_SHA_END
+PS_BEGIN
+shell         6891     1  839920 839472 do_sys_poll         0 S memhold
+PS_END
+GL_BEGIN
+c1809246a2aa1cf1f3632ec1b4025bc5c2ae5c94732f40cbad3abf49669490f1  /data/local/tmp/gl
+-rwxr-xr-x 1 shell shell 1261488 2026-12-18 04:41 /data/local/tmp/gl
+ls: /data/local/tmp/.gl-boot-once: No such file or directory
+ls: /tmp/.gl-boot-once: No such file or directory
+ls: /tmp/proof-uid0.txt: No such file or directory
+ls: /proof-uid0.txt: No such file or directory
+GL_END
+reboot,adb,1797587836
+reboot,adb,1797586100
+reboot,hwarmi_reboot,1797585380
+[precheck] cgroup root: OK
+[precheck] wmem/rmem: ['8388608', '8388608']
+[precheck] streamtest log: ['sndbuf=16777216 send=36544 errno=0 nr_skb 1128->1128', 'peek=36544 errno=0 match=1', 'opath mem fd=5 errno=0']
+[precheck] memhold block: ['MEMHOLD pid=6891 free=159998 target=160000 held=209774 zone=DMA']
+[precheck] memhold pid=6891 logged_free=159998 target=160000 held=209774
+[precheck] memhold runtime:
+MH_ALIVE
+-1000
+VmRSS:	  839472 kB
+[precheck] memhold VmRSS=839472 kB (require >= 835000 kB)
+[precheck] ps memhold lines: ['shell         6891     1  839920 839472 do_sys_poll         0 S memhold']
+[precheck] swap: SwapTotal=2867196 kB SwapFree=2062588 kB
+[precheck] memhold sha: e2a28d82151008e27b7b1fe785bd7d0909d267a27893e79c870a4a065eefa6ec
+[precheck] RLIMIT_NOFILE: ('32768', '32768') OK
+[precheck] RLIMIT_MEMLOCK: ('67108864', '67108864') OK
+[precheck] slab rows: {'skbuff_head_cache': {'active': 3794, 'num': 3925, 'objsize': 320, 'objper': 25, 'pagesper': 2, 'ns': 157}, 'mm_struct': {'active': 360, 'num': 360, 'objsize': 896, 'objper': 36, 'pagesper': 8, 'ns': 10}, 'dma-kmalloc-8k': {'active': 28, 'num': 28, 'objsize': 8192, 'objper': 4, 'pagesper': 8, 'ns': 7}, 'dma-kmalloc-4k': {'active': 80, 'num': 104, 'objsize': 4096, 'objper': 8, 'pagesper': 8, 'ns': 13}, 'dma-kmalloc-512': {'active': 1088, 'num': 1088, 'objsize': 512, 'objper': 32, 'pagesper': 4, 'ns': 34}}
+[precheck] dma-kmalloc-4k F4k=0 OK
+[precheck] zones: [('DMA', 1436852, 159702), ('Normal', 0, 0), ('Movable', 0, 0)]
+[precheck] zone DMA: {'free': 159702, 'min': 2382, 'low': 10781, 'high': 12217, 'managed': 1436852, 'hh': 0, 'cma': 37} reserve 0 pcp2 {'count': 305, 'high': 378, 'batch': 63}
+[precheck] hh0=0 A=159665 A_FLOOR=14273 C_des=18406 scratch=36812 A0_req=59277
+[precheck] est: F_init=117702 C_est=18406 target=74827 N=89613 keep=11202 discard=78411 prewarm_pages=18374 F_after=99328 A0_est=99291 skbuff_need2=72756 skbuff_est=78081 sndbuf_obs=16777216
+[precheck] gl/markers block:
+c1809246a2aa1cf1f3632ec1b4025bc5c2ae5c94732f40cbad3abf49669490f1  /data/local/tmp/gl
+-rwxr-xr-x 1 shell shell 1261488 2026-12-18 04:41 /data/local/tmp/gl
+ls: /data/local/tmp/.gl-boot-once: No such file or directory
+ls: /tmp/.gl-boot-once: No such file or directory
+ls: /tmp/proof-uid0.txt: No such file or directory
+ls: /proof-uid0.txt: No such file or directory
+
+[precheck] RESULT: PASS

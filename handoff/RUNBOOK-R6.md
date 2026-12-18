@@ -17,6 +17,10 @@
 >    (a) 项目/用户明确接受该残余风险后进行一次性真机 r6 run；或
 >    (b) 先重建 `BUILD_WITH_AQ=true` QEMU 内核并重做全部 QEMU 偏移/回归后再跑。
 >    **2026-12-18 已记录用户签署：选择 (a) 接受残余，执行一次性真机 r6。**
+>    **2026-12-18 执行结果：一次性真机 r6 已执行（boot_id `db5a8fa9…`）：r6-post
+>    guard=ok 后首轮 carrier walk 触发 kernel panic/重置（新 boot_id `8288b274…`，
+>    `sys.resettype=abnormal:AP_S_PANIC`），无 marker/proof；按纪律停止、不重试，
+>    详见 EVIDENCE。后续任何修复/重跑须先经两名独立审查员 ACCEPT。**
 > 3. 设备 USB adb 在线（serial `HJS5T18A24021273`，不用无线 ADB）；同一时间只跑
 >    一个 QEMU / 一个真机 run。
 > 任何一步与这里不同（设备不在线、有残留 gl/标记、sha 不符、boot_id 非 fresh）→
