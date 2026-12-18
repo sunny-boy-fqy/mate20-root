@@ -16,7 +16,8 @@ import subprocess
 import sys
 
 SERIAL = "HJS5T18A24021273"
-EXPECTED_GL_SHA = "488646c9f8823de83fbca5f5dfa9d326823aaa035122e9332a343feb1a412bd0"
+EXPECTED_GL_SHA = "d4a8f7a6471ae7f06687fc11a7555e065ad565ea83e7eca9f23fa72c4c1e78d0"
+EXPECTED_WAITERPRECHECK_SHA = "aecff246ce88fb4ebd794fbd02ef0093075e9be8a2b767835c9cf67e10a6f26c"
 EXPECTED_R6FILL_SHA = "864af88668094a40d3162f9b1ca3472bbd832b295d693b07a83dba715ad220d7"
 
 
@@ -33,10 +34,13 @@ uname -a; cat /proc/sys/kernel/pid_max;
 grep -E 'MemFree|MemAvailable|MemTotal|SwapTotal|SwapFree' /proc/meminfo;
 cat /proc/swaps 2>&1;
 cat /proc/self/limits;
+grep -E 'Cpus_allowed_list' /proc/self/status 2>&1;
 echo CGROUP_BEGIN; cat /proc/self/cgroup; echo CGROUP_END;
 echo WMEM_BEGIN; cat /proc/sys/net/core/wmem_max 2>&1; cat /proc/sys/net/core/rmem_max 2>&1; echo WMEM_END;
 echo SLAB_BEGIN; cat /proc/slabinfo; echo SLAB_END;
 echo ZONE_BEGIN; cat /proc/zoneinfo; echo ZONE_END;
+echo WAITER_BEGIN; cat /data/local/tmp/waiterprecheck-r8.log 2>&1; echo WAITER_END;
+echo WAITER_SHA; sha256sum /data/local/tmp/waiterprecheck 2>&1; echo WAITER_SHA_END;
 echo STREAM_BEGIN; cat /data/local/tmp/streamtest-r6.log 2>&1; echo STREAM_END;
 echo MEMHOLD_BEGIN; cat /data/local/tmp/memhold-r6.log 2>&1; echo MEMHOLD_END;
 echo MEMHOLD_SHA; sha256sum /data/local/tmp/memhold 2>&1; echo MEMHOLD_SHA_END;
@@ -399,6 +403,89 @@ getprop persist.sys.boot.reason.history 2>&1
                     fails.append(f"skbuff_est={skb_est} < max(target={target_skb}, "
                                  f"need2={need2})")
 
+    # R8 waiterprecheck helper gate (device uid2000 real path, no walk)
+    m = re.search(r"WAITER_BEGIN\n(.*?)WAITER_END", out, re.S)
+    if not m:
+        fails.append("waiterprecheck log block missing")
+    else:
+        wlog = m.group(1)
+        if "WAITERPRECHECK ok=0" in wlog:
+            mm = re.search(r"WAITERPRECHECK ok=0[^\n]*", wlog)
+            fails.append(f"waiterprecheck failed: {mm.group(0) if mm else wlog[-200:]}")
+        wm = re.search(
+            r"WAITERPRECHECK ok=1 rlimit_nice=(\d+)/(\d+) cpus=(\d+) "
+            r"main_cpu=(\d+) waiter_cpu=(\d+) park_cpu=(\d+) "
+            r"sleep_policy=(\d+)->(\d+)->(\d+) sleep_nice=-20 "
+            r"running_policy=(\d+)->(\d+)->(\d+)", wlog)
+        if not wm:
+            fails.append("waiterprecheck ok=1 summary missing/unparseable")
+        else:
+            vals = [int(x) for x in wm.groups()]
+            rcur, rmax, ncpu, mc, wc, pc, sp0, sp1, sp2, rp0, rp1, rp2 = vals
+            print(f"[precheck] waiterprecheck: rlimit_nice={rcur}/{rmax} "
+                  f"cpus={ncpu} cpu={mc}/{wc}/{pc} sleep_policy="
+                  f"{sp0}->{sp1}->{sp2} running_policy={rp0}->{rp1}->{rp2}")
+            if rcur < 40:
+                fails.append(f"waiterprecheck RLIMIT_NICE cur={rcur} < 40")
+            if ncpu < 3:
+                fails.append(f"waiterprecheck cpus={ncpu} < 3")
+            if len({mc, wc, pc}) != 3:
+                fails.append(f"waiterprecheck CPUs not distinct: {mc}/{wc}/{pc}")
+            if not (sp0 != sp1 and sp0 == sp2 and sp0 in (0, 3) and sp1 in (0, 3)):
+                fails.append(f"waiterprecheck sleeping policy toggle bad: "
+                             f"{sp0}->{sp1}->{sp2}")
+            if not (rp0 != rp1 and rp0 == rp2 and rp0 in (0, 3) and rp1 in (0, 3)):
+                fails.append(f"waiterprecheck running policy toggle bad: "
+                             f"{rp0}->{rp1}->{rp2}")
+        if not re.search(r"WAITERPRECHECK sleep: state=S sigpnd=0 shdpnd=0 "
+                         r"vol=\d+ nv=\d+ policy=\d+->\d+->\d+ nice=-20 "
+                         r"affinity=ok status_pread=ok status_seek=ok", wlog):
+            fails.append("waiterprecheck sleep/status line missing or bad")
+        if not re.search(r"WAITERPRECHECK running: cpu=\d+ "
+                         r"policy=\d+->\d+->\d+ nice=0 remote_ok=1", wlog):
+            fails.append("waiterprecheck running-spinner line missing or bad")
+    m = re.search(r"WAITER_SHA\n(.*?)WAITER_SHA_END", out, re.S)
+    if m:
+        sm = re.search(r"\b([0-9a-f]{64})\b", m.group(1))
+        print("[precheck] waiterprecheck sha:", sm.group(1) if sm else m.group(1).strip())
+        if not sm or sm.group(1) != EXPECTED_WAITERPRECHECK_SHA:
+            fails.append("waiterprecheck sha256 mismatch / unreadable")
+    else:
+        fails.append("waiterprecheck sha block missing")
+
+    # R8: allowed cpuset must contain >=3 CPUs (helper pins main to CPU2, so
+    # read the shell's /proc/self/status Cpus_allowed_list).
+    m = re.search(r"Cpus_allowed_list:\s*([0-9,-]+)", out)
+    if m:
+        plist = m.group(1)
+        cpus = set()
+        okfmt = True
+        for part in plist.split(","):
+            if "-" in part:
+                a, b = part.split("-", 1)
+                if a.isdigit() and b.isdigit() and int(a) <= int(b):
+                    cpus.update(range(int(a), int(b) + 1))
+                else:
+                    okfmt = False
+            elif part.isdigit():
+                cpus.add(int(part))
+            else:
+                okfmt = False
+        print(f"[precheck] Cpus_allowed_list={plist} count={len(cpus)}")
+        if not okfmt or len(cpus) < 3:
+            fails.append(f"Cpus_allowed_list {plist!r} has <3 CPUs / bad format")
+    else:
+        fails.append("Cpus_allowed_list missing from /proc/self/status")
+
+    # R8: RLIMIT_NICE must already permit nice -20 (40) for uid2000
+    mn = re.search(r"Max nice priority\s+(\d+)\s+(\d+)", out)
+    if mn:
+        print("[precheck] RLIMIT_NICE limits:", mn.groups())
+        if int(mn.group(1)) < 40:
+            fails.append(f"Max nice priority cur={mn.group(1)} < 40")
+    else:
+        fails.append("limits: Max nice priority missing")
+
     # gl/markers
     m = re.search(r"GL_BEGIN\n(.*?)GL_END", out, re.S)
     if m:
@@ -414,7 +501,7 @@ getprop persist.sys.boot.reason.history 2>&1
         if not gsha:
             fails.append("gl sha256 unreadable")
         elif gsha.group(1) != EXPECTED_GL_SHA:
-            fails.append(f"gl sha mismatch: {gsha.group(1)} != R7 {EXPECTED_GL_SHA}")
+            fails.append(f"gl sha mismatch: {gsha.group(1)} != R8 {EXPECTED_GL_SHA}")
         else:
             print(f"[precheck] gl sha OK ({EXPECTED_GL_SHA})")
     else:

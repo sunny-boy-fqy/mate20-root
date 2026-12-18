@@ -36,6 +36,30 @@ def main():
         }
         if re.search(r"tight spray|order3 spray|fixed window", log):
             fails.append("old spray/second-burst path present in R6 log")
+        # R8 waiter guard markers.  Old R7 logs have no "waiter-armed" line and
+        # are intentionally left accepted unchanged.
+        if "waiter-armed:" in log:
+            arms = re.findall(r"\[gl\] waiter-armed:[^\n]*", log)
+            if not arms:
+                fails.append("R8 waiter-armed marker missing")
+            if any("guard=ok" not in a for a in arms):
+                fails.append("R8 waiter-armed guard not ok")
+            if "guard=fail" in log:
+                fails.append("R8 guard=fail present in success log")
+            if "PAIR-REUSE" in log or "ABORT-PAIR-REUSE" in log:
+                fails.append("R8 pair reuse in success log")
+            if not re.search(r"waiter_guard=.*guard=ok", log):
+                fails.append("R8 post sched_setattr waiter_guard not ok")
+            lines = log.splitlines()
+            arm_seen = 0
+            for i, ln in enumerate(lines):
+                if "waiter-armed:" in ln and "guard=ok" in ln:
+                    arm_seen += 1
+                if "sched_setattr(tid" in ln:
+                    if arm_seen == 0:
+                        fails.append("R8 sched_setattr without preceding waiter-armed guard=ok")
+                    if "waiter_guard=" not in ln or "guard=ok" not in ln:
+                        fails.append("R8 sched_setattr line missing waiter_guard guard=ok")
         r7 = "mode=dgram_tpl" in log
         if r7:
             if not re.search(r"r6 stream: mode=dgram_tpl .*valid=1", log):
