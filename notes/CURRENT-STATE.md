@@ -437,7 +437,10 @@ task 指针、实测 `owner(+0x18)` 恒为 0 ⇒ 没有路径写 task 指针 ⇒
   * 设备 O_PATH 非 self、streamtest（sndbuf16777216/send36544/peek36544）均 PASS；
     临时测试二进制已删；`/data/local/tmp/gl` 预检时曾为 ec2b…，真机启动前必须按
     RUNBOOK §0.4 push 并核对 `c1809246…`（.text 与 ec2b 逐字节相同）。
-- **真机前唯一剩余硬门**：向用户取得 §10/§11 残余风险明确签署（设备
-  proactive/HARMONY、background S-identity/alias/PCP-mask、memhold zram/swap 与
-  父无法运行期监控），记录答复；若接受则按 RUNBOOK-R6 §0-§5 重新塑形/memhold/预检/
-  capture/launch 执行一次性真机 r6；若选择重建 AQ QEMU 则先重做全部偏移/回归。
+- **残余风险签署（2026-12-18）**：用户已在 AskUserQuestion 明确选择 **“接受残余，
+  跑一次真机 r6（推荐）”**（接受 device proactive/HARMONY、background
+  S-identity/alias/PCP-mask、memhold zram/swap/父无法运行期监控可能导致
+  walk-on-stale panic 的残余；成功即停，ABORT/panic 停止分析不自动重试）。
+- **下一步**：按 RUNBOOK-R6 §0-§5 执行一次性真机 r6（先清理旧 memhold/清后台、
+  quiescence 门、push 最终 `c1809246…` gl、memhold target160000、预检 PASS、
+  capture READY、§2.5 只读复核、启动 gl；运行期只看 host 日志）。

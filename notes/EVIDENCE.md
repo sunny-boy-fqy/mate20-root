@@ -2447,3 +2447,10 @@ buddy 合并/被偷走风险（guard-ok 首写 panic 统计为 0/10，但未证�
   * `verify-offsets.py` 121/121 passed。
   * 在最终 initrd 上重跑 `v14-final-d200` SUCCESS 94s（pcp180→181）与
     `v14-final-r1` SUCCESS 98s（pcp172→173），check-v14-log 均 PASS、0 panic。
+- **残余风险签署（2026-12-18，项目/用户 AskUserQuestion）**：用户明确选择
+  **“接受残余，跑一次真机 r6（推荐）”**，确认接受本地 QEMU 无
+  CONFIG_HARMONY_PERFORMANCE_AQ/proactive compaction 无法覆盖设备 proactive/HARMONY
+  路径，以及 §11.1-11.3/11.8 background S-identity/alias/PCP-mask 与 memhold 增补
+  zram/swap/父无法运行期监控残余可能造成 walk-on-stale panic（panic 会重启设备，不
+  刷机/不改系统分区，设备写仅限 /data/local/tmp 与既定临时标记清理）。后续按
+  RUNBOOK-R6 执行一次性真机 r6；成功即停，ABORT/panic 停止记录分析、不自动重试。
