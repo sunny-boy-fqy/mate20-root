@@ -729,3 +729,89 @@ static struct gl_wait_slot g_wslot[GL_SLOTS]; // GL_SLOTS=16
   4. 专用 policy 3→0 检查（waiterprecheck/QEMU）通过。
 - 真机纪律、成功判据、rollback 旧 sha `488646c9…` 不变；R8 device 二进制须先
   完成静态 checker + verify-offsets + QEMU 全矩阵并通过，再按 RUNBOOK-R8 单次运行。
+
+---
+
+## 8. rev5 增补（设备只读预检发现 CONFIG_CORE_CTRL affinity 扩张；影响 §2.2/§6.1 CPU 选择）
+
+### 8.1 发现（真机预检实测；未运行 gl/walk）
+- 设备 kernel 配置 `work/dev/device-info/config.txt`：
+  `CONFIG_CPU_ISOLATION_OPT=y`、`CONFIG_CORE_CTRL=y`。
+- `kernel/sched/core.c:5793-5820`：`sched_setaffinity()` 在 `CONFIG_CORE_CTRL`
+  下对 `set_mask` 调用 `core_ctl_spread_affinity(&set_mask)`。
+- `kernel/sched/core_ctl.c:1001-1024`：若 `allowed_mask` 是 cluster_list 首 cluster
+  的 `cpu_mask` 子集、首 cluster `enable && spread_affinity`、存在下一 cluster 且
+  调用者无 `CAP_SYS_ADMIN`（uid2000 无），则
+  `cpumask_or(allowed_mask, allowed_mask, &next_cluster->cpu_mask)`。
+- Image-hma 静态证据（已加入 checker）：`sched_setaffinity.cfi` @`0x81e3188`
+  在 `0x81e3600`、`0x81e3640` 两次 `bl core_ctl_spread_affinity.cfi`
+  (`0x822ec08`)；`core_ctl_spread_affinity` 符号存在；checker 同时断言 config
+  与 core_ctl.c 逻辑。
+- 真机只读 affinity 探针（`work/tmp/affprobe`，仅对自有线程 setaffinity）：
+  - 请求 `{0}..{5}` → 读回各自 exact singleton `{0}..{5}`；
+  - 请求 `{6}` → 读回 `{4,5,6}`；
+  - 请求 `{7}` → 读回 `{4,5,7}`。
+  即首 cluster 为 `{6,7}`、下一 cluster 为 `{4,5}`；CPU 6/7 被 core_ctl 扩张。
+- 因此 rev3/§6.1 原计划“按高编号顺序选 waiter=7, park=6 并读回要求 exact
+  singleton”在真机会**必 fail-closed**（读回 count=3），或若忽略 readback 就会让
+  W/park 实际允许 3 CPU，破坏 main/waiter/park 互斥。此前审查 E 关于 core_ctl
+  不生效的判断被实测推翻；R8 必须先修正 CPU 选择再上真机。
+
+### 8.2 修订：按实际 readback 选择 exact-singleton CPU（fail-closed + 可运行）
+- `gl_select_main_cpu()`：仍校验缓存 `g_host_cpus` 至少3 CPU、`main_cpu=sched_getcpu()`
+  在缓存 mask 内；main 先 pin `{main_cpu}` 并读回 exact singleton（CPU2 实测 exact；
+  若失败仍 fail-closed abort）。
+- 新增 `gl_affinity_exact_singleton(tid,cpu)`：对 `tid` 调
+  `sched_setaffinity(tid,{cpu})` 后 `sched_getaffinity` 读回（先 `CPU_ZERO` 清空
+  用户缓冲区，避免内核只复制 cpumask_size=8 字节留下尾垃圾——实测修复了
+  uninitialized cpu_set_t 导致 CPU_COUNT 误判的问题），要求 `CPU_COUNT==1 &&
+  CPU_ISSET(cpu)`；否则视为该 CPU 会被 core_ctl 扩张并跳过。
+- 新增 `gl_pick_exact_cpus(wtid, main_cpu, &waiter_cpu, &park_cpu)`：从缓存
+  `g_host_cpus`（高编号向低编号，跳过 `main_cpu`）依次在 W 上测试
+  exact singleton；取前两个可 exact 的不同 CPU，再把 W 最终 pin 到
+  `waiter_cpu` 并再次校验 exact；找不到两个则 fail-closed abort（不建 O、不 walk）。
+  - 真机实测选择：`main_cpu=2`、`waiter_cpu=5`、`park_cpu=4`（三者实际允许 mask
+    `{2}`/`{5}`/`{4}` 两两互斥）；QEMU 无 core_ctl 扩张时仍选 `7`/`6`，行为不变。
+  - 所有 CPU 选择仍在任何 carrier/线程/walk 前完成；失败日志
+    `ABORT-WAITER-AFFINITY` 并 park/return -1。
+  - `gl_host_cpus` 的 `CPU_ZERO` 清零修复同样应用于 `ghostlock.c::main` 缓存的
+    `cpu_set_t orig` 与 `glstage.c` 两次 main/W 读回缓冲。
+- `park_cpu` 在 W 创建早期不可用（-1）时 `gl_park_waiter` 跳过 affinity；一旦
+  `gl_pick_exact_cpus` 成功则使用选中的 exact `park_cpu`（4）。旧 W 永远 park 在
+  `park_cpu=4`，新 W 在 `waiter_cpu=5`，main/O 在 `2`，互不共享 CPU；残余 R8-R4
+  相应更新为“park CPU=4 自旋 nice0；与 waiter_cpu=5/main_cpu=2 实际 mask 互斥”。
+
+### 8.3 预检 helper 更新（设备硬门）
+- `work/tmp/waiterprecheck.c`：
+  - main pin `{main_cpu}` 后用 raw `SYS_sched_getaffinity` 校验 exact singleton；
+  - sleeping sibling 依次测试各 CPU 的 `sched_setaffinity`+raw readback，跳过
+    core_ctl 扩张 CPU，选出首个 exact 作 waiter、次个 exact 作 park，再最终 pin
+    waiter 并校验；输出
+    `WAITERPRECHECK affinity_sel: main_cpu=2 main_mask=exact waiter_cpu=5
+    park_cpu=4 waiter_mask=exact park_mask=exact`；
+  - running spinner sibling 在 park_cpu 自旋，parent 验证其 raw mask 为 exact
+    singleton 后才做远程 OTHER↔BATCH 切换；
+  - 汇总行增加 `masks=main:exact,waiter:exact,park:exact`。
+- 最新真机只读 helper 实测（2026-12-18，uid2000，未 walk）：
+  `WAITERPRECHECK ok=1 rlimit_nice=40/40 cpus=8 main_cpu=2 waiter_cpu=5
+  park_cpu=4 sleep_policy=0->3->0 sleep_nice=-20 running_policy=0->3->0
+  status=stateS,sig0,pending0,pread,seek affinity=ok
+  masks=main:exact,waiter:exact,park:exact`（sha 见 RUNBOOK/precheck）。
+- `scripts/r6-device-precheck.py` 更新：硬门解析 `affinity_sel` 三项 exact、
+  汇总 `masks=...exact`、summary CPUs 必须与 `affinity_sel` 一致；保留 sleep/running/
+  sha/RLIMIT_NICE/Cpus_allowed_list(>=3) 等全部门。
+- `scripts/check-device-waiter-geometry.py` 增加 §8.1 的 Image-hma
+  `sched_setaffinity.cfi→core_ctl_spread_affinity.cfi` 调用、符号、config、
+  core_ctl.c 逻辑与 glstage exact-singleton 选择源码检查。
+
+### 8.4 验证与残余更新
+- QEMU 重新构建/回归非-AQ basic、HM4、stress/noise、abort、rtpreempt（无 core_ctl
+  扩张时 CPU 选择仍 7/6，日志应与 rev4b 一致）；静态 checker、verify-offsets 全过。
+- 设备按 RUNBOOK-R8 重跑只读预检（含新 waiterprecheck sha、gl sha、streamtest、
+  memhold shape、Cpus_allowed_list/RLIMIT_NICE/zone/slab）后才允许一次真机运行。
+- 残余表更新：R8-R1..R7 其余不变；R8-R3 中 HRTICK 仍默认关；R8-R4 更新为
+  `park_cpu=4` 自旋且与 `waiter_cpu=5`/`main_cpu=2` 实际 mask 互斥；新增 R8-R8
+  记录 core_ctl 扩张实测与选择逻辑依赖 readback（若设备策略/cgroup 变化使 exact
+  singleton 不可得，R8 fail-closed 不 walk）；device 预检的 `affinity_sel` 硬门确保
+  真机路径实际 exact。全部 `GL_TEST_*` 仍仅 QEMU，设备二进制静态检查无 test-hook
+  标记。
