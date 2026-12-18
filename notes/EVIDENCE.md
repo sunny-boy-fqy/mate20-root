@@ -2564,3 +2564,9 @@ buddy 合并/被偷走风险（guard-ok 首写 panic 统计为 0/10，但未证�
     SUCCESS groups1/msgs9 scan_idx0 guard=ok marker PASS；`v14-r7-final-r1.log` SUCCESS groups1/msgs9
     scan_idx5 marker PASS；`v14-r7-forced-H.log` 预期 ABORT-CAPTURE-PREP `R7 tpl no order3 slab
     captured (groups=0 msgs=1)`、0 panic；`v14-r7-ambig.log` 结果见下。
+  * AQ 内核 R7 基础：`work/logs/aq-r7-basic.log` SUCCESS（groups=1/msgs=9 dma4k_delta=(2,9)
+    f4k_delta=1 pcp0=373->pcp1=373 hh0 A=19296 guard=ok、probe rc=0、dgram scan_idx=6 valid=1、
+    HKIP PASS、B marker、0 panic）。AMBIG R7：`work/logs/v14-r7-ambig.log` 预期
+    `ABORT-DRAIN-AMBIG: confirm delta=(10,10) iter=0`，0 panic。
+  * 注：R7 上尚未重跑压力5次/scale/lowmem/glnoise（R6 已有旧二进制 5 次压力/scale/lowmem/
+    glnoise 通过）；真机前新残余签署需知悉此覆盖范围。
