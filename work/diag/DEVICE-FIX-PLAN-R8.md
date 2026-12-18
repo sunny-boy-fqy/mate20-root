@@ -469,7 +469,7 @@ static struct gl_wait_slot g_wslot[GL_SLOTS]; // GL_SLOTS=16
     - `str x24,[sp,#64]` @`0xa32d2f0` → P-0x1f0 = waiter+0x0
     - `str w0,[sp,#76]` @`0xa32d1e0` → P-0x1ec? 注：76=0x4c，P-0x230+0x4c=P-0x1e4 =
       waiter+**0xc**（不是 +0x4；原计划算术错误，tool 检查必须按此）
-    - `str w8,[sp,#80]` @`0xa32d1d0`?（按实际反汇编）→ P-0x1e0 = waiter+0x10
+    - `str w8,[sp,#80]` @`0xa32d2d0`（已由 Image-hma 反汇编确认）→ P-0x1e0 = waiter+0x10
     - `stp x28,x27,[sp,#112]` → P-0x1c0/+0x1b8 = waiter+0x30/+0x38
     - canary `[x29,#-88]` → P-0x1c8 = waiter+0x28
     - 其余 `[sp,#128..160]` 覆盖 +0x40..+0x58
@@ -493,7 +493,8 @@ static struct gl_wait_slot g_wslot[GL_SLOTS]; // GL_SLOTS=16
 
 ### 6.6 验证矩阵补充（C/D 必改）
 - 静态 checker 增加：
-  - `do_notify_resume` `get_signal.cfi` call（0x815bacc 或实际）与 get_signal 帧
+  - `do_notify_resume` `get_signal.cfi` call（`bl` @`0x815bad0`，0x815bacc 是其前
+    `add x0,sp,#0x40`）与 get_signal 帧
     `0x150`、起始 sp=P-0x160 → 覆盖 waiter；`fiq_dump` 路径说明；
   - carrier frames/offsets（含 `bl` 地址修正）；
   - Image-hma `__sched_setscheduler` / `check_class_changed` / `rt_mutex_adjust_pi`
@@ -527,3 +528,181 @@ static struct gl_wait_slot g_wslot[GL_SLOTS]; // GL_SLOTS=16
     0 panic）。
 - 真机前 `r6-device-precheck.py` 解析 waiterprecheck 新字段并硬门；RUNBOOK-R8
   明确所有新残余/停止规则/rollback sha。
+
+---
+
+## 7. rev4 修订（闭合 rev3 审查 E 的 2 个 REJECT 阻塞项 + F 非阻塞修正；本节优先于 §6）
+
+### 7.1 阻塞项 E1：PAIR-REUSE 全局真正 fail-closed（§6.3 修订）
+- 问题：rev3 的 `gl_write_common` 早退只检查 `fake_lock==0 || fake_task==0`，
+  未检查 `g_pair_reuse`。若一次 `s1_pair()` 复用（置标志、返回0）后，同一链中
+  后续使用**新** pair 的 `gl_write`（例如 `ghostlock.c:9055-9057` 的 write2 失败后
+  write3）仍会 walk，违背“任何 PAIR-REUSE 立即 abort 不 walk”。
+- 修订（跨模块全局 fail-closed 标志）：
+  - `exploit/src/glstage.c` 新增全局标志与接口（并在 `include/glstage.h` 声明）：
+    ```c
+    static int g_pair_reuse_flag;
+    void gl_note_pair_reuse(void) { g_pair_reuse_flag = 1; }
+    int  gl_pair_reused(void)     { return g_pair_reuse_flag; }
+    ```
+  - `ghostlock.c::s1_pair(idx)`：`idx` 越界或 `g_pair_used[idx]` 已置时，置
+    `g_pair_reuse = 1; gl_note_pair_reuse();`，打印
+    `[gl] PAIR-REUSE: ... (FAIL-CLOSED: no further walk)`，`fflush(stdout)`，返回0；
+    不再修改 pair。
+  - `gl_write_common` **最开头**（在 `gl_carrier_prepare()`/slot 分配/任何线程或
+    carrier/触发之前）：
+    ```c
+    if (!g_carrier_only &&
+        (gl_pair_reused() || fake_lock == 0 || fake_task == 0)) {
+        printf("[gl] ABORT-PAIR-REUSE: refusing gl_write "
+               "(pair_reused=%d fake_lock=%#llx fake_task=%#llx)\n",
+               gl_pair_reused(), ...);
+        fflush(stdout);
+        return -1;
+    }
+    ```
+    `gl_write_zero8` 经 `gl_write_common` 同样被拦；`g_carrier_only` 传 0/0 仍允许
+    且不 walk（`gl_carrier_only` 分支在 sched_setattr 前返回1）。
+  - `gl_park_safe`：
+    ```c
+    uint64_t cl = (!gl_pair_reused() && !g_pair_reuse)
+                    ? s1_pair(GL_PAIR_CLEANUP) : 0;
+    if (cl)
+        rb = gl_write(cl, g_gl_page.task, g_gl_random_table + GL_BOOTID_SLOT,
+                      scrub, hwfd, 1);
+    ```
+    若 `gl_pair_reused()` 或拿不到 cleanup pair（返回0，包括本次 `s1_pair` 检测
+    到复用）则跳过清理 gl_write，直接打印 `CLEANUP rc=-1` 并 park；绝不把
+    fake_lock=0 或复用标志传入 walk。
+  - 所有直接 `s1_pair()` 调用点（含 `s2_verify_and_arm` 的 `PAIR_BYTEZERO`、
+    `GL_PAIR_ORACLE`/`GL_PAIR_HKIP_UID` 成对分配）在拿到0时立即打印并
+    `gl_park_safe`/返回失败，不继续后续 gl_write；即便某处漏检，`gl_write_common`
+    的全局 `gl_pair_reused()` 检查也保证该次及之后所有非 carrier-only walk 全部
+    拒绝。正常成功链 7 对互异，不受影响。
+
+### 7.2 阻塞项 E2：pre-CMP abort 显式检查 + 真正 futex timeout 测试 + 测试钩子隔离
+- 问题：rev3 §6.6 的 pre-carrier abort hook 在 W sleeping/baseline 后置
+  `slot->abort=1`，但 §2.3 step8 只检查 `carrier_done==0` 就仍执行
+  `FUTEX_CMP_REQUEUE_PI`；W 被 requeue 唤醒后看 abort，并未走到 futex timeout，
+  且 main 对已 abort 的 slot 仍做了一次 PI requeue。
+- 修订（正常流程 + 测试流程统一）：
+  - 在 `gl_write_common` 中，baseline 校验（State:S、SigPnd/ShdPnd=0、nv/vol 基线、
+    nice=-20/getattr 合法）之后、打印 `waiter-armed` 与执行
+    `FUTEX_CMP_REQUEUE_PI` 之前，**显式检查**：
+    ```c
+    if (__atomic_load_n(&slot->abort, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&slot->carrier_done, __ATOMIC_ACQUIRE)) {
+        /* pre-CMP abort：绝不执行 CMP_REQUEUE_PI，也绝不进 walk */
+        rc = gl_pre_cmp_abort(slot, ...);
+        goto fail_cleanup;
+    }
+    ```
+    `gl_pre_cmp_abort()` 行为：
+    1. 打印 `[gl] PRE-CARRIER-ABORT: skipping CMP_REQUEUE_PI (abort=%d
+       carrier_done=%d)` 并 flush（此时无 CMP、无 walk、W 栈安全；正常路径不打印）。
+    2. 若 W 已进入 futex（baseline State:S 后置位 abort 的场景），等待 W 从
+       `FUTEX_WAIT_REQUEUE_PI` 超时返回（`GL_FUTEX_TIMEOUT_MS=400`）：在 main 上
+       轮询 `slot->carrier_done`（最多 1s，`usleep(1000)`/`clock_gettime`；main 在
+       CPU2、W 在 waiter_cpu，互不抢占），要求 W 返回后看到 abort，设置
+       `slot->carrier_rc=-2; slot->carrier_errno=ECANCELED;
+       slot->carrier_done=1;` 并自旋，**不调用 gl_carrier_send()**。
+       验证 `carrier_done==1 && carrier_rc==-2 && carrier_errno==ECANCELED`，打印
+       `[gl] PRE-CARRIER-ABORT timeout-ok carrier_rc=-2 errno=ECANCELED`；若超时/
+       不匹配打印 FAIL（仍绝不 walk）。
+    3. cleanup：`park_waiter`（若 `created && w_tid>0`：仅当 aborted 时
+       `setpriority(w_tid,0)`（若已设-20）、`sched_setaffinity(w_tid,{park_cpu})`；
+       W 已自旋/正在超时返回均在 future 前无 walk），打印
+       `[gl] PRE-CARRIER-ABORT cleanup=ok`；返回 -1 给调用者，**不调用**
+       `sched_setattr`，不执行 CMP。
+    - 若 `slot->abort` 是在 W 尚未进入 futex 前（ready 等待期）置位的，W 按 §6.2
+      自旋不调用 futex；`gl_pre_cmp_abort` 的等待上限 1s 后打印
+      `timeout-skip`/FAIL 日志并 cleanup（不会 walk）。
+  - W 的超时路径：`gl_waiter` 在 `FUTEX_WAIT_REQUEUE_PI` 返回后**立即**检查
+    `slot->abort`（无论返回 -1/ETIMEDOUT 还是其他）；置位则写
+    rc=-2/errno=ECANCELED/done=1 后自旋，绝不 carrier、不打印。未置位且 futex
+    返回非0（异常）时同样不 carrier：置 rc=-3/errno=保存值/done=1，避免在未
+    requeue 的 waiter 上发 carrier；仅 requeue 正常返回且 abort=0 才 carrier。
+  - 测试钩子（全部 QEMU-only，编译期硬隔离）：
+    - 所有 `GL_TEST_*` 代码块必须包在
+      `#if defined(GL_TEST_X) && !defined(GL_DEVICE_BUILD)` ... `#endif`，并在
+      `glstage.c`/`ghostlock.c` 顶部加：
+      ```c
+      #if defined(GL_DEVICE_BUILD) && \
+          (defined(GL_TEST_PRE_CARRIER_ABORT) || defined(GL_TEST_RT_PREEMPT))
+      #error "GL_TEST_* hooks are forbidden in device builds"
+      #endif
+      ```
+    - QEMU 专用目标 `ghostlock-scap-null-abort`（定义
+      `-DGL_TEST_PRE_CARRIER_ABORT=1`，绝不用于 device）：在 baseline State:S 校验
+      通过后、`slot->abort` 检查之前，测试钩子置 `slot->abort=1` 并打印
+      `[gl] TEST_PRE_CARRIER_ABORT: abort set while W sleeping (before CMP)`；
+      随后走 `gl_pre_cmp_abort` 的**真实 futex 400ms timeout 路径**（不执行 CMP），
+      验证 `timeout-ok`、`cleanup=ok`、无 carrier 调用行、无 `sched_setattr` 行、
+      无 walk/panic。ghostlock.c 在该宏下于首次 probe `wok!=0` 后打印
+      `[gl] PRE-CARRIER-ABORT TEST DONE` 并 `_exit(0)`（测试专用，跳过
+      gl_park_safe 的 cleanup walk；qemu-init 见 exit 0 后 poweroff）。
+    - 静态检查：设备构建完成后检查 `ghostlock-dev-unix-null` 的字符串/符号无
+      `GL_TEST_`、`TEST_PRE_CARRIER_ABORT`、`TEST_RT_PREEMPT`、`PRE-CARRIER-ABORT
+      TEST`、`RT-PREEMPT` 任一标记；源码中 `GL_TEST_` 定义处与上述 `#error` 由
+      checker 断言。任何 `GL_TEST_*` 不得被 device Makefile 目标定义。
+
+### 7.3 RT 抢占测试与额外硬化（F 修正 + E2 相关）
+- `GL_TEST_RT_PREEMPT`（QEMU-only，同样受 §7.2 编译隔离与静态检查约束）：
+  - ghostlock `main` 在 `setresuid(2000)` **之前**的 root 段设
+    `RLIMIT_RTPRIO={1,1}` 并打印 `[gl] RTPRIO cur=1 max=1`（QEMU 用）。
+  - gl_write_common 在 W 已 pin 到 waiter_cpu、进入 futex 前创建 preemptor 线程：
+    先 `sched_setaffinity(preemptor, {waiter_cpu})` 读回校验（**必须显式 pin 到
+    waiter_cpu**），线程阻塞在用户态 futex 上；main 完成 baseline/carrier 流程。
+  - carrier_done 后、任何 guard 检查/`sched_getattr` 前：main 对 preemptor
+    `sched_setscheduler(tid,SCHED_FIFO,{prio=1})`（若返回 EPERM/EINVAL，
+    打印 `[gl] RT-PREEMPT unavailable errno=... (fallback fail-closed timeout
+    path)` 并直接 abort 不 walk；不得把两个 CFS spinner 当确定性门），随后
+    `futex_wake(&preempt_futex,1)`。preemptor 在 waiter_cpu 以 FIFO1 抢占 W，
+    真实发生 prev=W→next=preemptor 的 __schedule（W `nvcsw` 增加），置
+    `preempt_ran=1` 后退出/阻塞。
+  - main 等待 `preempt_ran==1` 后做 status pread：预期
+    `nv1 != nv0`（或 vol 变化）→ 打印
+    `[gl] waiter-guard FAIL reason=nv ... guard=fail`，不调用 `sched_setattr`，
+    cleanup/park，0 panic。ghostlock test 宏在首次 probe `wok!=0` 后打印
+    `[gl] RT-PREEMPT TEST DONE` 并 `_exit(0)`（同上，无 cleanup walk）。
+  - QEMU 专用目标 `ghostlock-scap-null-rtpreempt`（`-DGL_TEST_RT_PREEMPT=1`），
+    日志断言：`RTPRIO cur=1 max=1`、`waiter-armed ... guard=ok`、
+    `waiter-guard FAIL ... guard=fail`、`RT-PREEMPT TEST DONE`、无
+    `sched_setattr(` 行、无 `[gl] carrier landed ... walk completed`、无
+    `Kernel panic`/`BUG:`，且未出现 HKIP/MARK/write2。
+- 额外硬化（F 非阻塞建议，纳入实现）：carrier 后 status pread 的 guard 同时要求
+  `State==R && SigPnd==0 && ShdPnd==0 && nv1==nv0 && vol1==vol0`；任何不满足
+  打印 `guard=fail` 并 fail-closed abort（不 walk）。R8-R1/R8-R5 仍声明
+  SIGKILL/SIGSTOP 不可阻塞与进程定向信号/统计竞态可能造成 false-positive abort。
+- 证据文字补注：owner=0 walk 的 `wake_up_process(S)` 会锁/解锁 `S->pi_lock`
+  (S+0x87c，模板中为0)，随后在 `state==0` 早退，不读写其它调度字段；写回/释放
+  pi_lock 是唯一触碰，且 S 是页内假 task，不会 deref 旧 waiter。
+- 修正 §6.5/§6.6 地址（已在正文更新）：`str w8,[sp,#80]` 实际
+  `@0xa32d2d0`；`do_notify_resume` 的 `bl get_signal.cfi` 实际 `@0x815bad0`
+  （0x815bacc 为其前 `add x0,sp,#0x40`）。静态 checker 与 EVIDENCE 必须按实际
+  地址断言。
+
+### 7.4 验证矩阵增补（rev4）
+- `scripts/check-device-waiter-geometry.py` 增加：
+  - Image-hma `__schedule` 实际 store 地址 `0xa32d2d0` 断言；
+  - `do_notify_resume` `bl get_signal.cfi @0x815bad0` + `get_signal` frame 0x150；
+  - `GL_TEST_*` 编译隔离源码断言 + device 二进制无 test-hook 字符串断言；
+  - pair owner 审计与 7 对唯一性（已有）。
+- `scripts/r6-device-precheck.py` 保留并新增：
+  - `waiterprecheck` 输出解析：`WAITERPRECHECK ok=1`、RLIMIT_NICE cur/max>=40、
+    `Cpus_allowed_list` 至少3个在线 CPU、sleeping sibling State:S/SigPnd=0/
+    ShdPnd=0/vol/nv、pin waiter_cpu 读回、setpriority -20、getattr OTHER→BATCH→
+    OTHER nice保持、running spinner sibling 远程 OTHER↔BATCH 返回0/policy改变/
+    不 panic、恢复/join 结果；任一失败硬门拒绝真机 R8。
+- QEMU 回归（§4.3 增补）：
+  1. 默认 `ghostlock-scap-null`（无 delay）非-AQ 与 HM4 内核、glstress/glnoise；
+  2. `ghostlock-scap-null-abort`：`PRE-CARRIER-ABORT timeout-ok ...`、
+     `cleanup=ok`、`PRE-CARRIER-ABORT TEST DONE`、无 `sched_setattr`/carrier/
+     `Kernel panic`；
+  3. `ghostlock-scap-null-rtpreempt`：`waiter-guard FAIL ... guard=fail`、
+     `RT-PREEMPT TEST DONE`、无 `sched_setattr`/walk/panic（若 QEMU 权限不可用，
+     日志必须明确 `RT-PREEMPT unavailable` 且走 fail-closed abort 无 walk，并在
+     EVIDENCE 记录次选）；
+  4. 专用 policy 3→0 检查（waiterprecheck/QEMU）通过。
+- 真机纪律、成功判据、rollback 旧 sha `488646c9…` 不变；R8 device 二进制须先
+  完成静态 checker + verify-offsets + QEMU 全矩阵并通过，再按 RUNBOOK-R8 单次运行。
