@@ -360,3 +360,170 @@ static struct gl_wait_slot g_wslot[GL_SLOTS]; // GL_SLOTS=16
   10. 静态 Image-hma 自动检查、sibling-thread precheck、QEMU forced-negative/3→0、
       compile error guard、RUNBOOK/hash/rollback/panic 纪律 → §4。
   11. 新残余 R8-R1..R7 → §3。
+
+---
+
+## 6. rev3 修订（闭合 C/D 两名复核审查员 REJECT；本节优先于上文）
+
+### 6.1 阻塞项 1：cpuset 允许 mask 缓存（C/D P0）
+- 问题：`ghostlock.c:6286-6298`（以及早前 free-phase）在 GhostLock stage 前把 main
+  pin 到 CPU2，之后 gl_write_common 内 `sched_getaffinity(0)` 只看到 `{2}`；按 §2.2
+  要求 >=3 CPU 会每次 fail-closed。并且首次 gl_write 自身把 main pin 单核后，第二次
+  调用也无法从当前 mask 选 CPU。
+- 修订：
+  - 在 `exploit/src/glstage.c/.h` 新增：
+    `void gl_set_host_cpus(const cpu_set_t *mask);`（内部保存 `static cpu_set_t
+    g_host_cpus; static int g_host_cpus_ok;`）。
+  - 在 `ghostlock.c main()` **最开头**（解析参数后、任何 `sched_setaffinity`/fork/
+    carrier-only 之前）调用：
+    `cpu_set_t orig; sched_getaffinity(0,&orig); gl_set_host_cpus(&orig);`
+    （失败则打印并保持 invalid，后续 gl_write fail-closed）。
+  - `gl_write_common` 每次使用缓存的 `g_host_cpus` 选择 waiter_cpu/park_cpu，并校验
+    `CPU_ISSET(main_cpu,&g_host_cpus)`；**不再**用 `sched_getaffinity(0)` 作为选择
+    依据。main 运行期 pin 到 `{main_cpu}`（读回校验）与选择 mask 分离。
+  - W 出生在 main_cpu；`sched_setaffinity(W,{waiter_cpu})` 由内核按 cgroup cpuset
+    校验（`sched_setaffinity` core.c:5714-5820 `cpuset_cpus_allowed(p)`，不要求
+    subset of W 旧 mask），随后 `sched_getaffinity(W)` 必须恰为该 CPU；失败
+    fail-closed。precheck helper 必须在实际设备调用路径（main pin CPU2 后）验证
+    `sched_setaffinity` 能把 sibling 移到 waiter_cpu（若 cpuset 不允许则 R8 不能跑）。
+  - 预检解析 `/proc/self/status Cpus_allowed_list` 至少 3 个 CPU，并在 R8 RUNBOOK
+    中记录原始 mask；并保留 R6 capture/free CPU2 locality（main runtime 仍 pin CPU2）。
+
+### 6.2 阻塞项 2：gl_waiter 必须保留初始 `FUTEX_LOCK_PI(inner)`（C P0）
+- §2.1 的 gl_waiter 顺序补全（在现有 `gl_waiter` 基础上只做 slot/abort/信号改动）：
+  1. `k=slot; prctl name; slot->w_tid=tid;`
+  2. `sigfillset(&all); if (pthread_sigmask(SIG_BLOCK,&all,NULL)!=0) { slot->setup_err=...; slot->ready=1; spin; }`
+  3. `g_inner[k]=0; long r=fx(&g_inner[k],FUTEX_LOCK_PI,0,NULL,NULL,0);`（必须保留，
+     令 W 先持有 inner，形成 W→target→O→inner→W 死锁环；失败写 setup_err）
+  4. （可选保留 `W LOCK_PI(inner)` 早期日志——发生在 ready/等待之前，安全）
+  5. release `slot->ready=1`; 等 `while(!slot->o_started && !slot->abort)`；abort→自旋
+     不 carrier；
+  6. `fx(&g_park[k],FUTEX_WAIT_REQUEUE_PI,...)`；**不要**在返回后打印
+     `W WAIT_REQUEUE_PI`（移除/移到 abort 后的 fail 路径）；立即检查 `slot->abort`，
+     若置位设 `carrier_rc=-2/carrier_errno=ECANCELED/carrier_done=1` 自旋；否则
+     `gl_carrier_send(slot->carrier, GL_CARRIER_LEN)`，写 rc/err，release done，
+     自旋。
+- owner gl_owner 保留 `LOCK_PI(target)`→`slot->o_started=1`→usleep30ms→
+  `LOCK_PI(inner)` 阻塞；在 target lock 后若 `slot->abort` 可跳过后续 syscall 自旋。
+
+### 6.3 阻塞项 3：§2.5 invariant 更正 + PAIR-REUSE 真正 fail-closed（C/D P0）
+- 事实更正：compact template 只有 `i==GL_CAPTURE_PAIR(10)` 的 lock owner=S
+  （`glstage.c:882-889`）；pair 0/6/1/3/4/9 owner=0。
+  - probe(pair10, owner=S)：走 chain[10]/[11]→`rt_mutex_dequeue_pi(S,W0_10)`/
+    `rt_mutex_enqueue_pi(S,stack_waiter)`/`rt_mutex_adjust_prio(S)`；S->pi_waiters 与
+    L10->waiters 会留下指向 probe W stack 的旧 waiter 指针；之后 pair10 永不再用。
+  - 其余 pair (owner=0)：chain 在 [9] `if (!rt_mutex_owner(lock))` 处结束；由于
+    `prerequeue_top_waiter(W0) != rt_mutex_top_waiter(lock)(stack waiter)`，会调用
+    `wake_up_process(top_waiter->task=S)`；S->state=0（TASK_RUNNING）不是
+    TASK_NORMAL 状态，`try_to_wake_up` 在 `if (!(p->state & state)) return 0;`
+    提前返回，不进入调度/不读取 S 其它调度字段。随后 return0；这些 walk 不触碰
+    S->pi_waiters，也不在 S/其它 pair 中留下新指针（只在各自 pair lock tree 留旧
+    stack waiter，pair 不复用故不再被访问）。
+  - 因此 §2.5 的旧 waiter 安全论证应改为“旧 waiter 指针永不再被 dereference”，
+    不是“next walk 会重建 pi_waiters”；补充源码引用与 QEMU 7-walk 日志验证。
+- PAIR-REUSE fail-closed 实现：
+  - `s1_pair(idx)`：若 idx 越界或 `g_pair_used[idx]` 已置：打印
+    `PAIR-REUSE ...`，置 `g_pair_reuse=1`，返回0（不修改 pair）。
+  - `gl_write_common` **在任何 slot/线程/carrier/触发之前**：
+    ```c
+    if (!g_carrier_only && (fake_lock == 0 || fake_task == 0)) {
+      printf("[gl] ABORT-PAIR-REUSE: refusing gl_write (fake_lock=%#llx fake_task=%#llx)\n",...);
+      fflush(stdout); return -1;
+    }
+    ```
+    （carrier-only 传0/0仍允许，因它在 g_carrier_only 分支返回1，不 sched_setattr）。
+  - `gl_park_safe`：若 `g_pair_reuse` 或拿不到 cleanup pair（返回0）则跳过清理
+    gl_write，直接打印 CLEANUP rc=-1 并 park；不得把 fake_lock=0 传入 walk。
+  - 静态/编译断言：`_Static_assert(GL_CAPTURE_PAIR == 10, ...)`，并在
+    `r6_compact_tpl_init`/`gl_build_obj_template` 中保持仅 i==GL_CAPTURE_PAIR 时
+    owner=S；EVIDENCE 记录静态/日志 pair 审计（probe10, write1 0, oracle6, zero8 1,
+    write2 3, write34, cleanup9），任何 PAIR-REUSE 立即 abort 不 walk。
+
+### 6.4 post-carrier 顺序、W 日志、cleanup tid0（D/C 必改）
+- §2.3 step10 重排为（carrier done 后、无任何 printf）：
+  1. `sched_getattr(w_tid,&attr2,sizeof,0)` 校验 nice=-20、policy∈{0,3}、flags允许
+     RESET_ON_FORK；算 target_policy (0↔3) 并断言 target!=old；构造 attr；
+  2. carrier_ok 纯内存检查（mcast -1/EADDRNOTAVAIL；erec 0）；失败→fail-closed；
+  3. **最后一次** syscall：在预开 status fd 上 lseek0+read（或 pread，先由 precheck
+     验证支持）解析 State/vol1/nv1；与 baseline 比较 `State==R && vol1==vol0 &&
+     nv1==nv0`；通过后**立即**执行 `syscall(SYS_sched_setattr,w_tid,&attr,0)`；
+     不满足→打印 guard=fail 并 abort（不 walk）。
+  - 明确残余窗口仅剩 `pread(status)→sched_setattr` 的 µs 级间隔（R8-R1）。
+  - `gl_waiter` 的 `printf("W WAIT_REQUEUE_PI...")` **移除**（不只在 fail path；正常
+    路径不得在 futex 返回后、carrier 前打印/做额外 syscall）；`W LOCK_PI(inner)` 在
+    ready 前可保留。
+- `park_waiter` tid0 防护：slot 记录 `created` 与 `w_tid_valid`（W 在 ready 前写
+  w_tid，但 main 必须校验 `slot->w_tid>0 && slot->created`）；任何 cleanup 中若
+  `!created || w_tid<=0` 直接跳过 `setpriority/sched_setaffinity`，**绝不使用 tid 0**
+  （tid0 指向 main 自己，会把 main 挪到 park_cpu）。若线程已 pthread_create 但未发布
+  tid，只置 slot->abort=1，不调用以0为 pid 的 syscall。
+- `pthread_sigmask()` 返回错误号不是 errno：写 `slot->setup_err = rc`（失败时不设
+  ready? 需设 ready=1 且 setup_err!=0 让 main 立即 abort；线程自旋）。
+- SigPnd/ShdPnd 检查：进程定向信号（如其他子进程 SIGCHLD）可能使 ShdPnd 非0，
+  R8 以 fail-closed abort 处理（不 panic）；真正保证是 W 自己 `pthread_sigmask`
+  阻塞全部可阻塞信号；R8-R1 注明 SIGKILL/SIGSTOP 不可阻塞。
+
+### 6.5 证据/文字修正（C/D 必改）
+- §1.2 精确偏移修正：
+  - `__schedule` sp=P-0x230：
+    - `str x24,[sp,#64]` @`0xa32d2f0` → P-0x1f0 = waiter+0x0
+    - `str w0,[sp,#76]` @`0xa32d1e0` → P-0x1ec? 注：76=0x4c，P-0x230+0x4c=P-0x1e4 =
+      waiter+**0xc**（不是 +0x4；原计划算术错误，tool 检查必须按此）
+    - `str w8,[sp,#80]` @`0xa32d1d0`?（按实际反汇编）→ P-0x1e0 = waiter+0x10
+    - `stp x28,x27,[sp,#112]` → P-0x1c0/+0x1b8 = waiter+0x30/+0x38
+    - canary `[x29,#-88]` → P-0x1c8 = waiter+0x28
+    - 其余 `[sp,#128..160]` 覆盖 +0x40..+0x58
+  - waiter copy call：`add x2,sp,#0xd0` @`0x82ac204`，`bl rt_mutex_wait_proxy_lock`
+    @`0x82ac210`（原计划写在同一地址需更正）。
+  - `fiq_dump.cfi` 自身 0x80 帧从 entry 不到 P-0x1f0；其覆盖 waiter 是经由
+    callees（show_regs/printk/dump_stack/rdr 等）在 task stack 上继续下探，故只可
+    作为残余说明，不写成 0x80 直接命中。
+  - 明确 EL0 IRQ 正常 handler 经 `irq_stack_entry`（entry.S:448-514；Image
+    `irq_stack_entry` 地址）切换到 per-CPU IRQ stack，不写 task stack；只有
+    `ret_to_user`/`work_pending`→`do_notify_resume`（schedule/get_signal）以及 EL1
+    IRQ 在 carrier 内核帧中的 pt_regs 保存会写 task stack 下方。
+- §2.4 RLIMIT_NICE：记录 `work/tmp/r7-precheck-final.out` 已测
+  `Max nice priority 40 40`；设备 uid2000 不能提高 limit，因此预检 helper 必须
+  在设备报告 cur>=40 且能对 sibling `setpriority(-20)==0`；不满足则 R8 不得运行
+  （无低于 -20 的 fallback；安全 fail-closed）。
+- R8-R1 增加：不可阻塞的 SIGKILL/SIGSTOP；baseline State:S 与 nvcsw 统计的竞态
+  （可能 false-positive fail-closed）；并明确 R8-R1 是新增 device-panic 类残余，
+  按用户 2026-12-18 指示“不要再因为这种问题询问我了。只要真机还连接着，你直接跑就是了”
+  在 RUNBOOK-R8/EVIDENCE 记录为已接受，不再单独 AskUserQuestion。
+
+### 6.6 验证矩阵补充（C/D 必改）
+- 静态 checker 增加：
+  - `do_notify_resume` `get_signal.cfi` call（0x815bacc 或实际）与 get_signal 帧
+    `0x150`、起始 sp=P-0x160 → 覆盖 waiter；`fiq_dump` 路径说明；
+  - carrier frames/offsets（含 `bl` 地址修正）；
+  - Image-hma `__sched_setscheduler` / `check_class_changed` / `rt_mutex_adjust_pi`
+    分支静态核对：确认 OTHER↔BATCH same nice 走 `change:`/`pi` 调用，不走
+    `prio_changed_fair`；并断言 `scripts` 记录 `SCHED_FEAT(HRTICK,false)` 默认
+    （features.h:40）与 `hrtick_enabled` 要求 `sched_feat(HRTICK)`（sched.h:2005-2011）；
+  - template owner 审计：仅 pair10 owner=S；pair list 7 unique。
+- `waiterprecheck` 增加：
+  - 仍在 main 先 pin CPU2 的实际路径下，用缓存 mask 验证 sibling 可 setaffinity
+    waiter_cpu 并读回；
+  - 增加 **running spinner sibling**（另一个 allowed CPU 上自旋）由 parent 调
+    `sched_getattr/sched_setattr` 做 OTHER↔BATCH（same nice0）远程切换验证返回0、
+    policy 变更、不 panic（不触发 walk；sibling pi_blocked_on=NULL），验证运行路径
+    rq/remote 行为；连接/终止；
+  - sleeping sibling 仍验证 nice -20 / 0↔3 / 3→0 与 status/信号/ctxt；
+  - 先验证 status fd 的 lseek+read/pread 支持。
+- QEMU forced-negative 改为**确定性 RT 抢占**或明确允许 timeout path：
+  - 推荐：QEMU-only `GL_TEST_RT_PREEMPT`（qemu-init 运行 gl 时 root 阶段可把
+    RLIMIT_RTPRIO 设1；仅 `#ifndef GL_DEVICE_BUILD`；gl 启动早期 root 设
+    RLIMIT_RTPRIO=1 并保留到 uid2000，或 test helper 线程在 setuid 前创建保留
+    CAP_SYS_NICE）。preemptor 线程平时阻塞在用户 futex；main 在 carrier done 后
+    立即 `sched_setscheduler(preemptor,SCHED_FIFO,1)` 并 futex wake；preemptor 在
+    waiter_cpu RT 运行抢占 W→CS 写 __schedule 帧（QEMU gcc 帧浅不真覆盖，但真实
+    发生 context switch，nivcsw/nvcsw 变化）；preemptor 置 user flag 后挂起/退出；
+    main 读 status 见 nv/vol 变化→打印 `waiter-guard FAIL`、不调用 sched_setattr、
+    0 panic；再 abort/park/停止 preemptor。验证 guard 检测/abort/清理。
+  - 若 RT 权限在 QEMU 不可用则记录并允许 timeout fail-closed 路径作为次选，不得
+    把“两个 nice-20 CFS spinner”当确定性门。
+  - 增加 **pre-carrier abort test**（QEMU-only hook：在 W 已 sleeping / baseline 前
+    置 slot->abort=1，验证 W futex timeout 后不执行 carrier、无 walk、cleanup 正确、
+    0 panic）。
+- 真机前 `r6-device-precheck.py` 解析 waiterprecheck 新字段并硬门；RUNBOOK-R8
+  明确所有新残余/停止规则/rollback sha。
