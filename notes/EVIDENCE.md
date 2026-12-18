@@ -2570,3 +2570,8 @@ buddy 合并/被偷走风险（guard-ok 首写 panic 统计为 0/10，但未证�
     `ABORT-DRAIN-AMBIG: confirm delta=(10,10) iter=0`，0 panic。
   * 注：R7 上尚未重跑压力5次/scale/lowmem/glnoise（R6 已有旧二进制 5 次压力/scale/lowmem/
     glnoise 通过）；真机前新残余签署需知悉此覆盖范围。
+- **R7 残余风险签署（2026-12-18，AskUserQuestion）**：用户明确选择 **“接受 R7 新残余，
+  跑一次真机 R7（推荐）”**，接受 R7-R1..R6（dma4k 全局计数 alias/后台偷 S、HIGHATOMIC/CMA/
+  ISOLATE 不可达、S 被拆低阶、AQ/后台夺 S、r6fill/memhold zram/swap 无运行期监控、PCP 仅诊断）
+  可能引起 walk-on-stale panic/重启；知悉 R7 上 5 次压力/scale/lowmem/glnoise 未重跑（R6 旧二进制
+  已通过）。后续按 RUNBOOK-R7 执行一次性真机 R7；成功即停，ABORT/panic 停止记录分析、不自动重试。
