@@ -617,11 +617,18 @@ static struct gl_wait_slot g_wslot[GL_SLOTS]; // GL_SLOTS=16
     - 若 `slot->abort` 是在 W 尚未进入 futex 前（ready 等待期）置位的，W 按 §6.2
       自旋不调用 futex；`gl_pre_cmp_abort` 的等待上限 1s 后打印
       `timeout-skip`/FAIL 日志并 cleanup（不会 walk）。
-  - W 的超时路径：`gl_waiter` 在 `FUTEX_WAIT_REQUEUE_PI` 返回后**立即**检查
-    `slot->abort`（无论返回 -1/ETIMEDOUT 还是其他）；置位则写
-    rc=-2/errno=ECANCELED/done=1 后自旋，绝不 carrier、不打印。未置位且 futex
-    返回非0（异常）时同样不 carrier：置 rc=-3/errno=保存值/done=1，避免在未
-    requeue 的 waiter 上发 carrier；仅 requeue 正常返回且 abort=0 才 carrier。
+  - W 的返回语义（重要，按既有日志修正）：`gl_waiter` 在
+    `FUTEX_WAIT_REQUEUE_PI` 返回后**立即**检查 `slot->abort`；置位则写
+    rc=-2/errno=ECANCELED/done=1 后自旋，绝不 carrier、不打印。**未置位时，无论
+    futex 返回 0 还是 -1/ETIMEDOUT，都必须立即 carrier**：本 exploit 的正常成功路径
+    正是 CMP_REQUEUE_PI 返回 -EDEADLK 后 W 在 400ms timeout 醒来、syscall 返回
+    `-1/ETIMEDOUT`（历史日志均为 `W WAIT_REQUEUE_PI=-1 e=110`），此时 W 持有
+    stale waiter，carrier 是必需的；不得因返回非0而跳过 carrier（否则整条链失效）。
+    abort 标志是唯一区分“pre-CMP 放弃”与“正常 requeue 后超时”的判据：main 的
+    pre-CMP abort 分支在跳过 CMP 前必置 `slot->abort=1`，因此被放弃的 W 一定不会
+    carrier。若 main 尚未 CMP 而 W 已提前 timeout 并完成 carrier（carrier_done=1），
+    main 的 pre-CMP 检查看到 carrier_done!=0 就不执行 CMP（无 stale waiter，
+    walk 不发生），按 `carrier-already-done` 分支 cleanup。
   - 测试钩子（全部 QEMU-only，编译期硬隔离）：
     - 所有 `GL_TEST_*` 代码块必须包在
       `#if defined(GL_TEST_X) && !defined(GL_DEVICE_BUILD)` ... `#endif`，并在
