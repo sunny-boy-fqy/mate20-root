@@ -16,6 +16,8 @@ import subprocess
 import sys
 
 SERIAL = "HJS5T18A24021273"
+EXPECTED_GL_SHA = "488646c9f8823de83fbca5f5dfa9d326823aaa035122e9332a343feb1a412bd0"
+EXPECTED_R6FILL_SHA = "864af88668094a40d3162f9b1ca3472bbd832b295d693b07a83dba715ad220d7"
 
 
 def run_shell(cmd, timeout=20):
@@ -38,7 +40,9 @@ echo ZONE_BEGIN; cat /proc/zoneinfo; echo ZONE_END;
 echo STREAM_BEGIN; cat /data/local/tmp/streamtest-r6.log 2>&1; echo STREAM_END;
 echo MEMHOLD_BEGIN; cat /data/local/tmp/memhold-r6.log 2>&1; echo MEMHOLD_END;
 echo MEMHOLD_SHA; sha256sum /data/local/tmp/memhold 2>&1; echo MEMHOLD_SHA_END;
-echo PS_BEGIN; ps -A 2>/dev/null | grep -E '[m]emhold|[s]treamtest|[o]pathtest'; echo PS_END;
+echo R6FILL_BEGIN; cat /data/local/tmp/r6fill-r6.log 2>&1; echo R6FILL_END;
+echo R6FILL_SHA; sha256sum /data/local/tmp/r6fill 2>&1; echo R6FILL_SHA_END;
+echo PS_BEGIN; ps -A 2>/dev/null | grep -E '[m]emhold|[r]6fill|[s]treamtest|[o]pathtest'; echo PS_END;
 echo GL_BEGIN; sha256sum /data/local/tmp/gl 2>&1; ls -l /data/local/tmp/gl 2>&1;
 ls -l /data/local/tmp/.gl-boot-once /tmp/.gl-boot-once /tmp/proof-uid0.txt /proof-uid0.txt 2>&1;
 ps -A 2>/dev/null | grep -E ' gl$| order3_probe' | grep -v grep | head -5; echo GL_END;
@@ -86,6 +90,18 @@ getprop persist.sys.boot.reason.history 2>&1
         fails.append("streamtest-r6.log missing/unparseable sndbuf (run RUNBOOK 0.2 first)")
     elif sndbuf_obs < 16 * 1024 * 1024:
         fails.append(f"streamtest observed sndbuf={sndbuf_obs} < 16MiB")
+    m = re.search(r"STREAM_BEGIN\n(.*?)STREAM_END", out, re.S)
+    if m:
+        dm = re.search(r"dgram sndbuf=(\d+) send=(\d+) peek2=(-?\d+) "
+                       r"match2=(\d+) peek1=(-?\d+) match1=(\d+) "
+                       r"queue_ok=(\d+)", m.group(1))
+        if not dm:
+            fails.append("streamtest missing R7 dgram SO_PEEK_OFF line")
+        else:
+            dg = [int(x) for x in dm.groups()]
+            if dg[0] < 16 * 1024 * 1024 or dg[1] != 3 or dg[2] != 3776 or \
+               dg[3] != 1 or dg[4] != 3776 or dg[5] != 1 or dg[6] != 1:
+                fails.append(f"R7 dgram preflight bad: {dg}")
 
     # memhold log + live pid checks
     memhold = None
@@ -137,7 +153,49 @@ getprop persist.sys.boot.reason.history 2>&1
             if other:
                 fails.append(f"duplicate/old memhold instances: {other}")
 
-    # swap info (record; /proc/swaps may be EACCES)
+    # optional r6fill companion checks (user-directed prehold shaper)
+    m = re.search(r"R6FILL_BEGIN\n(.*?)R6FILL_END", out, re.S)
+    if m:
+        flines = [ln for ln in m.group(1).splitlines() if ln.strip()]
+        if any("R6FILL FAIL" in ln for ln in flines):
+            fails.append(f"r6fill-FAIL: {flines[-2:]}")
+        rfill = None
+        for ln in reversed(flines):
+            mm = re.search(r"R6FILL pid=(\d+) free=(\d+) target=(\d+) "
+                           r"held=(\d+) zone=DMA", ln)
+            if mm:
+                rfill = tuple(int(x) for x in mm.groups()); break
+        if rfill is not None:
+            fpid, ffree, ftgt, fheld = rfill
+            print(f"[precheck] r6fill pid={fpid} free={ffree} target={ftgt} "
+                  f"held={fheld}")
+            if not (300000 <= ftgt <= 450000):
+                fails.append(f"r6fill target={ftgt} outside [300000,450000]")
+            rc3, out3, _ = run_shell(
+                f"kill -0 {fpid} 2>/dev/null && echo FILL_ALIVE || echo FILL_DEAD; "
+                f"cat /proc/{fpid}/oom_score_adj 2>&1; "
+                f"grep VmRSS /proc/{fpid}/status 2>&1")
+            print("[precheck] r6fill runtime:\n" + out3.strip())
+            if "FILL_ALIVE" not in out3:
+                fails.append(f"r6fill pid {fpid} not alive")
+            adj3 = re.search(r"(-?\d+)\s*$", out3.splitlines()[1] if len(out3.splitlines()) > 1 else "")
+            if not adj3 or int(adj3.group(1)) != -1000:
+                fails.append(f"r6fill oom_score_adj != -1000 ({out3.strip()})")
+            rss3 = re.search(r"VmRSS:\s+(\d+)\s+kB", out3)
+            if not rss3 or int(rss3.group(1)) < 4 * fheld - 4096:
+                fails.append(f"r6fill VmRSS too low/unreadable ({out3.strip()})")
+            msh = re.search(r"R6FILL_SHA_BEGIN?\n(.*?)R6FILL_SHA_END",
+                            out, re.S)
+            # R6FILL_SHA block is "R6FILL_SHA\n<line>\nR6FILL_SHA_END"
+            msh = re.search(r"R6FILL_SHA\n(.*?)R6FILL_SHA_END", out, re.S)
+            if not msh or EXPECTED_R6FILL_SHA not in msh.group(1):
+                fails.append("r6fill sha mismatch")
+            mps = re.search(r"PS_BEGIN\n(.*?)PS_END", out, re.S)
+            if mps:
+                fpids = re.findall(r"^\S+\s+(\d+)\b.*r6fill", mps.group(1), re.M)
+                if [x for x in fpids if int(x) != fpid]:
+                    fails.append(f"duplicate r6fill instances: {fpids}")
+
     swt = re.search(r"SwapTotal:\s+(\d+)", out)
     swf = re.search(r"SwapFree:\s+(\d+)", out)
     if swt and swf:
@@ -352,6 +410,13 @@ getprop persist.sys.boot.reason.history 2>&1
                         (".gl-boot-once", "proof-uid0")):
                     fails.append(f"residual marker/proof: {line}")
         print("[precheck] gl/markers block:\n" + body.strip())
+        gsha = re.search(r"([0-9a-f]{64})\s+/data/local/tmp/gl", body)
+        if not gsha:
+            fails.append("gl sha256 unreadable")
+        elif gsha.group(1) != EXPECTED_GL_SHA:
+            fails.append(f"gl sha mismatch: {gsha.group(1)} != R7 {EXPECTED_GL_SHA}")
+        else:
+            print(f"[precheck] gl sha OK ({EXPECTED_GL_SHA})")
     else:
         fails.append("gl block missing")
 

@@ -36,6 +36,23 @@ def main():
         }
         if re.search(r"tight spray|order3 spray|fixed window", log):
             fails.append("old spray/second-burst path present in R6 log")
+        r7 = "mode=dgram_tpl" in log
+        if r7:
+            if not re.search(r"r6 stream: mode=dgram_tpl .*valid=1", log):
+                fails.append("missing R7 dgram capture valid=1")
+            pm = re.search(r"r6-post:.*?dma4k_delta=\((\d+),(\d+)\)\s+"
+                           r"f4k_delta=(\d+)\s+tpl_groups=(\d+)\s+tpl_msgs=(\d+)",
+                           log)
+            if not pm:
+                fails.append("missing R7 r6-post measured tpl fields")
+            else:
+                ds, dn, df, g, msgs = map(int, pm.groups())
+                if g < 1 or ds != g + 1 or dn != 8 * g + 1 or df != 1:
+                    fails.append(f"R7 tpl delta mismatch g={g} ds={ds} dn={dn} df={df}")
+                if msgs != 8 * g + 1:
+                    fails.append(f"R7 tpl msgs={msgs} != 8*g+1={8*g+1}")
+            if not re.search(r"r6-post:.*guard=ok", log):
+                fails.append("R7 post guard not ok")
         for name, pat in reqs.items():
             if not re.search(pat, log):
                 fails.append(f"missing required: {name}")

@@ -2518,3 +2518,49 @@ buddy 合并/被偷走风险（guard-ok 首写 panic 统计为 0/10，但未证�
     首轮 post-send walk panic，表明**残余 S-page miss/设备背景行为（或设备 capture
     差异）实际触发**；后续需结合该审阅建议设计更保守的可验证捕获/QEMU+Image-hma
     动态验证，并重新经两名独立审查员 ACCEPT 后才能再次上真机（当前停止重试）。
+- **R7 方案与独立审查（2026-12-18）**：`work/diag/DEVICE-FIX-PLAN-R7.md` rev1 经两名只读
+  独立审查员 REJECT（A：P0-1 ISOLATE/低阶拆分/身份缺口、P0-2 dma4k 全局计数 alias；B：8 项 P1：
+  A 预算/循环 zone 门、close→首 send 双重发送、TPL_MULTI 位置、precheck gl sha/r6fill、设备
+  dgram SO_PEEK_OFF 预检、H/ISO 断言、旧钩子矩阵、verify-offsets/AQ）。rev2（§7）将不可消除
+  的物理归属缺口明确升级为 **R7-R1..R6 新残余**（须重新 AskUserQuestion 签署，不沿用 R6 签署）、
+  把 dma4k 精确 delta 降级为诊断/保守 abort、加 hh0==0 early gate、A 预算/循环 zone/CPU 门、修正
+  TPL_MULTI、precheck/r6fill/dgram 预检、测试替代矩阵与 verify-offsets/AQ 门；两名审查员复核均
+  **ACCEPT**（A 条件式：新残余签署 + R7 自行 QEMU/AQ gate；B 无阻塞）。
+- **AQ QEMU 内核（用户授权重新编译）**：以 `BUILD_WITH_AQ=true` 在 `build/kout-arm64-aq`
+  完整重建（Image `build/kout-arm64-aq/arch/arm64/boot/Image`、vmlinux、System.map 时间戳
+  Dec18 18:57；含 compaction_capture/capture_control；pahole: task pid0x6F8/real_cred0x8A8/
+  cred0x8B0/pi_lock0x97C/capture_control0x9E0，mm total_vm0xC8/owner0x328；System.map
+  rt_sched_class=0xffffff80095cdca0、init_cred=0xffffff800a4031a0、random_table=0xffffff800a66e1a8、
+  empty_zero_page=0xffffff800a803000、hkip_gid=0xffffff800aa0a000、hkip_uid=0xffffff800aa0b000）。
+  用适配 AQ 布局常量的当前 R6 二进制+initrd 在 AQ 内核运行：`work/logs/aq-r6-d200.log` SUCCESS
+  （r6-post guard=ok、probe rc=0、capture valid=1、HKIP PASS、B marker stage1），说明 AQ/proactive
+  编译路径本身可启动并跑通 R6；设备 R6 panic 仍需后台噪声解释。
+- **R7 实施（GL_R7_TPL_CAPTURE，保留 R6 宏）**：
+  * `gl_build_obj_template`（glstage.c/h）：复用 compact tpl（0xA00）仅复制到 payload offset0，
+    payload=3776B，assert 0xA00<=3776==0xEC0；device/QEMU 三目标加 `-DGL_R7_TPL_CAPTURE=1`。
+  * `ghostlock.c`：r6_cap 改 SOCK_DGRAM；step10 seed release 前移到 final confirm 前；
+    baseline 要求 A>=floor+256+2048+64、dma4k ns/no/f4k 与 final confirm 相等、geometry
+    4096/8/8 & 896/36/8、skbuff_free>=2560、cap sndbuf>=16MiB/capacity>=2048；final confirm
+    后查 r6_cache_free(dma4k)==0；close 后直接进入 `r7_tpl_capture_loop`（循环迭代0即首条
+    send）：Case A 新 order3 dma4k slab `(ns+1,no+8,df0)` + 7条补齐，Case B `(1,1,df1)` 终止，
+    groups==0 abort，循环每 group 用缓存 fd 查 zone hh==0/A>=floor+256/CPU2；post 实测
+    `skbuff_delta/dma4k_delta/f4k_delta/tpl_groups/tpl_msgs`，要求 mm guard、skbuff ns/no 不变、
+    dma4k=(G+1,8G+1)、f4k_delta=1、hh/A；`capture_r6_dgram_peek` 用逐条 SO_PEEK_OFF=k*3776 +
+    MSG_PEEK 3776 扫描队列，在 payload+0x150 找 slide，不消费/不 close；日志
+    `[capture] r6 stream: mode=dgram_tpl msgs=... scan_idx=... valid=...`。
+  * 实施中发现 final confirm 的 order0 fallback 分配可触发 PCP refill 使 baseline pcp0 可
+    >high-2（TPL_MULTI QEMU pcp0=199/high186），故 R7 baseline 移除 pcp0<=high-2 门（保留
+    pcp_batch>8、仅记录 pcp），原 PCPHIGH forced 测试退役；该修订记入计划 §8。
+  * QEMU-only TPL_MULTI hook：step0 创建2条 48832B dgram（order3 frag），final confirm 后、
+    baseline 前释放；QEMU 日志 groups=3/msgs=25、dma4k_delta=(4,25)、f4k_delta=1、scan_idx=7、
+    valid=1、marker PASS、0 panic。
+  * 最终构建：device `ghostlock-dev-unix-null` `488646c9f8823de83fbca5f5dfa9d326823aaa035122e9332a343feb1a412bd0`；
+    scap-null `68995b0c012d7d767c78d6280bab732252f7ea20a09e4b9cb19b1827a6bbcd78`；
+    scap-null-d200 `dc2047efd7cf5cee4843ee619f9317918317f4d1dc3d4a0bbd961a7f66eb61c1`；
+    initramfs-v14 `1a490c2c913d703a64b09387e8c9fd999a4a2ea916e3f3c4997bb8abfb27b182`；
+    initramfs-v14-d200 `bb36ce4891337682550bbc77954a0dc3bf31614620ce8dde4306b06652210f99`。
+  * QEMU 基础：`r7-qemu-basic1.log`（临时 initrd）SUCCESS groups1/msgs9 scan_idx7 valid1 0panic；
+    `v14-r7-multi.log` (TPL_MULTI) SUCCESS groups3/msgs25 scan_idx7；`v14-r7-final-d200.log`
+    SUCCESS groups1/msgs9 scan_idx0 guard=ok marker PASS；`v14-r7-final-r1.log` SUCCESS groups1/msgs9
+    scan_idx5 marker PASS；`v14-r7-forced-H.log` 预期 ABORT-CAPTURE-PREP `R7 tpl no order3 slab
+    captured (groups=0 msgs=1)`、0 panic；`v14-r7-ambig.log` 结果见下。
