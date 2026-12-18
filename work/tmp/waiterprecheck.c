@@ -171,6 +171,21 @@ static void *spin_thread(void *arg)
 	return NULL;
 }
 
+static int affinity_exact_singleton(int tid, int cpu)
+{
+	cpu_set_t one, back;
+	CPU_ZERO(&one);
+	CPU_ZERO(&back);
+	CPU_SET(cpu, &one);
+	if (sched_setaffinity(tid, sizeof(one), &one) != 0)
+		return -1;
+	if (syscall(SYS_sched_getaffinity, tid, sizeof(back), &back) < 0)
+		return -1;
+	if (CPU_COUNT(&back) != 1 || !CPU_ISSET(cpu, &back))
+		return -1;
+	return 0;
+}
+
 int main(void)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -188,6 +203,7 @@ int main(void)
 	}
 
 	cpu_set_t orig;
+	CPU_ZERO(&orig);
 	if (sched_getaffinity(0, sizeof(orig), &orig) != 0) {
 		printf("WAITERPRECHECK ok=0 reason=sched_getaffinity_orig errno=%d\n", errno);
 		return 1;
@@ -209,26 +225,21 @@ int main(void)
 		printf("WAITERPRECHECK ok=0 reason=pin_main_cpu%d errno=%d\n", main_cpu, errno);
 		return 1;
 	}
-	if (sched_getcpu() != main_cpu) {
-		printf("WAITERPRECHECK ok=0 reason=main_cpu_readback want=%d got=%d\n",
-		       main_cpu, sched_getcpu());
+	if (sched_getcpu() != main_cpu || affinity_exact_singleton(0, main_cpu) != 0) {
+		cpu_set_t dbg;
+		CPU_ZERO(&dbg);
+		long dr = syscall(SYS_sched_getaffinity, 0, sizeof(dbg), &dbg);
+		int de = errno;
+		char bits[256]; int bp = 0;
+		for (int c = 0; c < 32 && bp < (int)sizeof(bits) - 8; c++)
+			if (CPU_ISSET(c, &dbg))
+				bp += snprintf(bits + bp, sizeof(bits) - (size_t)bp, "%d,", c);
+		bits[bp] = 0;
+		printf("WAITERPRECHECK ok=0 reason=main_cpu_readback want=%d got=%d dr=%ld de=%d count=%d bits=%s\n",
+		       main_cpu, sched_getcpu(), dr, de, CPU_COUNT(&dbg), bits);
 		return 1;
 	}
 	int waiter_cpu = -1, park_cpu = -1;
-	for (int c = CPU_SETSIZE - 1; c >= 0; --c) {
-		if (c == main_cpu || !CPU_ISSET(c, &orig))
-			continue;
-		if (waiter_cpu < 0)
-			waiter_cpu = c;
-		else if (park_cpu < 0) {
-			park_cpu = c;
-			break;
-		}
-	}
-	if (waiter_cpu < 0 || park_cpu < 0) {
-		printf("WAITERPRECHECK ok=0 reason=select_cpu_failed\n");
-		return 1;
-	}
 
 	/* --- sleeping sibling: status/affinity/nice/policy/counters --- */
 	pthread_t sl;
@@ -265,16 +276,27 @@ int main(void)
 	}
 	unsigned long long sl_vol0 = st.vol, sl_nv0 = st.nv;
 
-	cpu_set_t wone, wback;
-	CPU_ZERO(&wone);
-	CPU_SET(waiter_cpu, &wone);
-	if (sched_setaffinity(sl_tid, sizeof(wone), &wone) != 0 ||
-	    sched_getaffinity(sl_tid, sizeof(wback), &wback) != 0 ||
-	    CPU_COUNT(&wback) != 1 || !CPU_ISSET(waiter_cpu, &wback)) {
-		printf("WAITERPRECHECK ok=0 reason=sibling_affinity waiter_cpu=%d errno=%d count=%d\n",
-		       waiter_cpu, errno, CPU_COUNT(&wback));
+	/* Select two exact-singleton CPUs (skip core_ctl-expanded 6/7). */
+	for (int c = CPU_SETSIZE - 1; c >= 0; --c) {
+		if (c == main_cpu || !CPU_ISSET(c, &orig))
+			continue;
+		if (affinity_exact_singleton(sl_tid, c) != 0)
+			continue;
+		if (waiter_cpu < 0)
+			waiter_cpu = c;
+		else {
+			park_cpu = c;
+			break;
+		}
+	}
+	if (waiter_cpu < 0 || park_cpu < 0 ||
+	    affinity_exact_singleton(sl_tid, waiter_cpu) != 0) {
+		printf("WAITERPRECHECK ok=0 reason=select_exact_singleton_cpus main_cpu=%d waiter=%d park=%d\n",
+		       main_cpu, waiter_cpu, park_cpu);
 		return 1;
 	}
+	printf("WAITERPRECHECK affinity_sel: main_cpu=%d main_mask=exact waiter_cpu=%d park_cpu=%d waiter_mask=exact park_mask=exact\n",
+	       main_cpu, waiter_cpu, park_cpu);
 	if (setpriority(PRIO_PROCESS, (id_t)sl_tid, -20) != 0) {
 		printf("WAITERPRECHECK ok=0 reason=setpriority_-20 errno=%d\n", errno);
 		return 1;
@@ -332,6 +354,22 @@ int main(void)
 		printf("WAITERPRECHECK ok=0 reason=spin_thread_start (cpu=%d)\n", rs_cpu);
 		return 1;
 	}
+	if (affinity_exact_singleton(rs_tid, rs_cpu) != 0) {
+		cpu_set_t dbg; CPU_ZERO(&dbg);
+		long dr = syscall(SYS_sched_getaffinity, rs_tid, sizeof(dbg), &dbg);
+		int de = errno;
+		char bits[256]; int bp = 0;
+		for (int c = 0; c < 32 && bp < (int)sizeof(bits) - 8; c++)
+			if (CPU_ISSET(c, &dbg))
+				bp += snprintf(bits + bp, sizeof(bits) - (size_t)bp, "%d,", c);
+		bits[bp] = 0;
+		cpu_set_t one2; CPU_ZERO(&one2); CPU_SET(rs_cpu, &one2);
+		errno = 0; int sr2 = sched_setaffinity(rs_tid, sizeof(one2), &one2);
+		int se2 = errno;
+		printf("WAITERPRECHECK ok=0 reason=spin_affinity cpu=%d tid=%d sr2=%d se2=%d dr=%ld de=%d count=%d bits=%s\n",
+		       rs_cpu, rs_tid, sr2, se2, dr, de, CPU_COUNT(&dbg), bits);
+		return 1;
+	}
 	struct sched_attr r0, r1;
 	if (get_attr(rs_tid, &r0) != 0) {
 		printf("WAITERPRECHECK ok=0 reason=spin_getattr errno=%d\n", errno);
@@ -367,7 +405,7 @@ int main(void)
 	printf("WAITERPRECHECK ok=1 rlimit_nice=%llu/%llu cpus=%d main_cpu=%d "
 	       "waiter_cpu=%d park_cpu=%d sleep_policy=%u->%u->%u sleep_nice=-20 "
 	       "running_policy=%u->%u->%u status=stateS,sig0,pending0,pread,seek "
-	       "affinity=ok\n",
+	       "affinity=ok masks=main:exact,waiter:exact,park:exact\n",
 	       nice_cur, nice_max, ncpu, main_cpu, waiter_cpu, park_cpu,
 	       p0, p1, p0, rp0, rp1, rp0);
 	return 0;

@@ -16,8 +16,8 @@ import subprocess
 import sys
 
 SERIAL = "HJS5T18A24021273"
-EXPECTED_GL_SHA = "d4a8f7a6471ae7f06687fc11a7555e065ad565ea83e7eca9f23fa72c4c1e78d0"
-EXPECTED_WAITERPRECHECK_SHA = "aecff246ce88fb4ebd794fbd02ef0093075e9be8a2b767835c9cf67e10a6f26c"
+EXPECTED_GL_SHA = "b88910f0b38ea17271c29dc804e7286d2dbe4403fb80be976f0b26be539cc938"
+EXPECTED_WAITERPRECHECK_SHA = "383b4c4630ba5a4785ee1ea3cdfbdb9390aced389f0f2f47e77199d88c60a33f"
 EXPECTED_R6FILL_SHA = "864af88668094a40d3162f9b1ca3472bbd832b295d693b07a83dba715ad220d7"
 
 
@@ -444,6 +444,19 @@ getprop persist.sys.boot.reason.history 2>&1
         if not re.search(r"WAITERPRECHECK running: cpu=\d+ "
                          r"policy=\d+->\d+->\d+ nice=0 remote_ok=1", wlog):
             fails.append("waiterprecheck running-spinner line missing or bad")
+        am = re.search(r"WAITERPRECHECK affinity_sel: main_cpu=(\d+) "
+                       r"main_mask=exact waiter_cpu=(\d+) park_cpu=(\d+) "
+                       r"waiter_mask=exact park_mask=exact", wlog)
+        if not am:
+            fails.append("waiterprecheck affinity_sel exact-singleton line missing/bad "
+                         "(core_ctl 6/7 expansion not escaped?)")
+        else:
+            print(f"[precheck] waiterprecheck affinity_sel: main={am.group(1)} "
+                  f"waiter={am.group(2)} park={am.group(3)} masks=exact")
+            if wm and tuple(int(x) for x in (am.group(1), am.group(2), am.group(3))) != (mc, wc, pc):
+                fails.append(f"waiterprecheck affinity_sel CPUs {am.groups()} != summary {(mc,wc,pc)}")
+        if "masks=main:exact,waiter:exact,park:exact" not in wlog:
+            fails.append("waiterprecheck masks=...exact summary token missing")
     m = re.search(r"WAITER_SHA\n(.*?)WAITER_SHA_END", out, re.S)
     if m:
         sm = re.search(r"\b([0-9a-f]{64})\b", m.group(1))

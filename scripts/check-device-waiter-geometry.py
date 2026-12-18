@@ -205,6 +205,29 @@ ok("source_setsched_same_nice_static_prio",
    "p->static_prio = NICE_TO_PRIO(attr->sched_nice);" in core and
    "p->prio = normal_prio(p);" in core, "core.c")
 
+# ---- device core_ctl_spread_affinity widening (rev5 discovery) ----
+glc = (ROOT / "exploit/src/glstage.c").read_text()
+ok("core_ctl_spread_affinity_sym",
+   ksyms.get("core_ctl_spread_affinity") == 0xFFFFFF800A2F5444,
+   str(ksyms.get("core_ctl_spread_affinity")))
+i_sa = disasm_bin(0xFFFFFF80081E3188, 0xFFFFFF80081E38BC)
+insn(i_sa, 0xFFFFFF80081E3600, "bl 0xffffff800822ec08",
+     "sched_setaffinity.cfi calls core_ctl_spread_affinity.cfi at 0x81e3600")
+cfg = (ROOT / "work/dev/device-info/config.txt")
+cfg_txt = cfg.read_text(errors="replace") if cfg.exists() else ""
+ok("device_config_core_ctl",
+   "CONFIG_CORE_CTRL=y" in cfg_txt and "CONFIG_CPU_ISOLATION_OPT=y" in cfg_txt,
+   "config.txt")
+cctl = ROOT / "build/Code_Opensource/kernel/kernel/sched/core_ctl.c"
+cctl_txt = cctl.read_text() if cctl.exists() else ""
+ok("core_ctl_spread_logic",
+   "cpumask_subset(allowed_mask, &cluster->cpu_mask)" in cctl_txt and
+   "cpumask_or(allowed_mask, allowed_mask, &cluster->cpu_mask);" in cctl_txt and
+   "if (capable(CAP_SYS_ADMIN))" in cctl_txt, "core_ctl.c")
+ok("glstage_exact_singleton_selection",
+   "gl_affinity_exact_singleton" in glc and "gl_pick_exact_cpus" in glc and
+   "CPU_COUNT(&back) != 1" in glc, "glstage.c")
+
 # ---- compact template pair owner invariant + 7 unique pairs ----
 hdr = (ROOT / "exploit/include/glstage.h").read_text()
 glc = (ROOT / "exploit/src/glstage.c").read_text()
