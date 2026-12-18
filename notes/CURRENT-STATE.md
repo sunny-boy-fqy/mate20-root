@@ -461,3 +461,19 @@ task 指针、实测 `owner(+0x18)` 恒为 0 ⇒ 没有路径写 task 指针 ⇒
   （walk-on-stale 残余/设备 capture 差异待定）；按约束不自动重试、不改代码，先结合
   `notes/2026-12-18-R5-review.md`（用户提示的独立 R5 审查发现）做根因分析；任何新
   修复/计划须经两名独立审查员 ACCEPT 后才能再上真机。
+- **真机 R7 执行与 panic（2026-12-18，启动前 boot_id `2ed90273-a709-4c65-9afa-a1e700f91ff0`）**：
+  * 预检 PASS（`work/tmp/r7-precheck-final.out`）：gl `488646c9…`/r6fill `864af886…`/
+    dgram SO_PEEK_OFF streamtest PASS；r6fill+memhold 塑形 free159442 cma0 hh0。
+  * host 日志 `work/logs/dev-v8-full-r7.log`（11956B，sha `85c1ae15…`）：
+    Ksnitch base `0xffffffd940000000`，S=`0xffffffda5fa70000`，`r6-post guard=ok`
+    （mm 82/2952/2730→81/2916/2729、skbuff Δ(0,0)、dma4k Δ(2,9)、f4k Δ1、
+    tpl_groups=1 tpl_msgs=9、pcp336→336、hh0→0、A=23444、free23450→23450）。
+  * 进入首轮 walk：`carrier landed on tid 15750; triggering walk` 后 host capture
+    `+213.926s` EOF，无 sched_setattr/readback/capture/marker；**再次 walk 立即 panic**。
+  * 重启后取证：新 boot_id `e0704b29-34ae-469c-9a36-086036a6902d`，uptime35.98s，
+    `sys.boot.reason=kernel_panic,fatal_exception`，`sys.resettype=abnormal:AP_S_PANIC`，
+    history `kernel_panic,fatal_exception,1797594202`；无 marker/proof，无 gl/memhold/r6fill；
+    `/data/local/tmp/gl` sha 仍 `488646c9…`；设备 log 6420B 非全零 pull 至
+    `work/tmp/devpull/full-v8-r7.devicefile`。
+  * 下一步：停止重试；先分析 R6/R7 共同首轮 walk panic 根因（S 页物理归属残余 vs 设备
+    运行时/几何差异），任何新修复需两名独立审查 ACCEPT，再上真机。

@@ -2575,3 +2575,40 @@ buddy 合并/被偷走风险（guard-ok 首写 panic 统计为 0/10，但未证�
   ISOLATE 不可达、S 被拆低阶、AQ/后台夺 S、r6fill/memhold zram/swap 无运行期监控、PCP 仅诊断）
   可能引起 walk-on-stale panic/重启；知悉 R7 上 5 次压力/scale/lowmem/glnoise 未重跑（R6 旧二进制
   已通过）。后续按 RUNBOOK-R7 执行一次性真机 R7；成功即停，ABORT/panic 停止记录分析、不自动重试。
+- **真机 R7 执行（2026-12-18，启动前 boot_id `2ed90273-a709-4c65-9afa-a1e700f91ff0`）**：
+  * 预检：`work/tmp/r7-precheck-final.out` RESULT=PASS（gl sha `488646c9…`、r6fill sha
+    `864af886…`、dgram SO_PEEK_OFF streamtest 全 PASS）；r6fill prehold target370000
+    (`free=369992 held=82164`)，memhold target160000 (`free=159967 held=209586`)；运行前
+    `free=159442 cma=0 hh0=0`。
+  * host 日志（`work/logs/dev-v8-full-r7.log`，sha256
+    `85c1ae155be8d72ed035a027f84444a2026498e062def453078c948b3d5c874f`，11956B）：
+    Ksnitch base `0xffffffd940000000`（102/252 bases；第一 mm `0xffffffda5fa76200`
+    15/15 约束、第二 mm `0xffffffda6ad3e900` 20/20 约束）；`r6 compact page
+    S=0xffffffda5fa70000 task=0xffffffda5fa70000 pair10=0xffffffda5fa70660`；
+    `r6-prep free=95418 cma=5 hh=0 A=95413 hh0=0`；`r6-prewarm target=71174 N=85438
+    keep=10680 freed=74758 skbuff_free=74725`；`r6-drain sent=53536 A=23318 F4k=16
+    skbuff_free=21218`；phase2a `fallback_slabs=17 conf_pages=1 A_conf0=23432`；final
+    `fallback_slabs=18 conf_pages=1 A_conf0=23432 seeded=8`；params `F_init=112890
+    F_after=95418 A_post=76882 pad=256 dummy=376 seed=8 reset_kills=16 reset_drop=14
+    D=21 per_sock_cap=3268 maxmsgs=62766 drain_msgs=53546 seed_dma_free=6 seed_f4k=17`。
+  * **`r6-post` 确定性门全部通过**：`mm=82/2952/2730->81/2916/2729 skbuff_delta=(0,0)
+    dma4k_delta=(2,9) f4k_delta=1 tpl_groups=1 tpl_msgs=9 pcp0=336->pcp1=336 hh=0->0
+    A=23444 free=23450->23450 guard=ok`。
+  * 进入 GhostLock：`probe stat(7613) ... mm_b=0xffffffda6ad3e900
+    S=0xffffffda5fa70000 start_stack(before)=0x2189000`；`W LOCK_PI(inner)=0`、
+    `O LOCK_PI(target)=0`、`CMP_REQUEUE_PI=-1 errno=35`、`W WAIT_REQUEUE_PI=-1 e=110`、
+    `carrier landed on tid 15750; triggering walk`；host capture 在 `+213.926s` EOF
+    （bytes=8404 lines=137），**无 `sched_setattr`、无 `[capture] r6 stream:
+    mode=dgram_tpl`（readback 在首轮 probe walk 之后）、无 probe write rc、无 HKIP/marker**。
+  * 设备重启后（约34s 重新枚举 USB）取证：新 boot_id
+    `e0704b29-34ae-469c-9a36-086036a6902d`，uptime35.98s；
+    `sys.boot.reason=kernel_panic,fatal_exception`，`sys.resettype=abnormal:AP_S_PANIC`，
+    `persist.sys.boot.reason.history` 首项 `kernel_panic,fatal_exception,1797594202`、
+    前项 `reboot,adb,1797593622`；无 `.gl-boot-once`/proof 残留；无 memhold/r6fill/gl
+    残留进程；`/data/local/tmp/gl` sha 仍 `488646c9…`；设备 `gl-full-r6.log` 6420B
+    （非全零）已 pull 到 `work/tmp/devpull/full-v8-r7.devicefile`（sha256
+    `aaa25238865a3ee7fc957344756147652244754822247d503dd2f3b2686716af`）。
+  * 初步判读：R7 新 dma4k 模板捕获与 post 计数门（含 tpl_groups=1/msgs=9/f4kΔ=1）通过，
+    但仍首轮 walk panic；与 R6 共同点是都在 `sched_setattr` walk 入口崩溃且未返回。
+    需在 R7-R1..R4 残余（S 页物理归属仍未直接证明/可能被后台或低阶替换）与设备
+    walk 几何/运行时差异之间做进一步静态/动态区分；按约束停止，不盲目重试。

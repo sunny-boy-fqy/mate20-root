@@ -238,3 +238,20 @@ capture；记录证据、更新 EVIDENCE/CURRENT-STATE/handoff；每节点先 co
 - 任何新方案/修复必须先经独立审查（两名审查员 ACCEPT）才能实施/上真机。
 - 重建：`make -C exploit build/ghostlock-dev-unix-null`；QEMU 用
   `scripts/run-v14-qemu.sh`（顺序，勿并发）。更新 sha 后先审查再上真机。
+
+## 7. 执行结果记录（2026-12-18）
+
+- 本次真机 R7 预检 PASS（`work/tmp/r7-precheck-final.out`，gl `488646c9…`）。
+- host 日志 `work/logs/dev-v8-full-r7.log`：`r6-post ... dma4k_delta=(2,9)
+  f4k_delta=1 tpl_groups=1 tpl_msgs=9 pcp0=336->pcp1=336 hh=0->0 A=23444
+  free=23450->23450 guard=ok`。
+- 随后进入首轮 walk：`carrier landed on tid 15750; triggering walk`，host capture
+  在 `+213.926s` EOF，无 sched_setattr、无 `r6 stream: mode=dgram_tpl`、无 probe
+  write rc、无 HKIP-PID0-VERIFY/marker。
+- 设备重启：新 boot_id `e0704b29-34ae-469c-9a36-086036a6902d`，uptime35.98s，
+  `sys.boot.reason=kernel_panic,fatal_exception`，
+  `sys.resettype=abnormal:AP_S_PANIC`，history 首项
+  `kernel_panic,fatal_exception,1797594202`；无残留 marker/proof/进程；设备日志
+  6420B pull 到 `work/tmp/devpull/full-v8-r7.devicefile`。
+- 结论：R7 仍首轮 walk panic；**停止，不自动重试**。先根因分析，再经两名独立审查
+  ACCEPT 后才可设计下一次真机执行。
