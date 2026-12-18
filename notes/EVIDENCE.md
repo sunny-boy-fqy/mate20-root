@@ -2507,3 +2507,14 @@ buddy 合并/被偷走风险（guard-ok 首写 panic 统计为 0/10，但未证�
     F4k>0）全部通过，仍发生在首轮 post-send walk 的 kernel panic，说明设备上 S-page
     capture/identity 残余已实际触发（walk-on-stale），或设备 stream layout/背景
     order3 行为与 QEMU 存在差异；需独立分析并出新的经审查方案，禁止盲目重试。
+- **对照用户提供的独立 R5 审查（`notes/2026-12-18-R5-review.md`，2026-12-18，待入库）**：
+  * 审查静态核对设备 Image-hma：futex waiter depth 0x1f0、mcast carrier depth 0x248、
+    task/waiter/CFI/HW_FUTEX_PI 字段几何全部吻合，因此 R5 panic 更可能是**页归属
+    miss** 而非 walk 几何错误；并指出旧 32448B 报文是 order2 frag、设备
+    skbuff_head_cache 长期 0 空闲、guard 不证明 S 被 payload 捕获；建议确定性捕获用
+    48832B（直接 order-3 frag）/预热 skbuff/close 前 prime 清空 free_area[3]。
+  * R6 已按 rev5.4 引入 36544B stream（head 3776+frag32768 order3）、one-shot skbuff
+    prewarm、排空确认、PCP/slabinfo/mm 精确后检查，但本次真机 r6-post 全部通过后仍在
+    首轮 post-send walk panic，表明**残余 S-page miss/设备背景行为（或设备 capture
+    差异）实际触发**；后续需结合该审阅建议设计更保守的可验证捕获/QEMU+Image-hma
+    动态验证，并重新经两名独立审查员 ACCEPT 后才能再次上真机（当前停止重试）。
