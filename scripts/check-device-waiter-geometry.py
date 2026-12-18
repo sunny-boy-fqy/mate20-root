@@ -213,6 +213,8 @@ ok("core_ctl_spread_affinity_sym",
 i_sa = disasm_bin(0xFFFFFF80081E3188, 0xFFFFFF80081E38BC)
 insn(i_sa, 0xFFFFFF80081E3600, "bl 0xffffff800822ec08",
      "sched_setaffinity.cfi calls core_ctl_spread_affinity.cfi at 0x81e3600")
+insn(i_sa, 0xFFFFFF80081E3640, "bl 0xffffff800822ec08",
+     "sched_setaffinity.cfi calls core_ctl_spread_affinity.cfi at 0x81e3640")
 cfg = (ROOT / "work/dev/device-info/config.txt")
 cfg_txt = cfg.read_text(errors="replace") if cfg.exists() else ""
 ok("device_config_core_ctl",
