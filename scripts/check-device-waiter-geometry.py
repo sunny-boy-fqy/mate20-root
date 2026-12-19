@@ -291,6 +291,89 @@ if devbin.exists():
 else:
     ok("device_binary_no_test_hooks", False, f"missing {devbin}")
 
+# ---- R9 supervisor (same-boot safe relaunch) invariants ----
+r9_ok = True
+if dev_rule:
+    ok("r9_device_makefile_supervisor",
+       "-DGL_R9_SUPERVISOR" in dev_txt and
+       "-DGL_DEVICE_CLEANUP" in dev_txt, "device target")
+    ok("r9_device_makefile_no_test_retry",
+       "GL_R9_TEST_RETRY" not in dev_txt and "GL_R9_TEST_ABORT" not in dev_txt and
+       "GL_R9_TEST_NONRETRY" not in dev_txt and
+       "GL_R9_TEST_SETPGIDFAIL" not in dev_txt, "device target")
+scap_rule = re.search(r"\$\(OUT\)/ghostlock-scap-null:.*?(?:\n\n|\Z)", mk, re.S)
+ok("r9_qemu_scap_null_no_supervisor",
+   bool(scap_rule) and "GL_R9_SUPERVISOR" not in scap_rule.group(0),
+   "QEMU ghostlock-scap-null must not define GL_R9_SUPERVISOR so R8 path is unchanged")
+ok("r9_compile_guard_device_tests",
+   "GL_R9_TEST_* hooks are forbidden in device builds" in gh, "ghostlock.c")
+def _line_of(text, needle):
+    for i, line in enumerate(text.splitlines(), 1):
+        if needle in line:
+            return i
+    return None
+
+gl_entered_store = _line_of(glc, "__atomic_store_n(&g_glstage_entered, 1")
+gl_first_thread = _line_of(glc, "pthread_create(&")
+gl_cmp_store = _line_of(glc, "__atomic_store_n(&g_cmp_started, 1")
+gl_cmp_call = _line_of(glc, "fx(&g_park[slot], FUTEX_CMP_REQUEUE_PI")
+ok("r9_two_phase_flags_in_glstage",
+   gl_entered_store is not None and gl_first_thread is not None and
+   gl_cmp_store is not None and gl_cmp_call is not None and
+   gl_entered_store < gl_first_thread and
+   gl_cmp_store < gl_cmp_call and
+   gl_entered_store < gl_cmp_store,
+   f"entered_store={gl_entered_store} first_thread={gl_first_thread} "
+   f"cmp_store={gl_cmp_store} cmp_call={gl_cmp_call}")
+# device-effective pre-walk goto origins must precede the first device gl_write
+probe_line = None
+for i, line in enumerate(gh.splitlines(), 1):
+    if "gl_write(s1_pair(GL_PAIR_PROBE)" in line:
+        probe_line = i
+        break
+gotos = [i for i, line in enumerate(gh.splitlines(), 1) if "goto fail_" in line]
+ok("r9_goto_fail_pre_probe",
+   probe_line is not None and gotos and max(gotos) < probe_line,
+   f"probe={probe_line} max_goto={max(gotos) if gotos else None} n={len(gotos)}")
+ok("r9_retry_sites_pre_probe",
+   probe_line is not None and
+   all(i < probe_line for i, line in enumerate(gh.splitlines(), 1)
+       if ("r9_retry_exit(" in line or "r9_retry_code(" in line) and
+       "static" not in line and "#define" not in line and
+       "return r9_retry_code(1);" not in line),
+   "direct r9_retry_* sites precede the probe gl_write; the three "
+   "fail-label tail returns are reachable only via the pre-probe gotos")
+label_tail = [i for i, line in enumerate(gh.splitlines(), 1)
+              if "return r9_retry_code(1);" in line]
+ok("r9_label_tail_returns",
+   len(label_tail) == 7 and
+   sum(1 for i in label_tail if i > probe_line) == 3 and
+   sum(1 for i in label_tail if i < probe_line) == 4,
+   f"lines={label_tail} (4 early returns + 3 fail-label tails)")
+ok("r9_pause_site_count_25",
+   gh.count("pause();") == 25,
+   f"R8 24 pause sites + 1 r9_retry_code WALK-STARTED-ABORT park = 25; "
+   f"count={gh.count('pause();')}")
+ok("r9_supervisor_nice_restore_subreaper",
+   "setpriority(PRIO_PROCESS, 0, saved_nice)" in gh and
+   "PR_SET_CHILD_SUBREAPER" in gh and
+   "PDEATHSIG re-arm" in gh,
+   "attempt restores pre-supervisor nice; subreaper reaps orphans; "
+   "PDEATHSIG re-armed after cred drop")
+ok("r9_normal_return_not_converted",
+   "return r9_retry_code(0)" not in gh and
+   "return burst_sends == SPRAY_SOCKS ? 0 : 1;" in gh, "9403-equivalent")
+if devbin.exists():
+    data = devbin.read_bytes()
+    r9_needed = [b"[r9] supervisor", b"[r9] attempt", b"[r9] heartbeat"]
+    r9_missing = [b.decode() for b in r9_needed if b not in data]
+    r9_banned = [b"R9-TEST-RETRY", b"R9-TEST-ABORT", b"R9-TEST-NONRETRY",
+                 b"R9-TEST-SETPGIDFAIL", b"GL_R9_TEST_RETRY", b"GL_R9_TEST_ABORT",
+                 b"GL_R9_TEST_NONRETRY", b"GL_R9_TEST_SETPGIDFAIL"]
+    r9_found = [b.decode() for b in r9_banned if b in data]
+    ok("r9_device_binary_markers", not r9_missing, f"missing={r9_missing}")
+    ok("r9_device_binary_no_r9_test_hooks", not r9_found, f"found={r9_found}")
+
 print("\nRESULT:", "PASS" if not fails else "FAIL")
 for f in fails:
     print("  FAIL:", f)

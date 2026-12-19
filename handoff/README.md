@@ -1,7 +1,7 @@
 # Handoff：HMA-AL00 真机 GhostLock（当前状态 2026-12-19）
 
 > 本文件是给接手者的入口。先读本文件，再按需读 `handoff/PROGRESS.md`（R1 过程记录）、
-> `handoff/FILES-AND-REVIEW.md`（文件与审查状态）、`handoff/RUNBOOK-R8.md`（当前执行手册）。
+> `handoff/FILES-AND-REVIEW.md`（文件与审查状态）、`handoff/RUNBOOK-R9.md`（当前执行手册）。
 > 项目根：`/home/fangqiyu/projects/mate20-root`。
 
 ## 0. 一句话现状（2026-12-19）

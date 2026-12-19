@@ -1,5 +1,8 @@
 # RUNBOOK：R8 真机执行（waiter-stack 覆盖修复 + core_ctl exact-singleton CPU 选择）
 
+> **状态（2026-12-19）**：历史手册（已执行并成功）。当前执行手册为 `RUNBOOK-R9.md`
+> （同 boot 安全重试 supervisor）；R9 未上真机前 R8 流程与二进制仍可作回滚。
+>
 > 前置（未满足任一不得启动 gl）：
 > 1. R8 方案 `work/diag/DEVICE-FIX-PLAN-R8.md` 经**两名独立审查员 ACCEPT**；实现
 >    （commits `0349977`/`b676770`/`3424438`/`c7517f3`）同样经复核，无 blocking。

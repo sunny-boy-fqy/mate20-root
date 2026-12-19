@@ -61,4 +61,4 @@ done
 if kill -0 "$QPID" 2>/dev/null; then kill -9 "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; fi
 echo "[*] status=$STATUS elapsed=$(( $(date +%s) - START ))s log=$LOG ($(wc -l <"$LOG") lines)"
 echo "--- markers ---"
-grep -aE "^\[(reclaim|gl|groom|capture|probe)\]|qemu-init\] gl(match|shape)|HKIP-PID0-VERIFY|B_PROOF_MARKER|write2/3|Kernel panic|ABORT-|BUG:|Heap|success-marker" "$LOG" | tail -80
+grep -aE "^\[(reclaim|gl|groom|capture|probe|r9)\]|qemu-init\] gl(match|shape)|HKIP-PID0-VERIFY|B_PROOF_MARKER|write2/3|Kernel panic|ABORT-|R9-TEST-|BUG:|Heap|success-marker" "$LOG" | tail -120

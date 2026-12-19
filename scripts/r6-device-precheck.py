@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 SERIAL = "HJS5T18A24021273"
-EXPECTED_GL_SHA = "b88910f0b38ea17271c29dc804e7286d2dbe4403fb80be976f0b26be539cc938"
+EXPECTED_GL_SHA = "c77b8ce23e4457faedf7a57cef5e438bc7e06893e7dd3d10eebbbd5e93c246e7"
 EXPECTED_WAITERPRECHECK_SHA = "383b4c4630ba5a4785ee1ea3cdfbdb9390aced389f0f2f47e77199d88c60a33f"
 EXPECTED_R6FILL_SHA = "864af88668094a40d3162f9b1ca3472bbd832b295d693b07a83dba715ad220d7"
 
@@ -514,7 +514,7 @@ getprop persist.sys.boot.reason.history 2>&1
         if not gsha:
             fails.append("gl sha256 unreadable")
         elif gsha.group(1) != EXPECTED_GL_SHA:
-            fails.append(f"gl sha mismatch: {gsha.group(1)} != R8 {EXPECTED_GL_SHA}")
+            fails.append(f"gl sha mismatch: {gsha.group(1)} != R9 {EXPECTED_GL_SHA}")
         else:
             print(f"[precheck] gl sha OK ({EXPECTED_GL_SHA})")
     else:

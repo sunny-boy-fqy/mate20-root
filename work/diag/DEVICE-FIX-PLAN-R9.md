@@ -1,12 +1,30 @@
-# 真机改进方案 R9（rev4）：同 boot 安全重试（safe relaunch）以提升成功率
+# 真机改进方案 R9（rev5）：同 boot 安全重试（safe relaunch）以提升成功率
 
-日期：2026-12-19（rev4：按审查 B 第二轮 B1–B6 + A 第二轮 B1–B7 全部修订）
-状态：**rev4；未修改 exploit 代码、未上真机、未 push。** 需两名审查员复核 ACCEPT 后才可实施。
+日期：2026-12-19（rev5：按审查 B 第四轮 B1/B2 + 非阻塞项修订）
+状态：**rev5；实现已按 rev5 修订，QEMU 门待重跑，未上真机、未 push。** 需两名审查员复核 ACCEPT。
 前置：R8（commit `0349977`/`b676770`/`3424438`/`c7517f3`，tag `r8-first-device-success`）
 于 2026-12-19 在 HMA-AL00 真机全链成功（一次，7 次 walk 均 `guard=ok`）。R9 不改 R8 的
 已验证路径（成功 run 行为不变；非 R9 构建编译输出不变）。
 
-## 0. rev4 变更（逐条）
+## 0. rev5 变更（逐条；在 rev4 基础上）
+
+| 来源 | 意见 | rev5 处理 |
+|---|---|---|
+| B4-B1 | supervisor `setpriority(+19)` 在 fork 前，attempt 继承 nice 19，改变 R8 已验证的调度优先级（groom/Ksnitch/1024 pile 线程全部 nice 19） | supervisor 在 raise 前 `getpriority` 保存 `saved_nice`（clamp -20..19）；attempt 子进程在 `getppid()` 校验后 `setpriority(PRIO_PROCESS, 0, saved_nice)` 恢复并打印 `[r9] attempt %d/%d child nice=%d`；`[r9] supervisor ... saved_nice=%d` 记录原值。设备 `RLIMIT_NICE=40` 允许恢复 |
+| B4-B2a | `GL_R9_TEST_ABORT` 在 dispatch 处触发，attempt 1 无任何子进程，killpg/ESRCH 清理未被真实检验 | abort hook 移到 burn groom 之后（`GL_R9_FIXED_GEOM` 的 burn 循环之后、`r6_early_init` 已执行、约 720 个 `fork_sleeper` 子进程已存在）：attempt 1 调用真实 `r6_abortf(5,"R9-TEST-ABORT",...)` → 42；QEMU checker 断言 `[r9] killpg-clean pid=... reaped>=1 gone=1`、无 `killpg-timeout`、attempt 2 成功 |
+| B4-B2b | `GL_R9_TEST_SETPGIDFAIL` 仅 `exit(43)`，未检验父端 `getpgid(pid)!=pid`/`setpgid-unverified` 分支与“绝不对未验证 pgid killpg” | 改为真实注入：`-r9pgfail` 构建下 attempt 1 子端跳过 `setpgid(0,0)`、父端跳过 `setpgid(pid,pid)` → `getpgid(pid)!=pid` → `setpgid-unverified` → 仅 `kill(pid,SIGKILL)`+`waitpid` → return 43；checker 断言 `setpgid-unverified` 一次、`exit=43 -> stop`、无 attempt 2 |
+| B4-B3 | 非 42 stop 路径注释与代码不符（group kill 说成 direct-pid） | 注释更正：pgid 已 `getpgid(pid)==pid` 验证，`-pid` 是 attempt 自己的组；supervisor 随即退出不轮询 |
+| B4-B4 | ESRCH 轮询依赖 init 回收孤儿 zombie | supervisor `prctl(PR_SET_CHILD_SUBREAPER,1)`（best effort，失败打 WARN）；attempt 42 退出并 reap 后，其后代被 reparent 到 supervisor；ESRCH 轮询每 50 ms 先 `waitpid(-1,NULL,WNOHANG)` 回收再 `kill(-pid,0)`；循环后再补一次 reap，避免 supervisor 的 zombie 残留。QEMU 下 PID 1 qemu-init 不 reap 未知孤儿，故 subreaper 同时使 QEMU 测试可证实清理完成 |
+| B4-非阻塞 1 | 42 路径可能有普通 pthread（occ_start，无 PI futex），“单线程”表述不准确 | §1.1/§2.1 措辞更正：正确不变量是“无 glstage W/O 线程、无 `FUTEX_CMP_REQUEUE_PI`、无 walk”，不是“无任何线程”；occ `cpu_occupier` 线程普通 `sched_yield/usleep`，exit_group 安全 |
+| B4-非阻塞 2 | 设备 uid 下降（若 creds 真变化）会清 `pdeath_signal` | uid 下降后（仍在 probe 前）重装 `PR_SET_PDEATHSIG=SIGKILL` 并复查 `getppid()==g_r9_sup_pid`；若 supervisor 已死则 `_exit(43)`（pre-walk 安全）。设备以 uid 2000 启动时 creds 不变，原本即保留 |
+| B4-非阻塞 5 | static checker 断言弱、pause 无分类断言 | checker 断言：`g_glstage_entered` store 行号 < 首个 `pthread_create(&`；`g_cmp_started` store 行号 < `fx(&g_park[slot], FUTEX_CMP_REQUEUE_PI`；`ghostlock.c` `pause();` 计数 == 25（R8 24 + R9 park）；nice 恢复/subreaper/PDEATHSIG re-arm 源码存在；device binary 禁串增加 `GL_R9_TEST_NONRETRY`/`GL_R9_TEST_SETPGIDFAIL` |
+| B4-非阻塞 6 | 编译守卫嵌套在 `#ifdef GL_R9_SUPERVISOR` 内 | `#if defined(GL_DEVICE_BUILD) && (GL_R9_TEST_*)` `#error` 移到顶层（不再嵌套） |
+| B4-非阻塞 7 | `GL_R9_BOARD_GATE=0` 也启用 | 改为 `strcmp(bg,"1")==0` 才启用 |
+| B4-非阻塞 8 | 基线日志早于最终源码 | 最终源码/二进制确定后重跑 `v14-r9-baseline`（R8 scap-null）与 `v14-r9-r8-nosuper` |
+| B4-非阻塞 9 | `_d.bin` 无关改动 | 已 `git checkout --` 还原，不纳入 R9 commit |
+| B4 非阻塞 3/4/10 | 注释/残余 | 注释已在 B3 修正；subreaper+reap 已在 B4 处理；`killpg-timeout` 仍为 diagnostic-only 残余（见 §3） |
+
+## 0.1 rev4 变更（历史，逐条）
 
 | 来源 | 意见 | rev4 处理 |
 |---|---|---|
@@ -24,7 +42,7 @@
 | B2-非阻塞 2 | 门控名混乱 | 统一：`g_r9_enabled`（attempt 子进程内设为 1；父端/`--no-supervisor`/未定义宏恒 0）；`g_r9_no_supervisor` 仅 argv/env 开关。删除 `g_r9_active` 提法 |
 | B2-非阻塞 3 | 子进程不重跑 sigprocmask | 更正：fork 在 4383 之后，子进程继承已屏蔽信号；不重复 sigprocmask |
 | B2-非阻塞 4 | getpgid 失败应杀 direct pid | 已并入 B4 处理 |
-| B2-非阻塞 5 | argc<3 检查在 dispatch 后 | dispatch 放在 `argc<3`（4404-4408）之后 |
+| B2-非阻塞 5 | argc<3 检查在 dispatch 后 | dispatch 放在 `argc<3` 检查之后（rev4 代码实施时行号为 4607 之后；实施后见 ghostlock.c 的 `GL_R9_SUPERVISOR` dispatch 块） |
 | B2-非阻塞 6 | 信号死亡返回原始 wait status | 用 `128+sig`（WIFSIGNALED） |
 | B2-非阻塞 7 | exit(3) 路径前有 mknod /dev/ashmem、/tmp/h 等副作用 | §1.3 注明：幂等、`/tmp` 文件（QEMU）或 `/dev/ashmem`（已有）无害；不改变安全结论 |
 | B2-非阻塞 9 | open_mem 挂起与目标矛盾 | §1 目标改为：可重试集合=所有返回 42 的路径（不含 10 处 pause 挂起）；R9-R3 明确 |
@@ -55,15 +73,19 @@ R9 目标：**同 boot 内对 pre-walk 安全失败自动重试（至多 3 次�
 - 42 路径没有任何 glstage 线程、没有 `FUTEX_CMP_REQUEUE_PI`、没有 walk：所有 42
   出口的 goto 源/直接调用都在首次 device `gl_write`（8540 probe）之前；并且
   `g_glstage_entered`（gl_write_common 入口）与 `g_cmp_started`（CMP 前）在运行时
-  双重断言，任何进入 glstage 的路径都不会返回 42。42 时 attempt 是单线程主线程，
-  `exit(42)` 虽走 exit_group 但无线程/futex，安全。
+  双重断言，任何进入 glstage 的路径都不会返回 42。42 时 attempt 没有 glstage W/O
+  线程、没有 CMP/PI futex；部分 pre-walk 42 路径在 `occ_start`（6201 附近）之后可能
+  仍有普通 `cpu_occupier` pthread（仅 sched_yield/usleep，无 PI 状态，随后 join），
+  `exit_group` 安全（R8 同一个 `exit(5)` 亦然）。正确不变量是“无 glstage 线程 +
+  无 CMP + 无 walk”，不是“无任何线程”。
 - CMP 是第一个可能被内核对 PI 树引用的点（glstage.c:942）。
 
 ### 1.2 R9 设计：supervisor + attempt 子进程
 
-- supervisor 位于 `main()` **`argc<3` 检查（4409）之后**，在 4383 `sigprocmask`、
-  glargs 解析、4400 `h` helper 分派、4389 `--s2`、4395 `--carrier-only`、gdb/offline
-  判定之后。排除条件（任一成立不进 supervisor，走 R8 原路径）：`argv[1]=="h"`
+- supervisor 位于 `main()` **`argc<3` 检查之后**（R8 树行号为 4419；rev4 实施后树中
+  该块在 4607–4610 之后），在 `sigprocmask`（R8 树 4383；实施后 4586）、glargs 解析、
+  `h` helper 分派（R8 树 4400；实施后 4603）、`--s2`（4389；4593）、`--carrier-only`
+  （4395；4599）、gdb/offline（4402–4403；4605–4606）判定之后。排除条件（任一成立不进 supervisor，走 R8 原路径）：`argv[1]=="h"`
   （已 return）、`GL_S2_MODE`/`--s2`、`GL_CARRIER_ONLY`/`--carrier-only`、gdb、
   offline、`--no-supervisor` 或 `GL_SUP=0`、未定义 `GL_R9_SUPERVISOR`。
 - supervisor 只做 fork/waitpid/kill/poll/printf；`setpriority(PRIO_PROCESS,0,19)`；
@@ -131,7 +153,7 @@ GL_FIXED_GEOM`（4796–4871）不编译进 device；5742 在 `#ifdef GL_R6_CAPT
 （9471/9510/9524）经这些 pre-8540 goto 可达。实施脚本断言：device 生效 goto 最大
 行号 < 8540。
 
-`pause()` 24 处（`grep -n "pause()" exploit/tools/ghostlock.c`）：
+`pause()` 24 处（R8 树；R9 新增 1 处 `r9_retry_code` 的 WALK-STARTED-ABORT park，共 25 处）：
 | 行 | 性质 | R9 |
 |---|---|---|
 | 819 | s2 child | 不变（s2 排除） |
@@ -149,8 +171,9 @@ GL_FIXED_GEOM`（4796–4871）不编译进 device；5742 在 `#ifdef GL_R6_CAPT
 | 8744 | S2_VERIFY_ONLY / 无 S2 | post-probe，不变 |
 | 8787 | boot-once REFUSE | post-probe，不变 |
 | 8811,8824,8842,9323 | write1 前紧急拒绝/slot 等 | post-probe，不变 |
+| (R9 新增) `r9_retry_code` WALK-STARTED-ABORT park | 写后 park | R9 新增；fail-closed，不重试；checker 断言 pause 总数 == 25 |
 
-（行号以当前树为准；checker 断言 24 处均有分类。）
+（行号以当前树为准；checker 断言 pause 总数 25 处（R8 24 + R9 park 1）。）
 
 ### 2.2 运行时双标志（CMP 边界 + glstage 入口）
 
@@ -172,7 +195,7 @@ int gl_cmp_started(void)      { return __atomic_load_n(&g_cmp_started, __ATOMIC_
 
 ### 2.3 supervisor 位置、dispatch 与伪码
 
-`main()` 在 4409（`argc<3` 检查之后）：
+`main()` 在 `argc<3` 检查之后（R8 树 4419；rev4 树 4610 之后）：
 ```c
 #ifdef GL_R9_SUPERVISOR
     if (!g_r9_no_supervisor && !g_s2_mode && !g_carrier_only_mode &&
@@ -186,25 +209,38 @@ int gl_cmp_started(void)      { return __atomic_load_n(&g_cmp_started, __ATOMIC_
 ```
 `#define R9_ATTEMPT_CONTINUE (-12345)`。父端永不返回该值。
 
-父端 `r9_supervisor_main` 伪码：
+父端 `r9_supervisor_main` 伪码（rev5）：
 ```c
 int sup = getpid();
+errno = 0;
+int saved_nice = getpriority(PRIO_PROCESS, 0);   /* restore in attempt */
+if (saved_nice == -1 && errno) saved_nice = 0;
+saved_nice = clamp(saved_nice, -20, 19);
+prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);       /* best effort */
 setpriority(PRIO_PROCESS, 0, 19);
 int max = r9_env_clamp("GL_R9_MAX_ATTEMPTS", 3, 1, 10);
 long backoff = r9_env_clamp("GL_R9_BACKOFF_MS", 1000, 0, 60000);
-printf("[r9] supervisor pid=%d pgid=%d max_attempts=%d\n", sup, getpgrp(), max);
+printf("[r9] supervisor pid=%d pgid=%d max_attempts=%d backoff_ms=%ld saved_nice=%d\n",
+       sup, getpgrp(), max, backoff, saved_nice);
 for (int n = 1; n <= max; n++) {
     pid_t pid = fork();
     if (pid == 0) {
-        if (setpgid(0, 0) != 0) _exit(43);
+        int skip_setpgid = 0;
+        /* GL_R9_TEST_SETPGIDFAIL (QEMU-only): if (n == 1) skip_setpgid = 1; */
+        if (!skip_setpgid && setpgid(0, 0) != 0) _exit(43);
         if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) != 0) _exit(43);
         if (getppid() != sup) _exit(43);
+        g_r9_sup_pid = sup;
+        if (setpriority(PRIO_PROCESS, 0, saved_nice) != 0)
+            printf("[r9] WARN: restore nice=%d failed errno=%d\n", saved_nice, errno);
+        printf("[r9] attempt %d/%d child nice=%d\n", n, saved_nice);
         char ab[16]; snprintf(ab, sizeof ab, "%d", n);
         setenv("GL_R9_ATTEMPT", ab, 1);
         g_r9_enabled = 1;
         return R9_ATTEMPT_CONTINUE;
     }
     if (pid < 0) { printf("[r9] fork-failed errno=%d\n", errno); return 1; }
+    /* GL_R9_TEST_SETPGIDFAIL (QEMU-only): skip parent setpgid when n == 1. */
     (void)setpgid(pid, pid);
     if (getpgid(pid) != pid) {
         printf("[r9] setpgid-unverified pid=%d errno=%d\n", pid, errno);
@@ -212,7 +248,7 @@ for (int n = 1; n <= max; n++) {
         return 43;                      /* never killpg */
     }
     printf("[r9] attempt %d/%d pid=%d pgid_ok=1\n", n, max, pid);
-    int st = 0; uint64_t last_hb = 0;
+    int st = 0; uint64_t last_hb = r9_mono_ms();
     for (;;) {
         pid_t r = waitpid(pid, &st, WNOHANG);
         if (r == pid) break;
@@ -223,32 +259,45 @@ for (int n = 1; n <= max; n++) {
     }
     int code = WIFEXITED(st) ? WEXITSTATUS(st)
              : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 1;
-    if (code != 42) { printf("[r9] attempt %d/%d exit=%d -> stop\n", n, max, code); return code; }
+    if (code != 42) {
+        printf("[r9] attempt %d/%d exit=%d -> stop\n", n, max, code);
+        kill(-pid, SIGKILL);            /* pgid verified above; never supervisor's */
+        return code;
+    }
     printf("[r9] attempt %d/%d exit=42 -> retry\n", n, max);
     kill(-pid, SIGKILL);
-    uint64_t t0 = r9_mono_ms(); int gone = 0;
+    uint64_t t0 = r9_mono_ms(); int gone = 0, reaped = 0;
     while (r9_mono_ms() - t0 < 10000) {
+        for (;;) { pid_t w = waitpid(-1, NULL, WNOHANG); if (w <= 0) break; reaped++; }
         if (kill(-pid, 0) != 0 && errno == ESRCH) { gone = 1; break; }
         usleep(50000);
     }
+    for (;;) { pid_t w = waitpid(-1, NULL, WNOHANG); if (w <= 0) break; reaped++; }
+#if defined(GL_R9_TEST_ABORT)
+    printf("[r9] killpg-clean pid=%d reaped=%d gone=%d\n", pid, reaped, gone);
+#endif
     if (!gone) printf("[r9] killpg-timeout pid=%d\n", pid);   /* diagnostic only; continue */
     if (backoff) usleep((useconds_t)backoff * 1000u);
-    if (n < max && getenv("GL_R9_BOARD_GATE")) { /* read zoneinfo; free<floor -> return 42 */ }
+    const char *bg = getenv("GL_R9_BOARD_GATE");
+    if (n < max && bg && strcmp(bg, "1") == 0 && r9_board_gate_would_give_up())
+        return 42;
 }
 printf("[r9] attempts exhausted\n");
 return 42;
 ```
-（若选 `PR_SET_CHILD_SUBREAPER`，在循环中加 `while (waitpid(-1,&w,WNOHANG)>0) ;`
-以加速 ESRCH；不设也允许。这里默认不设 subreaper，保持 supervisor 单任务无额外
-子进程。）
+subreaper 使 attempt 死亡的孤儿后代（sleepers/ksnitch 等）被 reparent 到 supervisor
+并可在 ESRCH 轮询中被 `waitpid(-1, WNOHANG)` 回收；否则 zombie 仍属 pgid，会使
+`kill(-pgid,0)` 迟迟不返回 ESRCH。QEMU PID 1 不回收未知孤儿，故该机制也可在 QEMU
+日志中被验证（`reaped>0`、无 `killpg-timeout`）。
 
 ### 2.4 进程组与清理（唯一序列）
 
 - 尝试组 pgid = attempt 子进程 pid；父端 `setpgid(pid,pid)` 后以 `getpgid(pid)==pid`
   为权威；失败 → `kill(pid,SIGKILL)`+`waitpid` 后 return 43，绝不 killpg。
 - 清理（leader 已被 `waitpid(WNOHANG)` reap）：`kill(-pid,SIGKILL)` → 轮询
-  `kill(-pid,0)` 至 ESRCH（10 s 上限；超时仅诊断并继续）→ 不再阻塞 waitpid；
-  backoff 后下一 attempt。
+  `kill(-pid,0)` 至 ESRCH（每次先 `waitpid(-1,WNOHANG)` 回收 reparent 到
+  supervisor 的孤儿；10 s 上限；超时仅诊断并继续）→ 不再阻塞 waitpid；backoff 后
+  下一 attempt。supervisor 设 `PR_SET_CHILD_SUBREAPER`（best effort）。
 - 绝不 kill supervisor 自己的 pgid；外部 `setsid ./gl ...` 会话不受影响。
 - attempt 组内所有后代（held/pre/post/seed/ksnitch，均无 setpgid/setsid pre-walk）
   被 killpg 覆盖。
@@ -276,10 +325,13 @@ attempt 从 supervisor 的干净 `main` 初始态 fork（supervisor 未跑 groom
 - **supervisor 早停**：`[r9] attempt n/m exit=K -> stop`。
 - **operator 停止**：SIGKILL supervisor → PDAETHSIG 杀 attempt；人工清理
   `kill -9 -<attempt_pid>`（RUNBOOK-R9 写明）。
-- **marker 统一列表**（host/check-v14 断言用）：`[r9] supervisor`、`[r9] attempt
-  %d/%d pid=%d pgid_ok=1`、`[r9] heartbeat attempt=%d pid=%d`、`[r9] attempt %d/%d
-  exit=%d -> stop`、`[r9] attempt %d/%d exit=42 -> retry`、`[r9] attempts exhausted`、
-  `[r9] killpg-timeout pid=%d`、`[r9] WALK-STARTED-ABORT code=%d -> park`。
+- **marker 统一列表**（host/check-v14 断言用）：`[r9] supervisor pid=... pgid=...
+  max_attempts=... backoff_ms=... saved_nice=...`、`[r9] attempt %d/%d pid=%d
+  pgid_ok=1`、`[r9] attempt %d/%d child nice=%d`、`[r9] heartbeat attempt=%d pid=%d`、
+  `[r9] attempt %d/%d exit=%d -> stop`、`[r9] attempt %d/%d exit=42 -> retry`、
+  `[r9] attempts exhausted`、`[r9] killpg-timeout pid=%d`、`[r9] setpgid-unverified
+  pid=%d errno=%d`、`[r9] WALK-STARTED-ABORT code=%d -> park`、QEMU-only
+  `[r9] killpg-clean pid=%d reaped=%d gone=%d`。
 - **与 R8 RUNBOOK 的关系**：RUNBOOK-R9 明确覆盖 RUNBOOK-R8:161-162 的“ABORT 后
   停止、不自动重试”——仅白名单 pre-walk 42 自动重试；panic、post-walk、不可重试码
   仍停止；并重申 R8 约束（不 remount/root/刷机；设备写仅 `/data/local/tmp`；一
@@ -301,27 +353,32 @@ attempt 从 supervisor 的干净 `main` 初始态 fork（supervisor 未跑 groom
     `GL_R9_ATTEMPT==1` 打印 `[r9] R9-TEST-RETRY attempt=1` 并 `exit(42)`；attempt2
     完整成功。`run-v14-qemu.sh` early-stop 正则不含 `R9-TEST-RETRY`；`check-v14-log.py
     --expect-r9-retry` 要求 0 ABORT、恰好 1 `R9-TEST-RETRY`、全部成功门。
-  - `GL_R9_TEST_ABORT`：attempt1 在 R6 早期（如 `r6_early_init` 之后/place）调用
-    `r6_abortf(5, "ABORT-CAPTURE-PREP", "R9-TEST-ABORT")`（真实转换路径）→ 42 →
-    supervisor 重试 → attempt2 成功。check-v14-log `--expect-r9-abort` 接受恰好一次
-    `ABORT-CAPTURE-PREP: R9-TEST-ABORT`（或其 tag）后再成功；`run-v14-qemu.sh`
-    early-stop 正则对该标记除外（或该 target 用 `R9-TEST-ABORT` 前缀不以
-    `ABORT-CAPTURE-PREP` 开头，由 check 专门检查）。
-  - `GL_R9_TEST_NONRETRY`：attempt1 打印 `[r9] R9-TEST-NONRETRY` 并 `exit(1)`；
-    supervisor 打 `[r9] attempt 1/3 exit=1 -> stop` 并退出 1（不重试；check 断言
-    仅 1 个 attempt 行，无 attempt 2）。
-  - `GL_R9_TEST_SETPGIDFAIL`：attempt 子进程不调用 `setpgid(0,0)`（或调用后立即
-    `_exit(43)`）→ supervisor 校验/退出 43；check 断言 `[r9] attempt 1/3 exit=43
-    -> stop` 或 `setpgid-unverified` 且无 killpg 行。
+  - `GL_R9_TEST_ABORT`：attempt1 在 burn groom 之后（`r6_early_init` 已执行、720 个
+    `fork_sleeper` 子进程存活）调用 `r6_abortf(5, "R9-TEST-ABORT", ...)`（真实转换
+    路径）→ 42 → supervisor killpg+ESRCH/reap（断言 `[r9] killpg-clean pid=...
+    reaped>=1 gone=1`、无 `killpg-timeout`）→ attempt2 成功。check-v14-log
+    `--expect-r9-abort` 接受恰好一次 `[reclaim] R9-TEST-ABORT: ...` 与一次
+    `[r9] R9-TEST-ABORT attempt=1 (burn children live)` 后再成功；`run-v14-qemu.sh`
+    early-stop 正则不含 R9-TEST-ABORT。
+  - `GL_R9_TEST_NONRETRY`：attempt1 在 dispatch 处打印 `[r9] R9-TEST-NONRETRY` 并
+    `exit(1)`；supervisor 打 `[r9] attempt 1/3 exit=1 -> stop` 并退出 1（不重试；
+    check 断言仅 1 个 attempt 行、child nice=0、无 attempt 2）。
+  - `GL_R9_TEST_SETPGIDFAIL`：真实注入——attempt 1 子端跳过 `setpgid(0,0)`、父端
+    跳过 `setpgid(pid,pid)` → `getpgid(pid)!=pid` → `setpgid-unverified` → 仅
+    `kill(pid,SIGKILL)`+`waitpid` → return 43；check 断言 `setpgid-unverified` 一次、
+    `[r9] attempt 1/3 exit=43 -> stop`、无 attempt 2、无 `killpg-timeout`。
   - **R8 不变**：`v14-r9-r8-nosupervisor-basic`（scap-null 未定义宏）check-v14
     PASS；并比较 scap-null .text 与 R8 commit 构建 sha（若各异则记录差异并改称
     “行为一致”）。
 - **静态 checker** 新增：device 规则含 `GL_R9_SUPERVISOR`+`GL_DEVICE_CLEANUP`，不含
   `GL_R9_TEST_*`；scap-null 规则不含 `GL_R9_SUPERVISOR`；device binary 含
   `[r9] supervisor`/`[r9] attempt`/`[r9] heartbeat`，不含 `R9-TEST-` 字符串；源码
-  断言：device 生效 goto fail_ 最大行号 < 8540；`glstage.c` 有
-  `g_glstage_entered`（pthread_create 前）与 `g_cmp_started`（CMP 前）两处 store；
-  `r9_retry_code/exit` 调用点全部在 pre-8540；`9403 return burst_sends` 未被改动。
+  断言：device 生效 goto fail_ 最大行号 < 8540；`glstage.c` 的
+  `g_glstage_entered` store 行号 < 首个 `pthread_create(&`，`g_cmp_started` store
+  行号 < `fx(&g_park[slot], FUTEX_CMP_REQUEUE_PI`；`pause();` 总数 == 25；
+  nice 恢复/subreaper/PDEATHSIG re-arm 源码存在；device binary 禁串含
+  `GL_R9_TEST_*` 四个宏名；`r9_retry_code/exit` 调用点全部在 pre-probe；
+  `return burst_sends == SPRAY_SOCKS ? 0 : 1;` 未被改动。
 - **offsets**：121/121。
 - **precheck**：R9 后 `EXPECTED_GL_SHA` 更新为新 device binary sha。
 - **RUNBOOK-R9**：§2.7 契约 + R8 约束重申 + operator 清理命令。
@@ -329,8 +386,8 @@ attempt 从 supervisor 的干净 `main` 初始态 fork（supervisor 未跑 groom
 
 ### 2.9 回滚
 
-R8 源与 binary `b88910f0…` 保留；R9 独立 commit（`R9:`）；`git revert` 回 R8，
-precheck `EXPECTED_GL_SHA` 回退。
+R8 源保留于 tag `r8-first-device-success`（binary `b88910f0…` 可由 tag 重建）；R9 独立
+commit（`R9:`）；`git revert` 回 R8，precheck `EXPECTED_GL_SHA` 回退。
 
 ## 3. 残余/风险
 
@@ -356,7 +413,8 @@ precheck `EXPECTED_GL_SHA` 回退。
 
 ## 4. 送审问题（rev4）
 
-1. §2.2 双标志（入口 + CMP 前）与 `r9_retry_code` 是否闭合 A2-B2/B2-B2。
+1. §2.2 双标志（入口 + CMP 前）与 `r9_retry_code` 是否闭合 A2-B2/B2-B2；§0 rev5
+   的 nice 恢复、subreaper+reap、abort hook 位置、setpgid 真实注入是否闭合 B4-B1/B2。
 2. §2.3/§2.4 伪码（哨兵、父端 getpgid 权威、清理序列、PDEATHSIG、nice19/1s/60s、
    subreaper 可选）是否闭合 A2-B1/B3/B4/B5、B2-B1/B3/B6。
 3. §0/§2.8 的 `#ifdef` 编译-out 策略是否闭合 B2-B4；.text 比较门是否可行。

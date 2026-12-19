@@ -5,19 +5,93 @@ import sys
 
 def main():
     if len(sys.argv) < 2:
-        raise SystemExit("usage: check-v14-log.py <log> [--expect-abort]")
+        raise SystemExit("usage: check-v14-log.py <log> [--expect-abort] "
+                         "[--expect-r9-retry] [--expect-r9-abort] "
+                         "[--expect-r9-nonretry] [--expect-r9-pgfail]")
     log = open(sys.argv[1], "rb").read().decode("utf-8", "replace")
     expect_abort = "--expect-abort" in sys.argv
+    expect_r9_retry = "--expect-r9-retry" in sys.argv
+    expect_r9_abort = "--expect-r9-abort" in sys.argv
+    expect_r9_nonretry = "--expect-r9-nonretry" in sys.argv
+    expect_r9_pgfail = "--expect-r9-pgfail" in sys.argv
+    r9_mode = (expect_r9_retry or expect_r9_abort or expect_r9_nonretry or
+               expect_r9_pgfail)
     fails = []
     if "Kernel panic" in log or "Internal error" in log or "BUG: " in log:
         fails.append("kernel panic/BUG present")
     aborts = re.findall(r"ABORT-[A-Z0-9-]+[^\n]*", log)
+    r9_test_aborts = re.findall(r"\[reclaim\] R9-TEST-ABORT[^\n]*", log)
     if expect_abort:
         if not aborts:
             fails.append("expected ABORT line not found")
+    elif r9_mode:
+        # R9 QEMU tests: only the deliberate R9-TEST-ABORT tag may appear.
+        if expect_r9_abort:
+            if len(r9_test_aborts) != 1:
+                fails.append(f"expected exactly one R9-TEST-ABORT, got {len(r9_test_aborts)}")
+            other = [a for a in aborts if "R9-TEST-ABORT" not in a]
+            if other:
+                fails.append(f"unexpected ABORT: {other[0]}")
+        elif aborts:
+            fails.append(f"unexpected ABORT: {aborts[0]}")
     else:
         if aborts:
             fails.append(f"unexpected ABORT: {aborts[0]}")
+    if r9_mode:
+        print("[r9] supervisor/attempt lines:")
+        for l in [x for x in log.splitlines() if "[r9]" in x][:40]:
+            print("  " + l.strip())
+        sup = re.findall(r"\[r9\] supervisor pid=\d+ pgid=\d+ max_attempts=(\d+) "
+                         r"backoff_ms=\d+ saved_nice=(-?\d+)", log)
+        if not sup:
+            fails.append("missing [r9] supervisor line")
+        else:
+            if int(sup[0][1]) != 0:
+                fails.append(f"supervisor saved_nice={sup[0][1]} != 0 (attempt would inherit wrong nice)")
+        nice0 = len(re.findall(r"\[r9\] attempt \d+/\d+ child nice=0", log))
+        if "killpg-timeout" in log:
+            fails.append("killpg-timeout present (group not reaped within 10s)")
+        if expect_r9_retry:
+            ntr = len(re.findall(r"\[r9\] R9-TEST-RETRY attempt=1", log))
+            nrt = len(re.findall(r"\[r9\] attempt \d+/\d+ exit=42 -> retry", log))
+            if ntr != 1 or nrt != 1:
+                fails.append(f"retry test: R9-TEST-RETRY={ntr} retry_lines={nrt} want 1/1")
+            if nice0 != 2:
+                fails.append(f"retry test: child nice=0 lines={nice0} want 2")
+        if expect_r9_abort:
+            nrt = len(re.findall(r"\[r9\] attempt \d+/\d+ exit=42 -> retry", log))
+            if nrt != 1:
+                fails.append(f"abort test: retry_lines={nrt} want 1")
+            if "R9-TEST-ABORT attempt=1 (burn children live)" not in log:
+                fails.append("abort test: hook did not fire after burn groom children")
+            kc = re.findall(r"\[r9\] killpg-clean pid=\d+ reaped=(\d+) gone=1", log)
+            if len(kc) != 1 or int(kc[0]) < 1:
+                fails.append(f"abort test: killpg-clean/reaped lines={kc} want one with reaped>=1")
+            if nice0 != 2:
+                fails.append(f"abort test: child nice=0 lines={nice0} want 2")
+        if expect_r9_nonretry:
+            nstop = len(re.findall(r"\[r9\] attempt 1/\d+ exit=1 -> stop", log))
+            n2 = len(re.findall(r"\[r9\] attempt 2/\d+", log))
+            if nstop != 1 or n2 != 0:
+                fails.append(f"nonretry test: stop={nstop} attempt2={n2} want 1/0")
+            if nice0 != 1:
+                fails.append(f"nonretry test: child nice=0 lines={nice0} want 1")
+        if expect_r9_pgfail:
+            nstop = len(re.findall(r"\[r9\] attempt 1/\d+ exit=43 -> stop", log))
+            n2 = len(re.findall(r"\[r9\] attempt 2/\d+", log))
+            nunv = len(re.findall(r"\[r9\] setpgid-unverified pid=\d+", log))
+            if nstop != 1 or n2 != 0:
+                fails.append(f"pgfail test: stop43={nstop} attempt2={n2} want 1/0")
+            if nunv != 1:
+                fails.append(f"pgfail test: setpgid-unverified lines={nunv} want 1")
+    if expect_r9_nonretry or expect_r9_pgfail:
+        # The supervisor stops before any R6/chain work: success gates are not
+        # expected in these two negative tests.
+        print("[r9] negative test: skipping success-gate checks")
+        print("\nRESULT:", "PASS" if not fails else "FAIL")
+        for f in fails:
+            print("  FAIL:", f)
+        return 1 if fails else 0
     for key in ("r6-early", "r6-prep", "r6-prewarm", "r6-drain",
                 "r6-post", "r6 stream"):
         lines = [l for l in log.splitlines() if key in l]
