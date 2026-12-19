@@ -193,8 +193,10 @@ adb -s $S shell 'ps -A | grep -E "gl|memhold|r6fill" ; ls -l /data/local/tmp/.gl
   supervisor/attempt 未 kill、未 reboot、未清 marker、未重跑。
 - 判定：设备/数据面无 panic 风险，但该 run 因陈旧 boot-once marker 在 swap 前
   REFUSE，属于环境遗留导致的无效 run（非 R9 逻辑失败）。遗留 marker 未清除（遵循
-  “不擅清旧 marker”纪律）；清理/重跑需用户明确许可（例如经 adb 删除陈旧 marker
-  后 fresh boot 再来一次）。
+  “不擅清旧 marker”纪律）；清理/重跑需用户明确许可。
+- **教训（已记入 `notes/LESSONS.md`）**：fresh boot 前必须确认 `/data/local/tmp`
+  下的旧 `.gl-boot-once` 已清理（`adb shell rm -f /data/local/tmp/.gl-boot-once`），
+  否则 full chain 会在 `swap` 前 `REFUSE`。
 - 预检/环境备注：本次 precheck 首跑 FAIL 的原因仅为日志名（脚本读
   `memhold-r6.log`/`r6fill-r6.log` 而本次写入 `-r9.log`，已用同内容拷贝到 `-r6.log`
   命名）与上述旧 marker；其余门均 PASS（gl sha `c77b8ce2…`、waiterprecheck
@@ -202,3 +204,25 @@ adb -s $S shell 'ps -A | grep -E "gl|memhold|r6fill" ; ls -l /data/local/tmp/.gl
 - 清理提示：本次遗留 supervisor 8670/attempt 8671（及其 sleepers）处于
   heartbeat park 状态；`kill -9 8670` 或 `kill -9 -8671`（若需清理）需用户许可，
   且不要在清理前后重跑同一 boot。
+
+
+## 7. 执行结果记录（2026-12-19 20:49-20:54，用户授权清理 marker + reboot 重跑）——成功
+
+- 清理（用户授权）：`kill -9 -8671; kill -9 8670; kill -9 8316 8376`；
+  `rm -f /data/local/tmp/.gl-boot-once /tmp/.gl-boot-once /data/local/tmp/gl-full-r9.log`；
+  `adb reboot` fresh boot。新 boot_id `9b455c0f-a952-4213-82e8-3380d3729c7b`
+  （`reboot,adb`，`persist.sys.boot.reason.history` 首项 `reboot,adb,1797683467`）。
+- 塑形：r6fill pid 7335（free 369977 held 114664）→ memhold pid 7368（free 159984
+  held 208060）；预检 `work/tmp/r9-precheck-final.out` **RESULT: PASS**（gl sha
+  `c77b8ce2…`、waiterprecheck `383b4c46…`、affinity_sel 2/5/4 exact、RLIMIT_NICE
+  40/40、无 `.gl-boot-once`/proof/残留进程）。
+- 启动：20:49:56 `setsid ./gl 0xffffffc000000000 0xffffffc080000000`；
+  host 日志 `work/logs/dev-v9-full-r9b.log`（raw `dev-v9-full-r9b.raw`）。
+- 观测：`[r9] supervisor pid=7586 pgid=7586 max_attempts=3 backoff_ms=1000
+  saved_nice=0` → `attempt 1/3 pid=7587 pgid_ok=1` → `child nice=0` → 完整 R8
+  链（+241s `r6-post guard=ok`；7 次 walk 全部 `waiter-armed … guard=ok` /
+  `sched_setattr=0 … guard=ok` / `walk completed`；`HKIP-PID0-VERIFY … PASS`；
+  `write2/3 rc=0/0`；`B_PROOF_MARKER stage=1 uid=0 euid=0`；子进程 `Uid: 0 0`、
+  `CapEff=0000007fffffffff`；无 ABORT/panic/refuse）。
+- 成功即停：未 kill supervisor/attempt/B/memhold/r6fill、未 reboot、未清新
+  `/data/local/tmp/.gl-boot-once`（20:53 生成）、未重跑同 boot；只停 host capture。

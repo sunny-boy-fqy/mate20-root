@@ -63,7 +63,16 @@ QEMU 中 supervisor `pgid=0` 是因 QEMU init 未 `setsid`（真机 `setsid ./gl
 - 证据：`work/logs/dev-v9-full-r9.{log,raw}`、`work/tmp/r9-precheck-final.out`、
   记录于 `handoff/RUNBOOK-R9.md` §6。
 
-## 6. 下一步
+## 6. 第二次真机 run（2026-12-19 20:49，清理 marker + reboot 后）——成功
 
-- 需用户移除陈旧 `/data/local/tmp/.gl-boot-once`（或授权我 adb 删除）后按 RUNBOOK-R9
-  做一次 fresh-boot R9 run；可选清理遗留 pid 8670/8671。
+- 用户授权清理 `/data/local/tmp/.gl-boot-once` 并 reboot 重跑：fresh boot
+  `9b455c0f…`；预检 `work/tmp/r9-precheck-final.out` **PASS**；launch 20:49:56
+  `[r9] supervisor pid=7586 pgid=7586 max_attempts=3 backoff_ms=1000 saved_nice=0`
+  → `attempt 1/3 pid=7587 pgid_ok=1` → `child nice=0` → 完整 R8 链 →
+  **`B_PROOF_MARKER stage=1 uid=0 euid=0`**（+243s）、子进程 `Uid: 0 0`、
+  `CapEff=0000007fffffffff`；`HKIP-PID0-VERIFY PASS`、`write2/3 rc=0/0`、七次
+  walk 全 `guard=ok`；无 ABORT/panic。
+- 成功即停：未 kill、未 reboot、未清新 boot-once、未重跑。日志
+  `work/logs/dev-v9-full-r9b.{log,raw}`。
+- 教训：第一次 run 因陈旧 `.gl-boot-once` 在 swap 前 REFUSE（见 §5）；已在
+  `notes/LESSONS.md` 记录：fresh boot 前先清旧 marker。
