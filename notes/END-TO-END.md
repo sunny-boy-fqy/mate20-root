@@ -1,5 +1,11 @@
 # 端到端：uid 2000 → uid 0（已在本机 QEMU 跑通）
 
+> **历史文档（2026-12-12 的 QEMU 旧链：`shrink` + xattr + fake fops + `core_pattern`）。**
+> 真机已验证的是 v14 配方（零符号 slide + S2-free `task+0x5F8` 清零 + order-3 AF_UNIX
+> 报文 + baseline 后直接 `sched_setattr`，**无** `shrink`/xattr/fops，**无** 间接调用）。
+> 当前状态见 [CURRENT-STATE.md](CURRENT-STATE.md) §九，证据见
+> [EVIDENCE.md](EVIDENCE.md) §九·三十五（真机 R8 成功）与 §九·三十二（QEMU v8/v14 10/10）。
+
 ```
 work/logs/gl-r2.log
 ```

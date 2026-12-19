@@ -1,16 +1,39 @@
 # 交付说明：已交付什么、缺什么、证据在哪
 
-> **⚠️ 硬警告（2026-12-14，第二轮独立审查 `work/diag/review2/SUMMARY.md`）**
-> **当前不存在任何能在真机上完成提权的二进制。** 设备链的认证环节依赖
-> `task+0x5F8` 的字节级清零，而它原先的实现路径（pipe bufs 的
-> "kmalloc-16k slab"）在编译期即不成立（本内核 SLUB 的
-> `KMALLOC_MAX_CACHE_SIZE = 8192`，16 KiB 请求走 `kmalloc_large`），
-> 且设备上无法把 pipe 调到 4 MiB（需 `CAP_SYS_RESOURCE`）⇒ S2/HKIP
-> 链路是 fail-closed 死路。真机上的写原语**也从未跑完一次**
-> （所有设备日志都止于 `WAIT_REQUEUE_PI`，没有 `carrier landed`）。
-> 真机执行一律暂停，直到该环节有确定性方案。
+> **★ 交付状态（2026-12-19）：真机全链成功（一次）。** R8（waiter-stack 覆盖修复 +
+> core_ctl exact-singleton CPU 选择）在 HMA-AL00 真机（USB，fresh boot）上完整跑通
+> uid 2000 → uid 0：`r6-post guard=ok` → `WRITE-LANDED` → `slide=0x147fa00000
+> 2MB_aligned=1` → `HKIP-PID0-VERIFY PASS` → `write2/3 rc=0/0` →
+> **`B_PROOF_MARKER stage=1 uid=0 euid=0`**、子进程 `Uid: 0 0`、
+> `CapEff=0000007fffffffff`，无 panic。设备二进制
+> `exploit/build/ghostlock-dev-unix-null` sha256 `b88910f0…`；证据
+> `notes/EVIDENCE.md` §九·三十五、`work/logs/dev-v8-full-r8.{raw,log}`；
+> 预检 `work/tmp/r8-precheck-final.out` RESULT=PASS；RUNBOOK `handoff/RUNBOOK-R8.md`。
+> **这是一次成功，不是统计结论**：残余 R8-R1..R8-R8（`work/diag/DEVICE-FIX-PLAN-R8.md`
+> §3/§8.4）仍按概率性记录。
+>
+> **历史警告（2026-12-14，已被取代）**：当时认为"S2/HKIP 无可行后端、设备链不可行"，
+> 因为 pipe bufs 不走 kmalloc-16k slab（本内核 `KMALLOC_MAX_CACHE_SIZE = 8192`，
+> 16 KiB 走 `kmalloc_large`，order-2/3/4 页分配），且设备上无法把 pipe 调到 4 MiB。
+> 之后改用 S2-free 的 `task+0x5F8` 清零（§九·三十一补 QEMU 10/10），再经 R2–R8
+> 真机迭代（捕获/guard/order-3 groom/waiter-stack 覆盖修复），12-19 真机成功。
+>
+> 状态时间：本节 2026-12-19 更新；第一至六节为 2026-12-12/13 的 QEMU 靶场与真机
+> 早期记录，历史价值保留。源码根 `build/Code_Opensource/kernel/`（见 `../README.md` §一）。
 
-> 状态时间：2026-12-12。源码根 `build/Code_opensource/kernel/`（见 `../README.md` §一）。
+---
+
+## 〇、交付总览（2026-12-19）
+
+| 交付物 | 位置 / 证据 |
+|---|---|
+| 真机提权二进制（R8） | `exploit/build/ghostlock-dev-unix-null`（sha `b88910f0b38ea17271c29dc804e7286d2dbe4403fb80be976f0b26be539cc938`） |
+| 真机预检脚本 | `scripts/r6-device-precheck.py`（`EXPECTED_GL_SHA` 已锁到 R8 二进制）；`scripts/check-device-waiter-geometry.py`（静态几何 PASS） |
+| 真机执行手册 | `handoff/RUNBOOK-R8.md`（含 §5 执行结果记录） |
+| QEMU 靶场二进制 | `exploit/build/ghostlock-scap-null`（v14 配方）、`ghostlock-scap-null-d200`、`ghostlock-scap-null-hkipneg` / `-neg`（负向） |
+| 证据 | `notes/EVIDENCE.md`（§九·三十五）；`work/diag/R8-GATE-SUMMARY.md`；`work/logs/dev-v8-full-r8.{raw,log,devicefile}` |
+| 偏移回归 | `scripts/verify-offsets.py` 121/121（重建内核）；设备偏移 `Image-hma` 反汇编定值 `REFERENCE-TABLE.md §6.0` |
+| 防御性产出 | `notes/SECURITY-IMPACT.md` |
 
 ---
 
@@ -96,7 +119,7 @@ groom CPU 上冻结 → 预填 13 次 push → 1 次 push 触发 `unfreeze_parti
 | order-3 spray 可用（AF_UNIX） | `dev-groom-r10`、`dev-full-r1` | `tight spray: af_unix=512 (order-3 datagrams)` |
 | 链接时地址直接使用 → 内核 panic | `dev-full-r1.log` + 设备 uptime 归零 | 写阶段停在 `W WAIT_REQUEUE_PI` 之后，设备重启 |
 
-## 五、真机还差什么（2026-12-13）
+## 五、真机还差什么（2026-12-13；**已由 12-14 ~ 12-19 进展解决**，历史）
 
 真机侧已跑通：同源内核与 205184 个符号、侧信道拿 `mm`（多次）、无特权 groom
 （burn 720 / pad / prefill 13 / 冻结 / 1 次 push / 按 fork 顺序精确放空）、
@@ -148,7 +171,7 @@ adb shell 'cd /data/local/tmp && ./gl-groomonly 0xffffffc000000000 0xffffffc0800
 
 ---
 
-## 八、结论（2026-12-13，目标收尾）
+## 八、结论（2026-12-13，目标收尾；**已被 2026-12-19 真机成功更新**，见 §〇）
 
 ### 交付了什么
 
@@ -165,10 +188,10 @@ adb shell 'cd /data/local/tmp && ./gl-groomonly 0xffffffc000000000 0xffffffc0800
    （`gl-unixprobeq-r24/r26/r27/r29`）。
 5. **完整证据链**：每条结论都能对到 `work/logs/` 下的具体文件与行。
 
-### 没交付什么
+### 没交付什么（截至 2026-12-13）
 
 **真机上的 uid 0 与 proof 文件。** 真机四次尝试（`dev-devprobe-r1..r5`）全部在
-走链时 panic 重启。
+走链时 panic 重启。（**2026-12-19 更新**：此项已交付——R8 真机全链成功，见 §〇。）
 
 ### 为什么，以及再往下需要什么
 

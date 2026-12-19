@@ -866,3 +866,24 @@ hkip_check_uid_root:
 
 那是 **CVE-2025-38352**（POSIX CPU timer UAF），与 GhostLock 是**不同漏洞**。
 其 `SIGQUEUE_*` / `CRED_JAR_*` 参数**全部作废**（对象大小差一倍：80 vs 160）。
+
+---
+
+## 9. 设备偏移定值（原 `OFFSETS-NEEDED.md`，已并入；2026-12-13）
+
+- 设备 `Image-hma` 反汇编定值在本文件 **§6.0**（`task_struct` 比重建内核小 0xF8：
+  `pid 0x5F8 / real_cred 0x7A8 / cred 0x7B0 / pi_lock 0x87C / pi_blocked_on 0x8A0 /
+  sched_class 0x150`；`mm_struct` 小 0x10：`owner 0x328`）。
+- 符号表来源：`work/ota/Image-hma.kallsyms`（205184 个符号），或
+  `scripts/kallsyms-extract.py` 从 Image 离线解出（4.14 压缩 kallsyms：token_table →
+  index → markers → names → offsets；本机构建逐符号核对，地址无一处不符）。
+- 设备常量（`Image-hma.kallsyms`，链接时值）：`_text 0xffffff8008080000`、
+  `init_cred 0xffffff800b3d4060`、`random_table 0xffffff800b662220`、
+  `hkip_uid_root_bits 0xffffff800ba71000`、`hkip_gid_root_bits 0xffffff800ba72000`、
+  `empty_zero_page 0xffffff800b873000`、`fair_sched_class 0xffffff800a35af30`、
+  `rt_sched_class 0xffffff800a35b430`。
+- 运行时 slide 来源：零符号捕获（`EVIDENCE §九·二十六/二十七/三十`，真机 R8 实测
+  `slide=0x147fa00000 2MB_aligned=1`）；`/proc/kallsyms`、perf、tracefs、dmesg、
+  kptr_restrict、`/proc/cmdline`、device-tree、pstore 在本设备全部被拒（附记：
+  boot.img cmdline **无 `nokaslr`**，KASLR 生效）。
+- 旧脚本 `scripts/device-run.sh` 仍可用 System.map 换算五个符号生成 `/syms.txt`。

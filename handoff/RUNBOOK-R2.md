@@ -1,5 +1,7 @@
 # RUNBOOK：r2 真机执行（修复后第一次带捕获+guard 的 full）
 
+> **状态（2026-12-19 标注）**：历史手册，已执行：r2 clean failure（`ABORT-NO-DISCARD`）；后续见 R3..R8。当前手册为 `RUNBOOK-R8.md`。
+
 > 前置：d200 QEMU 回归 **SUCCESS**（已过：349s，guard 72→71 ok=1，marker stage=1）；
 > 已实施 diff 得到独立审查（reviewer-kernel ACCEPT；reviewer-capture 待返回）；设备 USB adb 在线。
 > 任何一步与这里不同（例如设备不在线、有残留 gl 进程/标记、sha 不符）→ 停下来记录，不要硬跑。

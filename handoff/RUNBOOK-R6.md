@@ -1,5 +1,7 @@
 # RUNBOOK：r6 真机执行（R6 rev5.4：stream capture + drain/confirm + fail-closed）
 
+> **状态（2026-12-19 标注）**：历史手册，已执行：r6 首轮 walk kernel panic；后续见 R7/R8。当前手册为 `RUNBOOK-R8.md`。
+
 > 前置（未满足任一不得上真机）：
 > 1. R6 方案 `work/diag/DEVICE-FIX-PLAN-R6.md` rev5.4（commit `280ddf6`）经两名独立
 >    审查员 ACCEPT；实施二进制经 QEMU v14 r1+d200 基本回归 SUCCESS、5 次背景压力

@@ -1,6 +1,19 @@
 # 当前状态（唯一权威）
 
-> **最新状态（2026-12-17 21:22 真机 r5 → guard ok=1 后首次 PI walk kernel panic）**：
+> **★ 最新状态（2026-12-19 13:14 真机 R8 全链成功）**：R8（waiter-stack 覆盖修复 +
+> core_ctl exact-singleton CPU 选择）在 HMA-AL00 真机上**首次完整跑通
+> uid 2000 → uid 0**：`waiter-armed … guard=ok` → `sched_setattr=0 …
+> waiter_guard=…guard=ok` → `walk completed`（不再 panic）→
+> `HKIP-PID0-VERIFY PASS` → `write2/3 rc=0/0` →
+> **`B_PROOF_MARKER stage=1 uid=0 euid=0`**、子进程 `Uid: 0 0`、
+> `CapEff=0000007fffffffff`；设备未 panic（`sys.boot.reason=reboot,adb`），
+> 未 kill B/父/memhold/r6fill、未 reboot、未清 boot-once、未重跑同 boot。
+> 设备二进制 sha `b88910f0…`；host 日志 `work/logs/dev-v8-full-r8.{raw,log}`、
+> 设备日志 `work/logs/dev-v8-full-r8.devicefile`；预检 `work/tmp/r8-precheck-final.out`
+> RESULT=PASS；RUNBOOK `handoff/RUNBOOK-R8.md`。证据见 `notes/EVIDENCE.md`
+> §九·三十五。残余 R8-R1..R8 仍按概率性记录（本次成功不消除）。
+>
+> **历史状态（2026-12-17 21:22 真机 r5 → guard ok=1 后首次 PI walk kernel panic）**：
 > R4（align/burst/Fix A-D）在真机完全生效：`shape 128MB: MemFree 41->163MB`、`align OK
 > dummies=128`、`burst d_o3=+2 d_o0=+0 OK`；A/B ksnitch 均成功（17/17、21/21，order-3 网格）；
 > `spray armed=1`、`tight spray af_unix=4096`、`fixed window released=70/drain 16`；
@@ -91,7 +104,7 @@
 | 设备 | HUAWEI HMA-AL00（Mate 20），Kirin 980，HarmonyOS 4.0.0，Linux 4.14.116 |
 | 设备归属 | 自有设备 |
 | 已验证环境 | 本机 QEMU（TCG，`-cpu cortex-a76 -smp 8 -m 2048`） |
-| **未验证环境** | **真机 —— 已可连接并跑通了侧信道、groom、order-3 报文；写阶段仍会 panic（见 §四）** |
+| **真机环境** | **已验证一次**：2026-12-19 R8 在 HMA-AL00 上完整跑通 uid 2000 → uid 0（7 次 walk 全部成功、无 panic）；残余 R8-R1..R8 仍为概率性记录 |
 | 内核源码 | `build/Code_Opensource/kernel/`（唯一权威，见 README §一） |
 | 产出重心 | 防御性结论（[SECURITY-IMPACT.md](SECURITY-IMPACT.md)）；复现用于验证这些结论 |
 
@@ -102,7 +115,7 @@
 | 环节 | 状态 | 证据 |
 |---|---|---|
 | 原厂内核在 QEMU 跑到用户态 | ✅ | `work/baseline/qemu-boot-ok.log` |
-| 110 项结构体偏移回归 | ✅ | `scripts/verify-offsets.py` |
+| 偏移回归 121 项（字段偏移 + `sizeof` + 必需符号；重建内核 121/121；设备偏移见 REFERENCE-TABLE §6.0） | ✅ | `scripts/verify-offsets.py` |
 | 漏洞位置（`rtmutex.c:1847`） | ✅ | EVIDENCE §二 |
 | `-EDEADLK` 回滚 + 悬空 `pi_blocked_on` | ✅ | `work/logs/proof-edeadlk.log` |
 | 1288 字节内核栈覆盖，`rt_waiter` 在 payload `0x380` | ✅ guest 内实测 | EVIDENCE §九 |
@@ -120,8 +133,8 @@
 | 真机：无特权 groom | ✅ burn/pad/prefill/冻结/放空全部执行 | `dev-devprobe-r5.log` |
 | 真机：order-3 分配 | ✅ 32448 字节 AF_UNIX 报文，4096 条 | 同上 |
 | 真机：配置下回收+零符号写 | ✅ QEMU 上用同一份源码与参数 **4/7 命中** | `gl-unixprobeq-r24..r30.log` |
-| **真机：回收+零符号写** | ❌ **4 次尝试全部 panic 重启** | `dev-devprobe-r1..r5.log` |
-| **真机：uid 0 + proof** | ❌ 未达成（还缺 slide 与可观测的回收） | — |
+| **真机：回收+零符号写** | ✅ **R8 真机通过**（`r6-post guard=ok`、`WRITE-LANDED`、slide `0x147fa00000`） | `work/logs/dev-v8-full-r8.{raw,log}` |
+| **真机：uid 0 + proof** | ✅ **`B_PROOF_MARKER stage=1 uid=0 euid=0`、`Uid: 0 0`、`CapEff=0000007fffffffff`**（2026-12-19） | EVIDENCE §九·三十五 |
 
 ---
 
@@ -144,13 +157,20 @@
 
 ---
 
-## 四、当前困境（2026-12-13，需要上下文就读这一节）
+## 四、历史困境记录（2026-12-13；**已被 2026-12-13 零符号链路与 2026-12-19 真机 R8 解决**，仅作背景）
 
 ### 4.1 一句话
 
 **QEMU 上已经能稳定拿到 uid 0；真机上卡在"拿不到一个内核地址"。**
 不是某个 bug 没修，而是本设备的权限模型 + 本设备内核的代码路径，把已知的
 所有地址来源都堵死了。
+
+> **后续（2026-12-13 晚 ~ 12-19）**：地址问题由零符号链路解决（`sched_class`
+> 写入 fake task → `MSG_PEEK` / AF_UNIX drain 读回 → slide = 泄漏值 − `rt_sched_class`
+> 链接时值，见 4.4-bis）；HKIP 由 `task+0x5F8` 清零解决（4.4-ter）；目标页归属由
+> v8 groom + 48832B/3776B order-3 AF_UNIX 报文解决（4.4-quater、R4/R6/R7）；
+> 真机首轮 walk panic 由 R8 waiter-stack 覆盖修复 + core_ctl exact-singleton CPU
+> 选择解决。2026-12-19 13:14 真机全链成功（文首最新状态、EVIDENCE §九·三十五）。
 
 ### 4.2 已经确定能用的（真机侧，均有日志）
 
@@ -344,26 +364,32 @@ task 指针、实测 `owner(+0x18)` 恒为 0 ⇒ 没有路径写 task 指针 ⇒
 - 每轮结论都记在 `notes/EVIDENCE.md`（按「补」递增）与 `notes/DEVICE.md`，
   动手前先读这两份的最后一节。
 
-## 五、下一步（按顺序）
+## 五、下一步（2026-12-19 更新）
 
-1. 若拿到 4.6 的第 1 条：先在 QEMU 上用假 slide 验证"用运行时地址跑完整链"，
-   再真机一次；
-2. 若拿到第 3 条：直接把 `work/ota/syms-hma.txt` 的链接时地址喂给
-   `ghostlock-dsym`（真机版已带 `GL_NO_KALLSYMS`），走已有链路；
-3. 两条都拿不到：这个目标在本设备上无法完成，不要再在真机上试写操作。
+真机目标已达成（一次成功）。后续可做的工作按优先级：
+
+1. **残余风险收敛**（R8-R1..R8，见 `work/diag/DEVICE-FIX-PLAN-R8.md` §3/§8.4）：
+   FIQ/EL1 IRQ/`prev==next` 无计数路径、capture 物理归属、memhold/zram 漂移、
+   core_ctl 依赖 readback；任何新修复仍须两名独立审查 ACCEPT 后再上真机。
+2. **重复性统计（可选）**：当前只有 1 次真机成功，不构成成功率结论；若要统计，
+   每次 fresh boot、成功即停，按 RUNBOOK-R8 全流程执行。
+3. **防御性交付**（`notes/SECURITY-IMPACT.md`）：补丁建议、检测特征、加固项。
+4. 已关闭的旧问题（4.6 的解除条件、S2/HKIP 后端等）不再需要处理；QEMU 侧旧链
+   （`ghostlock`、`ghostlock-cred`）不再维护。
 
 ## 六、阅读顺序
 
 1. [../README.md](../README.md) —— 路径总表 + 查证规则（先读，避免重复踩坑）
-2. [EVIDENCE.md](EVIDENCE.md) —— 所有实测结论与证据路径
-3. [OPEN-PROBLEMS.md](OPEN-PROBLEMS.md) —— 未解问题与验证方案
-4. [END-TO-END.md](END-TO-END.md) —— 已跑通的链路与它的三条前提
-5. [DEVICE.md](DEVICE.md) —— 真机差在哪
-6. [SECURITY-IMPACT.md](SECURITY-IMPACT.md) —— 防御性产出
-7. [REFERENCE-TABLE.md](REFERENCE-TABLE.md) —— 常量表
-8. [PORTING.md](PORTING.md) —— 参考实现哪些能抄
+2. [DELIVERY.md](DELIVERY.md) —— 已交付什么（对外）
+3. [EVIDENCE.md](EVIDENCE.md) —— 所有实测结论与证据路径（最新 §九·三十五）
+4. [OPEN-PROBLEMS.md](OPEN-PROBLEMS.md) —— 未解问题与验证方案
+5. [END-TO-END.md](END-TO-END.md) —— 已跑通的链路与它的三条前提
+6. [DEVICE.md](DEVICE.md) —— 真机差在哪
+7. [SECURITY-IMPACT.md](SECURITY-IMPACT.md) —— 防御性产出
+8. [REFERENCE-TABLE.md](REFERENCE-TABLE.md) —— 常量表
+9. [PORTING.md](PORTING.md) —— 参考实现哪些能抄
 
-## 七、2026-12-17 真机 r1 与修复进展（追加）
+## 七、2026-12-17 真机 r1 与修复进展（历史）
 
 - **r1 真机全链尝试（唯一一次）**：17:44:36 启动 `ghostlock-dev-unix-null`（设备 sha `e30ab…`）；
   ~94s 后 kernel panic（`kernel_panic,fatal_exception` / `AP_S_PANIC`，boot_id
@@ -395,7 +421,7 @@ task 指针、实测 `owner(+0x18)` 恒为 0 ⇒ 没有路径写 task 指针 ⇒
   `e30ab…`（USB adb 在线，boot_id `d7a9ef4d…`，无 marker/proof）。
 - reviewer-kernel 最终复核：**ACCEPT**；两个前置项（runbook 建空文件、d200）已解决。
 
-## 八、2026-12-18 R6（rev5.4）实施/验证状态
+## 八、2026-12-18 R6（rev5.4）实施/验证状态（历史）
 
 - **方案**：`work/diag/DEVICE-FIX-PLAN-R6.md` rev5.4（commit `280ddf6`）两名独立审查员
   ACCEPT；`work/diag/DEVICE-FIX-PLAN-R6-ADDENDUM-MEMHOLD.md` rev3（memhold 塑形）
@@ -459,7 +485,7 @@ task 指针、实测 `owner(+0x18)` 恒为 0 ⇒ 没有路径写 task 指针 ⇒
     `work/logs/dev-v8-full-r6.{raw,log}`，详见 EVIDENCE。
 - **下一步（停止重试，先分析）**：真机 r6 在 r6-post guard=ok 后首轮 walk panic
   （walk-on-stale 残余/设备 capture 差异待定）；按约束不自动重试、不改代码，先结合
-  `notes/2026-12-18-R5-review.md`（用户提示的独立 R5 审查发现）做根因分析；任何新
+  `notes/2026-12-18-R5-review.md`（独立 R5 审查发现，附录）做根因分析；任何新
   修复/计划须经两名独立审查员 ACCEPT 后才能再上真机。
 - **真机 R7 执行与 panic（2026-12-18，启动前 boot_id `2ed90273-a709-4c65-9afa-a1e700f91ff0`）**：
   * 预检 PASS（`work/tmp/r7-precheck-final.out`）：gl `488646c9…`/r6fill `864af886…`/
@@ -477,3 +503,39 @@ task 指针、实测 `owner(+0x18)` 恒为 0 ⇒ 没有路径写 task 指针 ⇒
     `work/tmp/devpull/full-v8-r7.devicefile`。
   * 下一步：停止重试；先分析 R6/R7 共同首轮 walk panic 根因（S 页物理归属残余 vs 设备
     运行时/几何差异），任何新修复需两名独立审查 ACCEPT，再上真机。
+
+## 九、2026-12-19 R8（waiter-stack 覆盖修复 + core_ctl exact-singleton CPU 选择）真机全链成功
+
+- **方案**：`work/diag/DEVICE-FIX-PLAN-R8.md`（rev5，两名独立审查员 ACCEPT）；
+  实现 commits `0349977`（waiter-stack 修复主体：per-slot state、separate waiter/park CPU、
+  nice-20 + policy-only sched_setattr、global pair-reuse fail-closed、pre-CMP abort/CMP
+  handshake、QEMU-only abort/RT 测试、静态几何 checker、设备 precheck helper/gates）、
+  `5db3a7d`（rev5 plan）、`b676770`（core_ctl exact-singleton CPU 选择：zero-init
+  `cpu_set_t`、probe W affinity readback、设备上选 waiter 5 / park 4）、`3424438`
+  （zero-init cached host `cpu_set_t`）、`c7517f3`（checker 检查 Image-hma 两处
+  `core_ctl_spread_affinity` 调用点 `0x81e3600`/`0x81e3640`）。
+- **门禁**（`work/diag/R8-GATE-SUMMARY.md`）：R8 实现代码审查 ACCEPT（无 blocking）；
+  R8 就绪性审查 REJECT（流程/证据项）→ 补齐 `R8-GATE-SUMMARY.md`/RUNBOOK/precheck/日志；
+  `verify-offsets.py` 121/121；`check-device-waiter-geometry.py` PASS；QEMU rev5 非-AQ basic
+  （`v14-r8-final-basic.log`）与 HM4（`v14-r8-final-hm4.log`）SUCCESS / check-v14 PASS；
+  pre-rev5 stress+noise SUCCESS（rev5 重跑在 Ksnitch 阶段超时未完成）、pre-CARRIER abort
+  与 RT preempt 负向按预期；设备 `waiterprecheck` 实测 `sleep_policy=0->3->0`、
+  `running_policy=0->3->0`；设备预检 `work/tmp/r8-precheck-final.out` **RESULT: PASS**
+  （`waiter_cpu=5 park_cpu=4` exact、`cma=26 hh=0`、gl sha `b88910f0…`）。
+- **真机执行**（RUNBOOK-R8，USB serial `HJS5T18A24021273`，fresh boot boot_id
+  `4f05f298-d1c9-4926-9a4e-255776d8dd10`）：r6fill 370000（pid 7020）→ memhold 160000
+  （pid 7041）→ host capture READY → `setsid ./gl` 启动 →
+  `MM_LEAKED=0xffffffef74fb2a00` → `S=0xffffffef74fb0000 slot=12/36` → `r6-post guard=ok
+  tpl_groups=1 tpl_msgs=9` → `[probe] write rc=0` → `r6 stream: mode=dgram_tpl msgs=9
+  valid=1 slide=0x147fa00000 2MB_aligned=1` → `WRITE-LANDED` → `HKIP-PID0-VERIFY PASS` →
+  `write2/3 rc=0/0` → **`B_PROOF_MARKER stage=1 uid=0 euid=0 gate_fd=4 gate_errno=0`** →
+  子进程 `Uid: 0 0 4294967279 0`、`CapEff: 0000007fffffffff` →
+  `CLEANUP(bootid-restore) rc=0`（+298.7s）。七次 walk 全部 `waiter-armed … guard=ok` /
+  `sched_setattr=0 … waiter_guard=… guard=ok` / `walk completed`，无 panic/ABORT/guard=fail。
+- **设备状态**：`sys.boot.reason=reboot,adb`、boot_id 未回退；成功即停（未 kill
+  B/父/memhold/r6fill、未 reboot、未清 boot-once、未重跑同 boot）。
+- **证据**：EVIDENCE §九·三十五；host `work/logs/dev-v8-full-r8.{raw,log}`（raw sha
+  `6727da4f…`、log sha `ddd81f5c…`）、设备日志 `work/logs/dev-v8-full-r8.devicefile`
+  （12892B，sha `c5d4f2b6…`）；RUNBOOK `handoff/RUNBOOK-R8.md`（§5 执行记录）。
+- **残余**：R8-R1..R8-R8 仍按概率性记录（本次一次成功不消除）。
+

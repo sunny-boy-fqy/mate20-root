@@ -1,5 +1,7 @@
 # RUNBOOK：r3 真机执行（Fix A/B/C/D 后，新设备二进制）
 
+> **状态（2026-12-19 标注）**：历史手册，已执行：r3 clean failure（KernelSnitch 失败）→ r4 clean failure（guard ok=0）；后续见 R4/R5..R8。当前手册为 `RUNBOOK-R8.md`。
+
 > 前置：QEMU v11 回归 `scap-null-v11-r1` 与 `scap-null-v11-d200` 均 SUCCESS（见
 > `work/logs/v11-qemu-stats.txt` 与 `work/logs/scap-null-v11-*.log`）；R3 方案
 > `work/diag/DEVICE-FIX-PLAN-R3.md` rev3 经两名审查员 ACCEPT；设备 USB adb 在线。

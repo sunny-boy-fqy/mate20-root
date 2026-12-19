@@ -1,5 +1,7 @@
 # RUNBOOK：r5 真机执行（R4：order-3 align/burst + Fix A-D）
 
+> **状态（2026-12-19 标注）**：历史手册，已执行：r5 首次 PI walk kernel panic；后续见 R6..R8。当前手册为 `RUNBOOK-R8.md`。
+
 > 前置：QEMU v12 回归 `scap-null-v12-r1` 与 `scap-null-v12-d200` 均 SUCCESS
 > （`work/logs/v12-qemu-stats.txt`、`work/logs/scap-null-v12-*.log`）；R4 方案 rev3/rev4 与
 > 最终 diff 经两名审查员 ACCEPT（`work/diag/DEVICE-FIX-PLAN-R4.md`、

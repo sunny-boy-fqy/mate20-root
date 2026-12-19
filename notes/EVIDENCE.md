@@ -2,6 +2,8 @@
 
 > 本文件只收录**有日志/反汇编/源码依据**的结论，每条给出来源文件。
 > 结论过期或相互矛盾的，以本文件为准；历史轮次文档仅作过程记录。
+> **最新结论：§九·三十五（2026-12-19 真机 R8 全链成功，uid 0 + proof marker）。**
+> 早期章节的"110 项"指当时 `verify-offsets.py` 的检查数，当前为 121 项。
 
 ---
 
@@ -10,7 +12,7 @@
 | 结论 | 依据 |
 |---|---|
 | 华为 HMA-AL00 原厂内核（4.14.116）可在 QEMU TCG 跑到用户态，8 核，`hw_futex_pi_enabled=1` | `work/baseline/qemu-boot-ok.log` |
-| 110 项关键结构体偏移与设备一致 | `python3 scripts/verify-offsets.py`（110/110） |
+| 偏移回归 121 项：字段偏移 + `sizeof` + 必需符号（重建内核 121/121；设备偏移另由 `Image-hma` 反汇编定值，见 `REFERENCE-TABLE.md §6.0`） | `python3 scripts/verify-offsets.py`（121/121） |
 | 该内核无 `CONFIG_VIRTIO`、无 `CONFIG_DEVTMPFS` ⇒ 只能用 initramfs，`/dev` 是 cpio 里静态节点 | `scripts/mk-initramfs.sh` |
 | PID 1 是自编静态 aarch64 程序，非 busybox | `scripts/qemu-init.c` |
 | QEMU 必须 `-cpu cortex-a76` + `hhee_enable=false` + `cma=0` | `notes/PATCHES.md`、`work/PATCHES.md` |
@@ -2612,3 +2614,61 @@ buddy 合并/被偷走风险（guard-ok 首写 panic 统计为 0/10，但未证�
     但仍首轮 walk panic；与 R6 共同点是都在 `sched_setattr` walk 入口崩溃且未返回。
     需在 R7-R1..R4 残余（S 页物理归属仍未直接证明/可能被后台或低阶替换）与设备
     walk 几何/运行时差异之间做进一步静态/动态区分；按约束停止，不盲目重试。
+
+## 九·三十五、★★★ 真机 R8 全链成功：uid 0 + 全 capability + proof marker（2026-12-19）
+
+**结论：R8 修复了 r5/r6/r7 的“首轮 PI walk 即 panic”根因（carrier→walk 窗口内
+stale waiter 被调度/异常覆盖）。真机 HMA-AL00 上首次完整跑通 uid 2000 → uid 0，
+七次 walk 全部 `waiter-armed guard=ok` / `sched_setattr=0 waiter_guard=…guard=ok`，
+无 panic、无 ABORT、无 guard=fail。**
+
+- 设备：`HJS5T18A24021273`（HMA-AL00，4.14.116）。启动前 fresh boot（`reboot,adb`，
+  `normal:COLDBOOT`），boot_id `4f05f298-d1c9-4926-9a4e-255776d8dd10`；
+  运行后 **boot_id 未回退、`sys.boot.reason=reboot,adb`、无 panic/重启**。
+- 二进制：`exploit/build/ghostlock-dev-unix-null`
+  sha256 `b88910f0b38ea17271c29dc804e7286d2dbe4403fb80be976f0b26be539cc938`
+  （= `scripts/r6-device-precheck.py` 的 `EXPECTED_GL_SHA`；R8 源码 commit
+  `0349977`/`b676770`/`3424438`/`c7517f3`）。helper：waiterprecheck `383b4c46…`、
+  streamtest `4acf4f0b…`、memhold `e2a28d82…`、r6fill `864af886…`、opathtest `555a7ec3…`。
+- 预检（`work/tmp/r8-precheck-final.out`，**RESULT: PASS**）：fresh boot + `am kill-all`
+  → `r6fill 370000`（pid 7020，free 369946，held 109640）→ `memhold 160000`
+  （pid 7041，free 159970，held 208865，oom=-1000，VmRSS 835776kB）；
+  zone `free=159410 cma=26 hh=0`；`A0_est=99262 ≥ A0_req=59255`；
+  `Cpus_allowed_list=0-7`；waiterprecheck `ok=1 rlimit_nice=40/40
+  affinity_sel main_cpu=2 waiter_cpu=5 park_cpu=4 masks=main:exact,waiter:exact,park:exact`
+  （core_ctl 使 `{6}→{4,5,6}`、`{7}→{4,5,7}`，故选 5/4）；无 `.gl-boot-once`/proof/残留。
+- 运行（2026-12-19 13:09:51 +0800 起 capture；成功于 `+298.7s`；设备日志
+  `/data/local/tmp/gl-full-r8.log` 12892B，pull 为 `work/logs/dev-v8-full-r8.devicefile`，
+  sha256 `c5d4f2b6380d8b44baeff564ca94748ad7bbbe71536e3cd4a93fe80a4cffd205`；
+  host capture `work/logs/dev-v8-full-r8.{raw,log}`，raw sha256
+  `6727da4f0710d1c0b803828d65972dbffb0cc96d6dc75243860b7ad056a5b8b6`）。
+  关键序列：
+  * `[ks] MM_LEAKED=0xffffffef74fb2a00`（+163.9s）→ live child
+    `mm=0xffffffef74dab100`，`S=0xffffffef74fb0000 slot=12/36`。
+  * `r6-post: mm=81/2916/2702->80/2880/2701 skbuff_delta=(0,0) dma4k_delta=(2,9)
+    f4k_delta=1 tpl_groups=1 tpl_msgs=9 pcp0=335->335 hh=0->0 A=23251
+    free=23304->23304 guard=ok`。
+  * `[probe] write rc=0` → `[capture] r6 stream: mode=dgram_tpl msgs=9 valid=1
+    slide=0x147fa00000 2MB_aligned=1` → `[probe] vsize(after)=… WRITE-LANDED`
+    → `SLIDE-CHAIN`（random_table/init_cred/empty_zero_page/hkip_uid/gid 均为
+    System.map + slide，`SYMBOL-SOURCE: none`）。
+  * `HKIP-PID0-COLLAT zero8 rc=0 AFTER=00000000-…` → `HKIP-PID0-VERIFY: … PASS`
+    → `write2/3 rc=0/0` → `B_PROOF_MARKER stage=1 uid=0 euid=0 gate_fd=4
+    gate_errno=0 (parent shell-SID view)`。
+  * `child status: Uid: 0 0 4294967279 0`、`CapEff: 0000007fffffffff`（全 capability）。
+  * 成功后的 `CLEANUP(bootid-restore): boot_id data -> 0xffffffef74fb0700 rc=0;
+    parking for ever` 与 QEMU `scap-null-v8` 基线一致（host capture 在 marker 后
+    2s 被停，故 cleanup 只出现在设备侧日志）。
+  * 七次 walk 的 `waiter-armed` 均为 `main_cpu=2 waiter_cpu=5 park_cpu=4
+    policy=0->3 nice=-20 … guard=ok`，随后的 `sched_setattr(tid …)=0 errno=0
+    carrier_rc=-1 carrier_errno=99 waiter_guard=nv=…->… vol=1->1 guard=ok`，
+    全部 `walk completed`；无 `guard=fail`/`ABORT-*`/`Kernel panic`。
+- 判读：r7 的 `carrier landed ... triggering walk` 后立即崩溃消失；R8 中同一位置
+  变为 `sched_setattr` 正常返回且 `walk completed`，证明 R8 的 per-slot + 独立
+  exact-singleton CPU + 信号阻塞 + cmp_done 握手 + post-carrier guard 消除了
+  设备 clang 帧（`do_notify_resume 0x160 + __schedule 0xd0`）覆盖 waiter 的路径。
+  静态几何（`scripts/check-device-waiter-geometry.py` PASS，含 Image-hma
+  `0x81e3600`/`0x81e3640` 两处 `core_ctl_spread_affinity`）与设备实测一致。
+- 残余（仍未消除，按 R8-R1..R8 记录）：FIQ/EL1 IRQ/`prev==next` 无计数覆盖、
+  capture 物理归属、memhold/zram 漂移等；本次一次成功不改变这些概率性残余。
+  成功即停：未 kill B/父/memhold/r6fill、未 reboot、未清 boot-once、未重跑同 boot。

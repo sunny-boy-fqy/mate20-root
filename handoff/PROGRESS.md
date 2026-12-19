@@ -1,5 +1,7 @@
 # PROGRESS：2026-12-17 真机 r1 → panic；审查；r2 修复方案与实施
 
+> **历史记录（2026-12-17）**：本文件描述 r1 panic 后的状态与 R2 修复；r2–r7 已执行（r2–r4 clean failure、r5–r7 首轮 walk panic），**r8 于 2026-12-19 全链成功**。当前状态见 `handoff/README.md` §0、`handoff/RUNBOOK-R8.md`、`notes/EVIDENCE.md` §九·三十五。
+
 详细时间线与本轮产出（供 Claude Code 接管时快速对齐）。权威证据见
 `notes/EVIDENCE.md` §九·三十三 与 `notes/CURRENT-STATE.md` §七。
 

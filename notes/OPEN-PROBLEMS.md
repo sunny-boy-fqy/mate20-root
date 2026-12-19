@@ -2,6 +2,13 @@
 
 > 状态见 [CURRENT-STATE.md](CURRENT-STATE.md)，证据见 [EVIDENCE.md](EVIDENCE.md)。
 > 本文只写"还不知道什么"和"怎么验"。源码根：`build/Code_Opensource/kernel/`。
+>
+> **★ 2026-12-19 摘要**：§1–§3 的问题（无特权丢弃目标 slab、`.bss` 路线第一笔写、
+> 真机符号地址）**已在 QEMU 上全部解决并在真机验证一次**（R8 真机全链成功，
+> `EVIDENCE §九·三十五`）；下文 §1–§3 保留为过程记录。**当前真正未解的是 R8 残余
+> R8-R1..R8-R8**（waiter 覆盖不可完全消除、FIQ/EL1 IRQ/`prev==next` 无计数、
+> capture 物理归属、memhold/zram 漂移、core_ctl 依赖 readback 等），详见
+> `work/diag/DEVICE-FIX-PLAN-R8.md` §3/§8.4 与文末 §6。
 
 ---
 
@@ -711,10 +718,10 @@ DIAG after target emptied: slabs=61     ← -36、丢弃
 ```
 
 ```
-## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）## 4. 设备连接（硬阻塞）
+## 4. 设备连接（2026-12-11 时为硬阻塞；**已解决**：12-12 起设备可连，12-19 真机 R8 成功）
 
-`adb devices` 自始至终为空。真机上的一切（`/proc/config.gz` 之外的运行时事实、
-符号可读性、SELinux 限制、CFI 下的实际行为）都还没验证过。
+（历史记录）当时 `adb devices` 为空，真机上除 `/proc/config.gz` 之外的运行时事实、
+符号可读性、SELinux 限制、CFI 下的实际行为都还没验证过。后续结果见 `DEVICE.md §十`。
 
 ---
 
@@ -728,3 +735,26 @@ DIAG after target emptied: slabs=61     ← -36、丢弃
 | 用 `.data` 里的静态指针当落点 | 文件里这些槽是 0，真值由 `R_AARCH64_RELATIVE` 在启动时填（addend + 位移） | EVIDENCE §3.3 |
 | `/proc/self/pagemap` 拿物理页 | 4.14 起需要 `CAP_SYS_ADMIN` | EVIDENCE §六 |
 | 写字符串（如 `core_pattern` 内容） | 写原语只能写指针或 NULL | EVIDENCE §四 |
+
+---
+
+## 6. 当前残余风险（2026-12-19，R8 真机成功之后仍按概率性记录）
+
+来源 `work/diag/DEVICE-FIX-PLAN-R8.md` §3 / §8.4；一次成功不消除它们：
+
+| 编号 | 残余 | 缓解 / 状态 |
+|---|---|---|
+| R8-R1 | waiter 覆盖不可完全消除：`prev==next` 的 `__schedule`、FIQ、carrier epilogue 内 EL1 IRQ 均无计数；`nv` 门非物理证明；`nv` 检查后到 `sched_setattr` 前仍可能被抢 | W 阻塞全部信号 + 独立 exact-singleton CPU + nice -20 + main busy 降低概率 |
+| R8-R2 | 设备上 `/proc/self/task/<tid>/status`、`sched_getaffinity`、`setpriority(-20)` 等可能因 SELinux/权限失败 | walk 前 fail-closed；预检需要 sibling helper（waiterprecheck） |
+| R8-R3 | fair 策略切换（OTHER↔BATCH）仍走 `dequeue/enqueue_task_fair`；若 HRTICK 被打开可能 `resched_curr` | 默认 HRTICK=false；列为残余 |
+| R8-R4 | park 旧 W 的 `set_user_nice(-20→0)`/迁移会触发 resched/stop_one_cpu，覆盖旧 waiter | 依赖 slot/pair 不复用（全局 pair-reuse fail-closed）；parked W 留在 park CPU（最多 ~7 个），success 即停不清理；超过 16 次 gl_write fail-closed |
+| R8-R5 | `nv`/`vol` 门可能因迁移/stopper/正常唤醒统计假阳性 | 安全 fail-closed abort，不会误判成功 |
+| R8-R6 | 去掉 carrier 后/walk 前日志与 delay 后，若再次 panic，host 最后完整行是 `waiter-armed:`/`W WAIT...`，按最后 armed 行 + 重启判断 | 分析纪律 |
+| R8-R7 | R7-R1..R6 捕获残余不变（S 页物理归属未直接证明，可能被后台偷走/拆散） | 若再次首轮 panic，先判断 waiter 残余 vs 捕获 miss |
+| R8-R8 | core_ctl 扩张实测（设备 readback `{6}→{4,5,6}`、`{7}→{4,5,7}`，故选 waiter 5 / park 4）；选择逻辑依赖 readback | 设备策略/cgroup 变化使 exact singleton 不可得 → fail-closed 不 walk；预检 `affinity_sel` 硬门 |
+
+**已关闭（不再需要处理）**：§1 无特权丢弃（固定几何 groom + AF_UNIX order-3 报文，
+QEMU 10/10、真机 R8 一次成功）；§2 `.bss` 第一笔写；§3 真机符号地址（零符号捕获 +
+`Image-hma` 符号表）；旧 S2/HKIP 后端（`task+0x5F8` 清零替代）；`E-0x1d0`（HLK 参考，
+HMA 为 0x1f0）。
+

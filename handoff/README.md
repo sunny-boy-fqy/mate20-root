@@ -1,12 +1,32 @@
-# Handoff：HMA-AL00 真机 GhostLock v8（2026-12-17，交接给 Claude Code）
+# Handoff：HMA-AL00 真机 GhostLock（当前状态 2026-12-19）
 
-> 本文件是给接手者（Claude Code）的入口。先读本文件，再按需读 `handoff/PROGRESS.md`、
-> `handoff/RUNBOOK-R2.md`、`handoff/FILES-AND-REVIEW.md`。
+> 本文件是给接手者的入口。先读本文件，再按需读 `handoff/PROGRESS.md`（R1 过程记录）、
+> `handoff/FILES-AND-REVIEW.md`（文件与审查状态）、`handoff/RUNBOOK-R8.md`（当前执行手册）。
 > 项目根：`/home/fangqiyu/projects/mate20-root`。
 
-## 0. 一句话现状
+## 0. 一句话现状（2026-12-19）
 
-- 真机 r1（唯一一次 full 尝试）在 2026-12-17 17:44:36 启动，约 94s 后设备 **kernel panic**
+- **真机 R8 全链成功（一次）**：`RUNBOOK-R8.md` 流程（fresh boot → precheck PASS →
+  capture → READY → `setsid ./gl`）在 HMA-AL00 上完整跑通 uid 2000 → uid 0：
+  `r6-post guard=ok` → `WRITE-LANDED` → `slide=0x147fa00000 2MB_aligned=1` →
+  `HKIP-PID0-VERIFY PASS` → `write2/3 rc=0/0` → `B_PROOF_MARKER stage=1 uid=0 euid=0`、
+  子进程 `Uid: 0 0`、`CapEff=0000007fffffffff`；无 panic、boot_id 未回退。
+  设备二进制 `b88910f0…`；证据 `notes/EVIDENCE.md` §九·三十五、`work/diag/R8-GATE-SUMMARY.md`、
+  `work/logs/dev-v8-full-r8.{raw,log}`。**一次成功不构成成功率结论**；残余 R8-R1..R8-R8
+  （`work/diag/DEVICE-FIX-PLAN-R8.md` §3/§8.4）仍按概率性记录。
+- 历史：r1–r7 均失败（r1 panic；r2–r4 clean failure；r5–r7 首轮 PI walk kernel panic），
+  逐轮记录见 `notes/EVIDENCE.md` §九·三十三/三十四 与 `notes/DEVICE.md` §十。
+- **当前产物**：`exploit/build/ghostlock-dev-unix-null`（sha256
+  `b88910f0b38ea17271c29dc804e7286d2dbe4403fb80be976f0b26be539cc938`）；
+  预检 `scripts/r6-device-precheck.py`（`EXPECTED_GL_SHA` 已锁 R8）；静态几何
+  `scripts/check-device-waiter-geometry.py` PASS；`scripts/verify-offsets.py` 121/121。
+- **下一步**：见 `notes/CURRENT-STATE.md` §五（残余收敛 / 可选重复统计 / 防御性交付）；
+  任何新修复仍须两名独立审查 ACCEPT 后再上真机；真机执行严格执行 RUNBOOK-R8 的
+  预检与成功即停纪律，写操作须先获用户许可。
+
+### 历史现状（2026-12-17，r1 panic 后；已被 R8 成功取代，仅作背景）
+
+- 真机 r1（首次 full 尝试）在 2026-12-17 17:44:36 启动，约 94s 后设备 **kernel panic**
   （`kernel_panic,fatal_exception` / `AP_S_PANIC`），无成功标记；设备侧日志因 f2fs 未落盘全零
   （6289B），当时主机没有实时捕获。设备重启后一切正常（USB adb 在线）。
 - 两名新审查员（reviewer-capture / reviewer-kernel）独立复核后的结论：
@@ -36,32 +56,16 @@
     dev `516d8fbcf87238e77c50674d3d527cbe7e17e31a45b22803f154e77a67175081`、
     scap-null `03d67a3ad00f3eac6faa33a5786d69dc2c0d6296db715c4576e3c674f148514d`、
     d200 `3b7cfbca4518274361780cad207e4ee48e9fd2c2efe28c5161ad9d12eedab077`。
-  - **当前磁盘上的构建（18:53，仅注释更正后重建）**：
-    - `exploit/build/ghostlock-dev-unix-null` = `a8c7e28ecdcff0afefed33f65e6d2da438b53510b7b1e0eb7a1ba9417d1af850`
-    - `exploit/build/ghostlock-scap-null` = `1425e74d412de188302e1d48eb922f258b6591c4777d9f187c8b82b94e31c71e`
-    - `exploit/build/ghostlock-scap-null-d200` = `f37678cd0f6154d85bf0f9e76281fbbab019b3b2f72a176848efb9bd5f7961b2`
-    - 与 18:32 构建的 `.text`/`.rodata` 完全相同（仅 DWARF 行号差异）。
-  - `ghostlock-scap-null-hkipneg` = `12f459fd6f6837f367a009d8c39a442f0742493004548f4df6ef890e276c1e9a`；
-    `ghostlock-scap-null-neg` = `a16b1ba03960e5493bb651cf0eca74ca726ee85e9bf6289f53b1a55f1b356dd8`。
-- QEMU 回归：
-  - `work/logs/scap-null-v10-r1.log`：**SUCCESS**（601s；guard `mm slabs 71 -> 70 ok=1`；
-    `hit_copy=frag`；`HKIP-PID0-VERIFY PASS`、`write2/3 rc=0/0`、
-    `B_PROOF_MARKER stage=1 uid=0 euid=0 gate_fd=4`、`CLEANUP(bootid-restore)`；无 panic）。
-  - `work/logs/scap-null-v10-d200.log`：**SUCCESS**（349s；guard `mm slabs 72 -> 71 ok=1`；
-    `hit_copy=frag`；`HKIP-PID0-VERIFY PASS`、`write2/3 rc=0/0`、
-    `B_PROOF_MARKER stage=1 uid=0 euid=0 gate_fd=4`、`CLEANUP(bootid-restore)`；无 panic）。
-  - `work/logs/v10-qemu-stats.txt` 已有 r1 与 d200 两行。
-- **最终复核：两位审查员均 ACCEPT，可进入 r2。** reviewer-kernel（18:49，ACCEPT）的两个前置项
-  （runbook 先建 0 字节日志文件、d200 SUCCESS）已处理；reviewer-capture（18:57，ACCEPT，无阻塞项）
-  的非阻塞文档/脚本细化已全部应用（READY 轮询循环、`setsid` 预检、重连说明、旧句修正）。
-- **捕获自检 2**（ts 模式改为 `"w"` 后）：65 行（READY+4 paced+60 burst）BYTE_IDENTICAL；raw 首行
-  为 READY；ts 首行为 `# capture start`；设备临时文件已删。
-- **r2 真机尚未执行**。下一步顺序：等 reviewer-capture 最终复核 → push 当前设备二进制
-  `a8c7e2…`（或 18:32 的 `516d8f…`，.text/.rodata 相同）到 `/data/local/tmp/gl` → 按
-  `handoff/RUNBOOK-R2.md` 跑 r2 → 按判定表分析。**在设备上运行任何完整链之前，仍遵守“先审查
-  再执行”的规矩。**
+  - 18:53 构建（仅注释更正后重建）：
+    - `exploit/build/ghostlock-dev-unix-null` = `a8c7e28e…`
+    - `exploit/build/ghostlock-scap-null` = `1425e74d…`
+    - `exploit/build/ghostlock-scap-null-d200` = `f37678cd…`
+    与 18:32 构建的 `.text`/`.rodata` 完全相同（仅 DWARF 行号差异）。
+- QEMU 回归：`scap-null-v10-r1.log` SUCCESS（601s）、`scap-null-v10-d200.log` SUCCESS（349s）。
+- **最终复核：两位审查员均 ACCEPT。** r2 随后执行（clean failure），r3–r7 迭代，
+  **r8 成功**。
 
-## 1. 设备当前状态（2026-12-17 18:45）
+## 1. 设备状态快照（2026-12-17 18:45；历史，已被 R8 成功取代）
 
 - 传输：**USB adb**，serial `HJS5T18A24021273`（`adb devices` 显示 device，transport usb:1-4）。
   不用无线 ADB（之前多次掉线）。不要一次跑多个 QEMU（会 OOM）。
@@ -88,7 +92,7 @@
 - 旧 tree `tree-365887d1e4aa944d` 已 done（r1 单次尝试，panic）。
 - Claude Code 没有 DSH 的 timeline/goal 工具；以本 handoff + 文档为准。
 
-## 3. 接管后请先做（按顺序）
+## 3. 接管后请先做（2026-12-17 版本；历史）
 
 1. **d200 已 SUCCESS**（`work/logs/v10-qemu-stats.txt`：r1 SUCCESS 601s，d200 SUCCESS 349s；
    均 guard ok=1、hit_copy=frag、marker stage=1、无 panic）。无需重跑。
@@ -103,9 +107,9 @@
    - 结束按 `RUNBOOK-R2.md` 判定；panic 后记录 boot_id/uptime/boot reason 并**停止**，先分析再改。
 4. 根据 r2 主机日志按 `DEVICE-FIX-PLAN-R2.md` §5 判定表分析；每次改代码后再审查、再跑。
 
-## 4. 关键文件
+## 4. 关键文件（2026-12-17 版本；当前以 `notes/INDEX.md` 与 `RUNBOOK-R8.md` 为准）
 
-- 计划/审查：`work/diag/DEVICE-PLAN-V9.md`（已归档/被取代）、`work/diag/DEVICE-FIX-PLAN-R2.md`（当前修复方案与判定表）、
+- 计划/审查：当前 `work/diag/DEVICE-FIX-PLAN-R8.md`（方案）+ `work/diag/R8-GATE-SUMMARY.md`（门禁/结果）；历史 `DEVICE-PLAN-V9.md`、`DEVICE-FIX-PLAN-R2..R7.md`、
   `work/diag/DEVICE-RUN-PLAN-A.md`（历史 + §0.12.2 r1 记录）、`work/diag/GEOMETRY-DEVICE-2026-12-14.md`、
   `work/diag/E-CARRIER-CANDIDATES.md`。
 - 交接：`handoff/PROGRESS.md`、`handoff/RUNBOOK-R2.md`、`handoff/FILES-AND-REVIEW.md`。
@@ -123,9 +127,10 @@
 - 不 remount、不 root、不刷机、不改系统分区；设备写仅限 `/data/local/tmp`（gl、运行日志/pid）
   与既定的临时标记清理。
 - 每次 panic 后**停止**，记录 boot_id/uptime/boot reason/主机日志，先分析再改代码；不要盲目重试。
-- 成功判据：主机日志出现 `HKIP-PID0-VERIFY ... PASS`、`write2/3 rc=0/0`、
-  `B_PROOF_MARKER stage=1 uid=0 euid=0`，且无 panic/重启/ADB 断连。成功即停：不 kill B/父、
-  不 reboot、不清 boot-once、不重跑同 boot。
+- 成功判据（R8 版见 `RUNBOOK-R8.md` §3）：主机日志出现 `waiter-armed … guard=ok`、
+  `sched_setattr(...)=0 … waiter_guard=… guard=ok`、`HKIP-PID0-VERIFY ... PASS`、
+  `write2/3 rc=0/0`、`B_PROOF_MARKER stage=1 uid=0 euid=0`，且无 panic/重启/ADB 断连。
+  成功即停：不 kill B/父、不 reboot、不清 boot-once、不重跑同 boot。
 - 缺失 marker 但前两项存在只能记“gate 未验证”，不判成功。
 - 运行期间不要轮询设备 `/proc`/不额外开 shell；只让 host capture 读主机文件。
 - 不要用无线 ADB；用 USB serial `HJS5T18A24021273`。

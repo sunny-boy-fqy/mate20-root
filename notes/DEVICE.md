@@ -1,18 +1,24 @@
 # 真机目标（HMA-AL00）
 
-> 状态：**受阻**。`adb devices` 自始至终为空，真机上的一切都没跑过。
+> 状态：**已达成（2026-12-19，一次）**。R8 在真机上完整跑通 uid 2000 → uid 0
+> （`B_PROOF_MARKER stage=1 uid=0 euid=0`，无 panic）；残余 R8-R1..R8 仍按概率性记录。
 > 源码根：`build/Code_Opensource/kernel/`。靶场侧的结论见
 > [END-TO-END.md](END-TO-END.md)、[EVIDENCE.md](EVIDENCE.md)。
+>
+> **阅读导航**：本文 §一~§五 与 §五·补* 是 2026-12-11 ~ 12-13 的侦察与早期真机
+> 记录（每条都是当时的事实，许多已被后续进展取代——例如 `/proc/slabinfo`
+> 后来实测**可读**，见 §五·补十三）；真机演进（r1..r8、载体 `0xad01`、order-3 AF_UNIX 报文、
+> 零符号 slide 捕获、R4–R8 修复）见文末 **§十**。
 
 ---
 
 ## 一、三条要求
 
-| # | 要求 | 状态 |
+| # | 要求 | 状态（2026-12-19 更新） |
 |---|---|---|
-| (a) | groom 必须**无特权**（uid 2000、零 capability、SELinux 受限） | ❌ 端到端那次的丢弃杠杆是 root-only 的 `shrink` |
-| (b) | 需要真机的符号/数据地址 | ❌ 没有真机 `Image`/`System.map`；`/proc/kallsyms` 可读性未知 |
-| (c) | 全链**不经过任何间接调用**（真机 `CONFIG_CFI_CLANG=y`） | ✅ 已按此设计并在靶场验证 |
+| (a) | groom 必须**无特权**（uid 2000、零 capability、SELinux 受限） | ✅ 真机实现：S2-free `task+0x5F8` 清零 + 固定几何 groom + order-3 AF_UNIX 报文（§十） |
+| (b) | 需要真机的符号/数据地址 | ✅ 真机实现：零符号捕获 `sched_class` → slide（slide `0x147fa00000`，2 MB 对齐）+ 设备 `Image-hma` 反汇编定值偏移（`REFERENCE-TABLE.md §6.0`） |
+| (c) | 全链**不经过任何间接调用**（真机 `CONFIG_CFI_CLANG=y`） | ✅ 只用 `rb_erase` 数据指针写，无 fops/无间接调用 |
 
 ---
 
@@ -82,7 +88,7 @@ CONFIG_KALLSYMS_ALL=y
 
 ---
 
-## 四、无特权 groom：机制已知，流水线未成
+## 四、无特权 groom：机制已知，流水线未成（2026-12-12 状态；已被 §十 / EVIDENCE §九 取代）
 
 ### 机制（独立探针已跑通，`work/logs/groom2-r5.log`）
 
@@ -126,7 +132,7 @@ drain 阈值是"第 15 次插入"（因为比较的是 `oldpage->pobjects > s->c
 
 ---
 
-## 五·补、真机上取 slab 数字：`/proc/slabinfo` 是 0600，sysfs 是 0644
+## 五·补、真机上取 slab 数字：`/proc/slabinfo` 是 0600，sysfs 是 0644（2026-12-11 笔记；**后实测 `/proc/slabinfo` 可读**，见 §十）
 
 groom 需要 `objs_per_slab`（决定对象下标）与 `slabs`/`partial`（判据）。
 `/proc/slabinfo` 权限是 `S_IWUSR|S_IRUSR`，非 root 打不开。但 `mm/slub.c` 里
@@ -617,3 +623,58 @@ toolchain/aarch64--glibc--stable-2020.02-2/bin/aarch64-linux-gcc -O2 -static \
 adb push work/dev/perf_probe_arm64 /data/local/tmp/perf_probe
 adb shell 'cd /data/local/tmp && chmod 755 perf_probe && ./perf_probe'
 ```
+
+---
+
+## 十、真机演进记录（2026-12-12 ~ 12-19；以 `notes/EVIDENCE.md` 为准）
+
+### 10.1 关键事实更正（相对前文）
+
+| 原判断（前文） | 实测更正 | 依据 |
+|---|---|---|
+| `/proc/slabinfo` 0600 不可读 | **可读**（`mm_struct 396 396 896 36 8 ... slabdata 11 11 0`），可用于 guard | `EVIDENCE §九·三十三`（2026-12-17） |
+| `/sys/kernel/slab/*` 可作 guard | 被拒（旧 guard 在设备上 FAIL-OPEN）；改用 `/proc/slabinfo` 并 fail-closed | `EVIDENCE §九·三十三` |
+| xattr 路径（`setxattr`/`memfd fsetxattr`） | 设备 SELinux 全部 EACCES（`xattr=0`）；改用 AF_UNIX 报文 | `EVIDENCE §九·七` |
+| AF_UNIX 32448B 报文是"order-3 分配" | 实为 16 KiB order-2 head + 16 KiB order-2 frag（`SKB_MAX_ALLOC=16064`）；**48832B**（frag 直接 order-3）与 R6 的 36544B stream、R7 的 3776B TPL dgram 才是直取 order-3 的载荷 | `2026-12-18-R5-review.md` |
+| 链路需要 pipe/S2 后端才能清零 HKIP | S2-free：`rb_erase` 附带写把 `task+0x5F8` 清 8 字节（`GL_HKIP_PID_ZERO_COLLAT`）；QEMU 正向/负向均通过 | `EVIDENCE §九·三十一补` |
+| 需要可读 kallsyms 或 perf 取 slide | 零符号：fake lock owner → `rt_mutex_setprio` 把 `&rt_sched_class` 写入 fake task（`FT+0x150`），`MSG_PEEK`/AF_UNIX drain 读回 → slide | `EVIDENCE §九·二十六/二十七/三十` |
+| `E-0x1d0`（waiter 深度） | 那是 HLK-AL00 参考；HMA 静态 **0x1f0**（`D_c=0x248, D_W=0x1f0, off=0x58`），设备 `Image-hma` 逐帧复核自洽 | `2026-12-18-R5-review.md` §3 |
+| 写原语"一条写同时满足 HKIP 放行与 rb_erase 安全" | 结构性不可能（两处约束互斥） | `EVIDENCE §九·二十八补` |
+
+### 10.2 真机运行时间线（每次失败都 panic，除 R8）
+
+| 轮次 | 日期 | 设备二进制 | 结果 | 根因 / 修复 | 证据 |
+|---|---|---|---|---|---|
+| r1 | 12-17 17:44 | `e30ab…` | kernel panic（~94s） | 首轮 walk panic；疑似回收 miss/目标页非我们；无实时捕获 | `EVIDENCE §九·三十三` |
+| r2 | 12-17 19:05 | `a8c7e28e…` | clean failure `ABORT-NO-DISCARD`（guard=0） | 设备 `GL_FORCE_UNIX_SPRAY` 下 `armed=0`（`xattr` 目录缺失）+ ksnitch 后 20s 暴露窗口 → Fix A/B/C/D | `EVIDENCE §九·三十四` |
+| r3 | 12-17 19:52 | `998226ff…` | clean failure（leaker A 的 KernelSnitch 三次 attempt 失败） | 侧信道噪声/失败，未到写阶段 | `EVIDENCE §九·三十四 §6` |
+| r4 | 12-17 20:14（R3 二进制） | `998226ff…` | clean failure（guard ok=0，release 丢弃 125 slabs 全 order-0） | 后台漂移污染 partial slab + 新 slab 回退 order-0 → R4 order-3 shaping + 立即分配 pre/A/post | `EVIDENCE §九·三十四 §7-§8` |
+| r5 | 12-17 21:22 | R4 `0b8cd289…` | kernel panic（guard ok=1 后首轮 PI walk） | 当时判断为页归属 miss；R8 证实根因是 waiter-stack 被覆盖 | `EVIDENCE §九·三十四 §11` |
+| r6 | 12-18 | `c1809246…` | kernel panic（r6-post guard=ok 后首轮 walk） | 同上，walk-on-stale 残余/waiter 覆盖（R8 定因） | `EVIDENCE §九·三十四 §12` |
+| r7 | 12-18 | `488646c9…` | kernel panic（r6-post guard=ok 后首轮 walk，`carrier landed` 后无 `sched_setattr`） | 同样在首轮 walk 立即 panic；独立 R5 审查已确认 walk 几何自洽 | `EVIDENCE §九·三十四` |
+| **r8** | **12-19 13:14** | **`b88910f0…`** | **成功：uid 0 + proof marker，7 次 walk 全过，无 panic** | waiter-stack 覆盖修复（per-slot + 独立 5/4 CPU + nice -20 + 信号阻塞 + cmp_done 握手）+ core_ctl exact-singleton | `EVIDENCE §九·三十五` |
+
+### 10.3 R8 真机成功要点
+
+- 预检 `work/tmp/r8-precheck-final.out` PASS：`waiter_cpu=5 park_cpu=4`（core_ctl 扩张
+  `{6}→{4,5,6}`、`{7}→{4,5,7}`）、`cma=26 hh=0`、r6fill 370000 + memhold 160000。
+- 全链：`MM_LEAKED=0xffffffef74fb2a00` → `S=0xffffffef74fb0000 slot=12/36` →
+  `r6-post guard=ok tpl_groups=1 tpl_msgs=9` → `[probe] write rc=0` →
+  `r6 stream: mode=dgram_tpl msgs=9 valid=1 slide=0x147fa00000 2MB_aligned=1` →
+  `WRITE-LANDED` → `HKIP-PID0-VERIFY PASS` → `write2/3 rc=0/0` →
+  `B_PROOF_MARKER stage=1 uid=0 euid=0` → 子进程 `Uid: 0 0`、`CapEff=0000007fffffffff`。
+- 设备未 panic：`sys.boot.reason=reboot,adb`、boot_id 未变（`4f05f298-…`）。
+- 残余 R8-R1..R8-R8 仍按概率性记录（`work/diag/DEVICE-FIX-PLAN-R8.md` §3/§8.4）。
+
+---
+
+## 附：原 `PLAN-VMEMMAP-PIPE-LEAK.md` 要点（已并入；2026-12-13）
+
+- vmemmap + pipe_buffer 页读通道（把 `mm_addr` 变成可读内核页）已在 QEMU 端到端成立
+  （`EVIDENCE §九·二十七补`）；设备上 pipe 路径受 `pipe-max-size` 限制，未作为真机最终路径。
+- 设备 `Image-hma` 反汇编证明 `task_struct`/`mm_struct` 偏移与重建内核差 0xF8/0x10
+  （见 `REFERENCE-TABLE.md §6.0`）。
+- 零符号 slide 主路径复核：`rt_mutex_setprio` 在 `core.c:4795/4801/4807` 写
+  `p->sched_class`（由 `prio` 决定），`check_class_changed` 的
+  `prev_class->switched_from` 是第二颗雷；fake task 需 9 个字段自洽；
+  判据：boot_id 的第二 qword 是附带写值而非 `init_user_ns`。
