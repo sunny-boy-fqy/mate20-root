@@ -47,7 +47,23 @@ QEMU 中 supervisor `pgid=0` 是因 QEMU init 未 `setsid`（真机 `setsid ./gl
   PDEATHSIG；非 42 stop 注释更正；`GL_R9_BOARD_GATE=1` 精确匹配；编译守卫移出
   嵌套；static checker 加强；`_d.bin` 无关改动已还原。
 
-## 5. 未做 / 下一步
+## 5. 真机 run（2026-12-19 20:05，用户授权“搞定就自己 reboot 上真机”）
 
-- 真机尚未运行：需两名审查员（第 5 轮）ACCEPT + 用户明确许可 + fresh boot，
-  严格按 `handoff/RUNBOOK-R9.md`。
+- 结果：**未取得 B_PROOF_MARKER；无 panic；boot_id `217c31ef…` 未变**。
+- 经过：fresh boot 后 precheck 其余门 PASS（gl `c77b8ce2…`），launch →
+  `[r9] supervisor pid=8670 … saved_nice=0` → `attempt 1/3 pid=8671 pgid_ok=1`
+  `child nice=0` → 完整 R8 链到 `r6-post guard=ok`、`waiter-armed guard=ok`、
+  `sched_setattr=0 … guard=ok`、`walk completed`、`WRITE-LANDED`、`SLIDE-CHAIN` →
+  **`[gl] REFUSE: a credential swap was already attempted in this boot (marker
+  exists)`**（陈旧 `/data/local/tmp/.gl-boot-once`，2026-12-19 13:14 R8 成功遗留）→
+  attempt park，supervisor 心跳持续。
+- 结论：R9 supervisor/attempt 路径与 R8 链在真机均正常（无 panic、无 42 重试
+  需求、nice=0、pgid 独立）；run 无效因旧 marker 未清，**未**清 marker、未重跑、
+  未 kill 残留（待用户指示清理旧 marker 后 fresh boot 再来一次）。
+- 证据：`work/logs/dev-v9-full-r9.{log,raw}`、`work/tmp/r9-precheck-final.out`、
+  记录于 `handoff/RUNBOOK-R9.md` §6。
+
+## 6. 下一步
+
+- 需用户移除陈旧 `/data/local/tmp/.gl-boot-once`（或授权我 adb 删除）后按 RUNBOOK-R9
+  做一次 fresh-boot R9 run；可选清理遗留 pid 8670/8671。
