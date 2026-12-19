@@ -1,6 +1,15 @@
 # 当前状态（唯一权威）
 
-> **★ 最新状态（2026-12-19 13:14 真机 R8 全链成功）**：R8（waiter-stack 覆盖修复 +
+> **★ 最新状态（2026-12-19 20:49 真机 R9 全链成功，同 boot 安全重试 supervisor）**：
+> R9（`c77b8ce2…`，commit `59dcb11`，审查 A5/B5 ACCEPT）在清理陈旧
+> `.gl-boot-once` + fresh boot（`9b455c0f…`）后首次 attempt 1 全链成功：
+> `[r9] supervisor pid=7586 … saved_nice=0` → `attempt 1/3 pid=7587 pgid_ok=1` →
+> `B_PROOF_MARKER stage=1 uid=0 euid=0`、子进程 `Uid: 0 0`、
+> `CapEff=0000007fffffffff`；无 panic/ABORT/REFUSE；成功即停。日志
+> `work/logs/dev-v9-full-r9b.{log,raw}`；证据 `notes/EVIDENCE.md` §九·三十六；
+> 教训 `notes/LESSONS.md`。同日首次 R9 run 因旧 marker REFUSE（无 panic）。
+>
+> **历史状态（2026-12-19 13:14 真机 R8 全链成功）**：R8（waiter-stack 覆盖修复 +
 > core_ctl exact-singleton CPU 选择）在 HMA-AL00 真机上**首次完整跑通
 > uid 2000 → uid 0**：`waiter-armed … guard=ok` → `sched_setattr=0 …
 > waiter_guard=…guard=ok` → `walk completed`（不再 panic）→

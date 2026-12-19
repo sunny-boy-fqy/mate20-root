@@ -2672,3 +2672,24 @@ stale waiter 被调度/异常覆盖）。真机 HMA-AL00 上首次完整跑通 u
 - 残余（仍未消除，按 R8-R1..R8 记录）：FIQ/EL1 IRQ/`prev==next` 无计数覆盖、
   capture 物理归属、memhold/zram 漂移等；本次一次成功不改变这些概率性残余。
   成功即停：未 kill B/父/memhold/r6fill、未 reboot、未清 boot-once、未重跑同 boot。
+
+
+## 九·三十六、★★★ 真机 R9 成功：同 boot 安全重试 supervisor，首次 attempt 全链 uid 0（2026-12-19 20:49-20:54）
+
+- 用户授权清理陈旧 `/data/local/tmp/.gl-boot-once`（13:14 上次 R8 成功遗留）后 reboot：
+  fresh boot `9b455c0f-a952-4213-82e8-3380d3729c7b`（`reboot,adb`）。
+- 预检 `work/tmp/r9-precheck-final.out` **RESULT: PASS**（gl `c77b8ce2…`、
+  waiterprecheck `383b4c46…`、affinity_sel 2/5/4 exact、RLIMIT_NICE 40/40、
+  r6fill 7335 free 369977 held 114664、memhold 7368 free 159984 held 208060、
+  无 `.gl-boot-once`/proof/残留）。
+- 启动 20:49:56：`[r9] supervisor pid=7586 pgid=7586 max_attempts=3 backoff_ms=1000
+  saved_nice=0` → `[r9] attempt 1/3 pid=7587 pgid_ok=1` → `child nice=0` →
+  `r6-post guard=ok`（+241s）→ 七次 walk 全部 `waiter-armed … guard=ok` /
+  `sched_setattr=0 … guard=ok` / `walk completed` → `HKIP-PID0-VERIFY PASS` →
+  `write2/3 rc=0/0` → **`B_PROOF_MARKER stage=1 uid=0 euid=0`** → 子进程
+  `Uid: 0 0`、`CapEff=0000007fffffffff`；无 ABORT/panic/REFUSE。
+- 成功即停：未 kill、未 reboot、未清新 boot-once（20:53 生成）、未重跑；
+  host 日志 `work/logs/dev-v9-full-r9b.{log,raw}`。
+- 教训：同日第一次 R9 run（boot `217c31ef…`）因陈旧 `.gl-boot-once` 在 swap 前
+  `REFUSE`（链已到 `WRITE-LANDED`/`SLIDE-CHAIN`，无 panic）；已记
+  `notes/LESSONS.md`。
