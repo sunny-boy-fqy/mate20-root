@@ -173,7 +173,32 @@ adb -s $S shell 'ps -A | grep -E "gl|memhold|r6fill" ; ls -l /data/local/tmp/.gl
 - 回滚：`git revert` R9 commit 并用 tag `r8-first-device-success` 重建 R8 二进制
   （`b88910f0…`）；precheck `EXPECTED_GL_SHA` 回退。
 
-## 6. 执行结果记录
+## 6. 执行结果记录（2026-12-19 20:05）
 
-（待真机 run 后填写：预检输出路径、boot_id、`[r9]` attempt 序列、成功/失败判定、
-日志路径。）
+- fresh boot：boot_id `217c31ef-e4fb-4939-b406-5c33b87febb3`（`reboot,adb`，
+  `normal:COLDBOOT`）；塑形 r6fill pid 8316（free 369987 held 30864）、memhold
+  pid 8376（free 159977 held 206392）；预检 `work/tmp/r9-precheck-final.out` 仅
+  `.gl-boot-once` 一项 FAIL（见下“遗留”）。
+- 设备启动：`setsid ./gl ...` 20:05:32；host 捕获 `work/logs/dev-v9-full-r9.log`
+  （raw `work/logs/dev-v9-full-r9.raw`）。
+- 观测：`[r9] supervisor pid=8670 pgid=8670 max_attempts=3 backoff_ms=1000 saved_nice=0`
+  → `[r9] attempt 1/3 pid=8671 pgid_ok=1` → `child nice=0`；attempt 1 走完整 R8
+  链：`MM_LEAKED`（+279s）→ `r6-post guard=ok` → `waiter-armed tid=18782 … guard=ok`
+  → `sched_setattr=0 … guard=ok` → `walk completed`（无 panic、无 ABORT、无 42）→
+  `write rc=0` → `r6 stream valid=1 slide=0xd53000000` → `WRITE-LANDED` →
+  `SLIDE-CHAIN` → 但随后 **`[gl] REFUSE: a credential swap was already attempted in
+  this boot (marker exists)`**：`/data/local/tmp/.gl-boot-once`（2026-12-19 13:14，
+  上次 R8 成功 run 遗留）仍在，gl 按 C5 设计拒绝第二次 swap 并 park；supervisor
+  心跳持续（attempt=1）。**未取得 B_PROOF_MARKER**；未 panic；boot_id 未变；
+  supervisor/attempt 未 kill、未 reboot、未清 marker、未重跑。
+- 判定：设备/数据面无 panic 风险，但该 run 因陈旧 boot-once marker 在 swap 前
+  REFUSE，属于环境遗留导致的无效 run（非 R9 逻辑失败）。遗留 marker 未清除（遵循
+  “不擅清旧 marker”纪律）；清理/重跑需用户明确许可（例如经 adb 删除陈旧 marker
+  后 fresh boot 再来一次）。
+- 预检/环境备注：本次 precheck 首跑 FAIL 的原因仅为日志名（脚本读
+  `memhold-r6.log`/`r6fill-r6.log` 而本次写入 `-r9.log`，已用同内容拷贝到 `-r6.log`
+  命名）与上述旧 marker；其余门均 PASS（gl sha `c77b8ce2…`、waiterprecheck
+  `383b4c46…`、free/cma/hh、affinity_sel 2/5/4 exact、RLIMIT_NICE 40/40）。
+- 清理提示：本次遗留 supervisor 8670/attempt 8671（及其 sleepers）处于
+  heartbeat park 状态；`kill -9 8670` 或 `kill -9 -8671`（若需清理）需用户许可，
+  且不要在清理前后重跑同一 boot。
