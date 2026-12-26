@@ -1,4 +1,4 @@
-# 文档索引（14 份：10 主文档 + 2 附录 + 本索引；实际数量以 `ls notes/*.md | wc -l` 为准）
+# 文档索引（13 份：10 主文档 + 2 附录 + 本索引；实际数量以 `ls notes/*.md | wc -l` 为准）
 
 ## 主文档（10 份）
 
@@ -7,7 +7,7 @@
 | [../README.md](../README.md) | 入口：路径总表、查证规则、复现命令 | 第一次进仓库 |
 | [CURRENT-STATE.md](CURRENT-STATE.md) | 唯一权威状态：做到哪（2026-12-19 真机 R9 全链成功）、卡在哪、下一步 | 每次开工前 |
 | [LESSONS.md](LESSONS.md) | 教训记录（如 fresh boot 前清旧 `.gl-boot-once`、precheck 日志名） | 执行真机前 |
-| [EVIDENCE.md](EVIDENCE.md) | 实测证据 + 日志路径 + 已排除路径（最新：§九·三十五 真机 R8） | 要引用结论时 |
+| [EVIDENCE.md](EVIDENCE.md) | 实测证据 + 日志路径 + 已排除路径（最新：§九·三十六 真机 R9；§九·三十五 真机 R8） | 要引用结论时 |
 | [DELIVERY.md](DELIVERY.md) | 交付说明：已交付什么（QEMU + 真机一次成功）、偏移来源、证据在哪 | 验收/对外交付时 |
 | [REFERENCE-TABLE.md](REFERENCE-TABLE.md) | 结构体偏移（含设备 `Image-hma` 反汇编值 §6.0）、slab 参数、符号、futex 触发参数 | 写代码要常量时 |
 | [END-TO-END.md](END-TO-END.md) | QEMU 端到端旧链（xattr + `shrink` + fops）：三条前提、成功率与失败模式 | 复现旧链/理解历史时 |
@@ -22,6 +22,12 @@
 |---|---|
 | [2026-12-18-R5-review.md](2026-12-18-R5-review.md) | 独立 R5 审查：Image-hma 反汇编几何复核（0x1f0 / 0x248 / delta 0x58 全部吻合）、skbuff 0 空闲、order-3 直取建议、四个问题的简答 |
 | [ROUND-NOTES-2026-12-12b.md](ROUND-NOTES-2026-12-12b.md) | 2026-12-12 下半场过程记录：固定几何 groom 在 QEMU 首次丢弃 + `/tmp` 配额故障恢复 |
+
+## 整理记录（不在 notes/ 内）
+
+| 文件 | 一句话 |
+|---|---|
+| [../work/CLEANUP-2026-12-26.md](../work/CLEANUP-2026-12-26.md) | 2026-12-26 仓库整理：基线、untrack、日志归档、隔离/外置清单与验收 |
 
 底层单题文档已并入 `REFERENCE-TABLE.md §6.0`（原 `OFFSETS-NEEDED.md`：设备偏移的
 `Image-hma` 反汇编定值）与 `EVIDENCE.md` §九·二十七/九·二十九 及 `DEVICE.md`

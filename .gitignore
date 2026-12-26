@@ -1,11 +1,11 @@
 # ---- 大件二进制 / 可再生成物（不入库） ----
-# 华为开源源码包（566MB，可重新下载）
+# 华为开源源码包（版本/sha256 见 REFS.md）
 HMA-AL00-TL00_HormonyOS4.0.0_opensource.tar.gz
 
-# 内核构建树（6.4GB，可由源码包重建）
+# 内核构建树（可由源码包重建）
 /build/
 
-# 交叉工具链（330MB，可重新下载）
+# 交叉工具链（上游预编译，重建说明见 README §三）
 /toolchain/
 
 # ---- 参考实现：都是上游 git clone，用 URL + commit 记录出处即可 ----
@@ -38,7 +38,7 @@ __pycache__/
 # 与 refs/ 同类处理：记录出处即可，不入库。
 /LIO-AL00-Proot/
 
-# ---- 本机大件/临时（不入库）----
+# ---- 本机大件/临时（不入库；外置/待重建状态见 REFS.md 与清理记录）----
 /.toolchain/
 /update_full_base.zip
 /work/tmp/
