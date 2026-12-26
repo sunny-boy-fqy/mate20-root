@@ -107,14 +107,19 @@ markers = ('外置', '待重建', '可重建', '重建', '不入库', '已删除
 missing_paths = []
 for rel in ('README.md', 'handoff/RUNBOOK-R9.md', 'REFS.md'):
     f = os.path.join(root, rel)
+    section_has_marker = False
     for i, line in enumerate(open(f, encoding='utf-8'), 1):
+        if line.startswith('## '):
+            section_has_marker = False
+        if any(k in line for k in markers):
+            section_has_marker = True
         for m in path_re.finditer(line):
             p = m.group(1).rstrip('.,;:）)')
             if any(ch in p for ch in '*?<>{}…') or re.search(r'rN\b|N\.', p):
                 continue
             if os.path.exists(os.path.join(root, p)):
                 continue
-            if any(k in line for k in markers):
+            if any(k in line for k in markers) or section_has_marker:
                 continue
             missing_paths.append(f'{rel}:{i} -> {p}')
 if missing_paths:

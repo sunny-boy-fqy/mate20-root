@@ -52,8 +52,9 @@ work/mm-reclaim/
 /work/diag/pipewrite_probe
 /work/diag/slabgeom
 
-# ---- 清理隔离区（批次 3；观察期后真删）----
+# ---- 清理隔离区 / 归档（批次 3；观察期后真删）----
 /work/.quarantine/
+/work/archive/
 
 # ---- 日志：体积大且可重跑；只保留人工提炼的 baseline 结论 ----
 # baseline 里的 System.map/kernel.config 是 6MB+ 的派生物

@@ -17,16 +17,18 @@
 | 用途 | 唯一路径 | 说明 |
 |---|---|---|
 | **内核源码（完整、唯一）** | `build/Code_Opensource/kernel/` | 4.14.116、kirin980。**所有源码查证只认这里** |
-| 源码包（校验、重建用） | `HMA-AL00-TL00_HormonyOS4.0.0_opensource.tar.gz` | 其 `Code_Opensource/kernel/` 与上面逐字节一致；sha256/留存位置见 `REFS.md` |
+| 源码包（校验、重建用） | `HMA-AL00-TL00_HormonyOS4.0.0_opensource.tar.gz` | 已移出仓库、外置留存；其 `Code_Opensource/kernel/` 与上面逐字节一致；sha256/位置见 `REFS.md` |
 | 内核构建产物 | `build/kout-arm64/`、`build/System.map`、`build/symbols.json`、`build/layouts.json`、`build/stack-geometry.json` | 由上面那份源码编出 |
 | 设备配置（真机 `/proc/config.gz`） | `recon/kernel_config.txt` | 与我们的构建不同（CFI 等），见 `notes/DEVICE.md` |
 | exploit | `exploit/src/`、`exploit/tools/`、`exploit/include/`、`exploit/Makefile` | 构建产物在 `exploit/build/`（不入库，重建见 §三） |
 | 运行日志 | `work/logs/`、`work/diag/` | 大件，不入库；关键证据保留，旧日志归档（见 `work/CLEANUP-2026-12-26.md`） |
-| 参考实现 | `refs/` | 上游 clone，不入库；出处/commit 见 `REFS.md` |
+| 参考实现 | `refs/` | 上游 clone，不入库；2026-12-26 移出仓库、外置留存；出处/commit 见 `REFS.md` |
 | 交叉工具链 | `toolchain/` | 不入库；路径见 §三 |
 | 文档 | `notes/`（10 主文档 + 2 份附录 + INDEX，见 `notes/INDEX.md`） | |
 | 真机交接 | `handoff/`（当前 `RUNBOOK-R9.md`；逐轮 RUNBOOK、PROGRESS、FILES-AND-REVIEW） | |
 | 清理记录 | `work/CLEANUP-2026-12-26.md` | 去重/untrack/隔离/外置清单与理由 |
+| 早期探索脚本 | `work/explore/` | 2026-12-26 从 `work/` 根归档；非当前主链，无文档引用 |
+| 外置留存（固件包 / `refs/` / `LIO-AL00-Proot/`） | `/home/fangqiyu/projects/mate20-root-external/` | 仓库外同盘目录（本机无独立外置盘）；清单/sha256 见 `REFS.md` 与清理记录 |
 
 `build/`、`refs/`、`toolchain/` 都在 `.gitignore` 里 —— **它们不在 git 里，但在磁盘上**
 （移出仓库/待重建的路径在 `REFS.md` 显式标注）。
