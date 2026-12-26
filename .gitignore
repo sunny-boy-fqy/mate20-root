@@ -19,6 +19,42 @@ HMA-AL00-TL00_HormonyOS4.0.0_opensource.tar.gz
 exploit/build/
 work/mm-reclaim/
 
+# ---- 实验构建产物 / 生成物（按目录或显式路径，不入库）----
+/work/diag/**/build/
+/work/diag/capmod/capmod.ko
+/work/diag/capmod/capmod.mod.c
+/work/diag/capmod/initbin
+/work/diag/capmod/initramfs.cpio.gz
+/work/diag/capmod/rootfs/
+/work/diag/capmod/.tmp_versions/
+/work/diag/capmod/.*.cmd
+/work/diag/capmod/Module.symvers
+/work/diag/capmod/modules.order
+/work/diag/glcap/scap
+/work/diag/review/_d.bin
+/work/diag/stackcalc/_d.bin
+/work/diag/stackcalc/_q.bin
+/work/bin/ksoracle
+/work/dev/erec_test
+/work/dev/fdleak_test
+/work/dev/ghostlock-cred-8k
+/work/dev/ioctl_probe
+/work/dev/ioctl_probe2
+/work/dev/perf_probe
+/work/dev/perf_probe_arm64
+/work/diag/bpf_dev_probe
+/work/diag/bpfmap_probe
+/work/diag/bpfmap_probe2
+/work/diag/layout_probe
+/work/diag/mcast_dev_probe
+/work/diag/pipe_dev_probe
+/work/diag/piperead_probe
+/work/diag/pipewrite_probe
+/work/diag/slabgeom
+
+# ---- 清理隔离区（批次 3；观察期后真删）----
+/work/.quarantine/
+
 # ---- 日志：体积大且可重跑；只保留人工提炼的 baseline 结论 ----
 # baseline 里的 System.map/kernel.config 是 6MB+ 的派生物
 work/baseline/System.map

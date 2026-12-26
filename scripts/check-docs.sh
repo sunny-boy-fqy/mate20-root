@@ -122,6 +122,40 @@ if missing_paths:
 else:
     print('OK   路径完整性（README / RUNBOOK-R9 / REFS）')
 
+# ---- 7. git 内 ELF / 大文件审计（白名单外不得入库）----
+large_ok = {
+    'work/diag/review/gl-dev-unix-nosym.dis':
+        '3.8MB 文本反汇编审查证据（输入二进制可由 exploit/Makefile 重建）',
+}
+elf_ok = {
+    'work/tmp/memhold': 'RUNBOOK-R9 固定 sha 的设备端 helper（<1MB）',
+    'work/tmp/r6fill': 'RUNBOOK-R9 固定 sha 的设备端 helper（<1MB）',
+    'work/tmp/streamtest': 'RUNBOOK-R9 固定 sha 的设备端 helper（<1MB）',
+    'work/tmp/waiterprecheck': 'RUNBOOK-R9 固定 sha 的设备端 helper（<1MB）',
+}
+tracked = subprocess.run(['git', '-C', root, 'ls-files', '-z'],
+                         capture_output=True, check=True).stdout.split(b'\0')
+tracked = [x.decode('utf-8', 'replace') for x in tracked if x]
+elf_bad, large_bad = [], []
+for p in tracked:
+    fp = os.path.join(root, p)
+    if not os.path.isfile(fp):
+        continue
+    size = os.path.getsize(fp)
+    with open(fp, 'rb') as fh:
+        magic = fh.read(4)
+    if magic == b'\x7fELF' and p not in elf_ok:
+        elf_bad.append(p)
+    if size > 1024 * 1024 and p not in large_ok:
+        large_bad.append(f'{p} ({size // 1024}KB)')
+if elf_bad:
+    bad.append('git 跟踪了白名单外的 ELF: ' + ', '.join(elf_bad[:20]) +
+               (f' 等 {len(elf_bad)} 个' if len(elf_bad) > 20 else ''))
+if large_bad:
+    bad.append('git 跟踪了白名单外的 >1MB 文件: ' + ', '.join(large_bad[:20]))
+if not elf_bad and not large_bad:
+    print(f'OK   git 内无白名单外 ELF / >1MB 文件（跟踪 {len(tracked)} 个文件）')
+
 if bad:
     for b in bad:
         print('FAIL ' + b)
