@@ -1,5 +1,21 @@
 # 当前状态（唯一权威）
 
+> **★ 历史状态（2026-12-26 Shizuku Route A 真机成功；2026-12-27 已定位并修复成功 ~15 分钟后的 kernel panic）**:
+> 2026-12-26 18:47:59 真机 Route A（`gl` uid 2000 → cred 原地清零、pid=0 绕 HKIP、B
+> CLONE_VM 子进程 exec 真实 `libshizuku.so`）全链成功（`handoff/RUNBOOK-SHIZUKU-ROUTE-A.md`
+> §9：`B_PROOF_MARKER`、`shizuku_server` pid 18560 root、`getenforce=Enforcing`）。
+> **约 15 分钟后（uptime 1754.09 s）设备 kernel panic**：根因是 suspend freezer 的
+> `freeze_task → fake_signal_wake_up` 无条件置 `TIF_SIGPENDING` 唤醒阻塞在
+> `FUTEX_LOCK_PI(g_inner)` 的 O 线程（`glown`），`remove_waiter(inner)` 沿 W（`glwait`）
+> 残留的 `pi_blocked_on`（指向 W 内核栈上已被 EL0 异常帧覆盖的伪造 waiter）走 PI chain walk
+> 访问非法地址（`rt_mutex_adjust_prio_chain+0x1e4`）。**修复 = sink-lock**：main 的
+> `sched_setattr` walk 完成后，W 调一次 `FUTEX_LOCK_PI(g_target)`（与 O 的死锁环，-EDEADLK）
+> 让内核在 W 自己上下文把 `W->pi_blocked_on` 清 NULL；`gl_owner` 另全屏蔽信号作纵深防御。
+> QEMU 预演 `work/diag/shizuku/logs/routeA-qemu-r4.log` → `RESULT: PASS`（9/9 sink-lock
+> `-1 e=35`，0 panic）。设备二进制已重编 `cb503baf947d1114…`（1,353,192 B），**尚未推真机**
+> （2026-12-27 adb 无设备）；待设备在线后按 RUNBOOK §4 重跑并观察 >20 分钟跨一次 suspend。
+> 证据 `notes/EVIDENCE.md` §九·三十七；报告 `work/diag/shizuku/REPORT-ROUTE-A.md` §8。
+>
 > **★ 最新状态（2026-12-19 20:49 真机 R9 全链成功，同 boot 安全重试 supervisor）**：
 > R9（`c77b8ce2…`，commit `59dcb11`，审查 A5/B5 ACCEPT）在清理陈旧
 > `.gl-boot-once` + fresh boot（`9b455c0f…`）后首次 attempt 1 全链成功：

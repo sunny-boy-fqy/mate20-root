@@ -758,3 +758,17 @@ QEMU 10/10、真机 R8 一次成功）；§2 `.bss` 第一笔写；§3 真机符
 `Image-hma` 符号表）；旧 S2/HKIP 后端（`task+0x5F8` 清零替代）；`E-0x1d0`（HLK 参考，
 HMA 为 0x1f0）。
 
+---
+
+## ★ 2026-12-27：Route A 成功后 ~15 分钟 kernel panic（已定位、已修复，待真机复验）
+
+- 现象：真机 Route A 成功后约 15 分钟 `kernel_panic,fatal_exception`；栈
+  `futex_lock_pi → rt_mutex_cleanup_proxy_lock → remove_waiter → rt_mutex_adjust_prio_chain+0x1e4`
+  于 `glown`（O 线程），同时 CPU0 `suspend@1.0-ser` 在 `freeze_processes → try_to_freeze_tasks`。
+- 根因：suspend freezer 的 `fake_signal_wake_up()` 置 `TIF_SIGPENDING` 唤醒 O 的
+  `FUTEX_LOCK_PI(inner)`（信号屏蔽无效）→ cleanup `remove_waiter(inner)` 沿 owner W 的残留
+  `pi_blocked_on`（指向 W 内核栈上已失效/被覆盖的伪造 waiter）chain walk → 访问非法地址 panic。
+- 修复：sink-lock（`work/diag/shizuku/src/glstage.c` `gl_waiter_park()` + `walk_done` 握手）。
+  QEMU `routeA-qemu-r4.log` PASS。**未解**：设备二进制 `cb503baf947d1114…` 尚未上真机复验
+  （需观察 >20 分钟并触发一次 suspend）；另外真机复验前按项目纪律需两独立审查 ACCEPT
+  （用户之前的豁免只覆盖 12-26 那一次 Route A 执行）。

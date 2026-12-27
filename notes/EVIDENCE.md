@@ -2693,3 +2693,41 @@ stale waiter 被调度/异常覆盖）。真机 HMA-AL00 上首次完整跑通 u
 - 教训：同日第一次 R9 run（boot `217c31ef…`）因陈旧 `.gl-boot-once` 在 swap 前
   `REFUSE`（链已到 `WRITE-LANDED`/`SLIDE-CHAIN`，无 panic）；已记
   `notes/LESSONS.md`。
+---
+
+## 九·三十七、Route A 真机成功后的 ~15 分钟 kernel panic：根因（suspend freezer 伪信号）+ sink-lock 修复（2026-12-26/27）
+
+- 2026-12-26 18:47:59 真机 Route A 全链成功（`handoff/RUNBOOK-SHIZUKU-ROUTE-A.md` §9：
+  cred zero8、HKIP pid0、B_PROOF_MARKER、starter reaped、`shizuku_server` pid 18560）。
+  约 15 分钟后（uptime 1754.09 s，20:19:34 dropbox `SYSTEM_LAST_KMSG`，`/tmp/dropbox_dump.txt`
+  行 ~10527–11000）设备 `kernel_panic,fatal_exception`。
+- 崩溃栈：`Comm:glown CPU:2 pid 18544`（slot 0 的 O 线程）`futex_lock_pi+0x77c →
+  rt_mutex_cleanup_proxy_lock+0x9c → remove_waiter+0x214 → rt_mutex_adjust_prio_chain+0x1e4
+  (ldaxr w8,[x25]) → do_mem_abort → die → panic`；`x19=owner W`，`x26=[x19+0x8A0]=
+  W->pi_blocked_on`，`x25=[x26+56]=waiter->lock=0x77815b8780`（用户地址，非伪造 fake_lock）。
+  同时刻 CPU0 `pid 6328 Comm:suspend@1.0-ser` 在 `pm_suspend → freeze_processes →
+  try_to_freeze_tasks → freeze_task+0x2b4`。
+- 根因：`freeze_task()` → `fake_signal_wake_up()` → `signal_wake_up(p,0)` →
+  `signal_wake_up_state()` 无条件置 `TIF_SIGPENDING` 并唤醒 `TASK_INTERRUPTIBLE`（不看信号
+  屏蔽字）。O 在 `FUTEX_LOCK_PI(g_inner[k])` 的 `__rt_mutex_slowlock` 睡眠中被唤醒 →
+  `-EINTR` → `futex_lock_pi` cleanup → `remove_waiter(inner, O_waiter)`。inner 的 owner 是
+  同 slot 的 W（`glwait`），W 的 `pi_blocked_on` 仍残留指向 W 内核栈上的伪造 waiter
+  （CVE-2026-43499 的 `remove_waiter` 清的是 requeuer=main 的 `pi_blocked_on`）。W 在用户态
+  自旋 15 分钟，EL0 IRQ/异常 `pt_regs` 已覆盖该栈槽 → chain walk `raw_spin_trylock(&lock->wait_lock)`
+  访问非法地址 panic。
+- 修复（sink-lock，`work/diag/shizuku/src/glstage.c` `gl_waiter_park()`）：
+  `struct gl_wait_slot` 增 `walk_done`；main 在 `sched_setattr(W)` 返回后立刻置 `walk_done`
+  （所有 `gl_park_waiter()` 路径也置位）。W 在 carrier 后纯用户态自旋等 `walk_done`，若
+  `cmp_done==1` 且 `o_started` 则调用一次 `FUTEX_LOCK_PI(g_target[k])`（owner O 阻塞在 inner、
+  inner owner W → 死锁环）：`task_blocks_on_rt_mutex` 用栈上新 waiter 覆盖 W->pi_blocked_on，
+  chain walk 得 `-EDEADLK`，`futex_lock_pi` cleanup → `remove_waiter(target)` 在 W 自己上下文
+  置 `current->pi_blocked_on = NULL`（临时 pi_state 正常 put/回收）。此后 O 的
+  `remove_waiter(inner)` 见 owner W 的 `pi_blocked_on == NULL` → `next_lock=NULL`，无 chain walk。
+  `gl_owner` 额外全屏蔽信号（纵深防御，挡普通信号；freezer 伪信号由 sink-lock 处理）。
+- QEMU 验证：`work/diag/shizuku/logs/routeA-qemu-r4.log`（`check-routeA-log.py` → `RESULT: PASS`，
+  `r4.check.out`），9 个 slot 各一次 `[gl] W sink-lock(target)=-1 e=35`（`-EDEADLK`），
+  全链 starter/B_PROOF/child status/CLEANUP 正常，0 panic / 0 ABORT / 0 PAIR-REUSE。
+  二进制：QEMU `da7332ea089774e5…`，设备 `cb503baf947d1114…`（1,353,192 B，未推真机）。
+- 真机状态：`adb devices` 2026-12-27 无设备连接；待设备在线后按
+  `handoff/RUNBOOK-SHIZUKU-ROUTE-A.md` §4 重跑并在成功后观察 >20 分钟（跨一次 suspend）。
+- 详见 `work/diag/shizuku/REPORT-ROUTE-A.md` §8。

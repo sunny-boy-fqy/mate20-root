@@ -102,3 +102,20 @@
 - 成功判据：主机日志 `HKIP-PID0-VERIFY ... PASS` + `write2/3 rc=0/0` +
   `B_PROOF_MARKER stage=1 uid=0 euid=0`，无 panic/重启/断连。marker 缺失但前两项存在 = gate 未验证，
   不判成功。
+
+## 7. 2026-12-27：Shizuku Route A sink-lock 修复（新增文件与审查状态）
+
+- 新增/修改（源码，已入库）：
+  - `work/diag/shizuku/src/glstage.c`：`struct gl_wait_slot` 加 `walk_done`；新增
+    `gl_waiter_park()`（carrier 后等 `walk_done`，`cmp_done && o_started` 时调一次
+    `FUTEX_LOCK_PI(g_target[k])` 清 `W->pi_blocked_on`）；`gl_park_waiter()` 置 `walk_done`；
+    `gl_owner()` 全屏蔽信号（纵深防御，注释已纠正）。
+  - 重建脚本（新增）：`work/diag/shizuku/rebuild-qemu.sh`、`rebuild-device.sh`；
+    `build-initramfs.sh` 改为从跟踪源码重建全部输入（`dummy.apk` 改为入库的 22 B 占位文件）。
+- 二进制（生成物、不入库，见 `build/`）：QEMU `da7332ea…`，设备 `cb503baf…`（1,353,192 B）。
+- QEMU 回归：`work/diag/shizuku/logs/routeA-qemu-r4.log` → `check-routeA-log.py` **RESULT: PASS**
+  （9× `[gl] W sink-lock(target)=-1 e=35`，0 panic/0 ABORT/0 PAIR-REUSE）。
+- **审查状态**：sink-lock 是 4 行语义的新修复，本次仅经离线源码追踪 + QEMU 预演；
+  尚未获两名独立审查 ACCEPT，也**尚未推真机**（2026-12-27 adb 无设备）。真机复验前按 §6
+  「先审查再执行」与 `handoff/RUNBOOK-SHIZUKU-ROUTE-A.md` §0.2 重新取得授权/审查。
+  Route A 12-26 的那次真机执行是在用户明确豁免审查与授权下完成的（RUNBOOK §9）。

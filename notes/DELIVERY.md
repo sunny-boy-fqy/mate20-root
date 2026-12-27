@@ -1,6 +1,11 @@
 # 交付说明：已交付什么、缺什么、证据在哪
 
-> **★ 交付状态（2026-12-19）：真机全链成功（一次）。** R8（waiter-stack 覆盖修复 +
+> **★ 交付状态（2026-12-27）：真机全链成功（R9 uid0 证明链 2026-12-19；Shizuku Route A 2026-12-26）。**
+> Route A 的 uid 0 + shell 域成功约 15 分钟后曾被 suspend freezer 触发 kernel panic，
+> 根因与 sink-lock 修复见 `work/diag/shizuku/REPORT-ROUTE-A.md` §8、`notes/EVIDENCE.md` §九·三十七；
+> 修复版 `cb503baf…` 仅经 QEMU 预演（PASS），尚待真机复验。以下 2026-12-19 段落保留为 R9 交付记录。
+>
+> **R9 交付（2026-12-19，真机全链成功一次）。** R8（waiter-stack 覆盖修复 +
 > core_ctl exact-singleton CPU 选择）在 HMA-AL00 真机（USB，fresh boot）上完整跑通
 > uid 2000 → uid 0：`r6-post guard=ok` → `WRITE-LANDED` → `slide=0x147fa00000
 > 2MB_aligned=1` → `HKIP-PID0-VERIFY PASS` → `write2/3 rc=0/0` →

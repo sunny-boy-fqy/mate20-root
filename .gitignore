@@ -1,11 +1,11 @@
 # ---- 大件二进制 / 可再生成物（不入库） ----
-# 华为开源源码包（566MB，可重新下载）
+# 华为开源源码包（版本/sha256 见 REFS.md）
 HMA-AL00-TL00_HormonyOS4.0.0_opensource.tar.gz
 
-# 内核构建树（6.4GB，可由源码包重建）
+# 内核构建树（可由源码包重建）
 /build/
 
-# 交叉工具链（330MB，可重新下载）
+# 交叉工具链（上游预编译，重建说明见 README §三）
 /toolchain/
 
 # ---- 参考实现：都是上游 git clone，用 URL + commit 记录出处即可 ----
@@ -18,6 +18,43 @@ HMA-AL00-TL00_HormonyOS4.0.0_opensource.tar.gz
 *.elf
 exploit/build/
 work/mm-reclaim/
+
+# ---- 实验构建产物 / 生成物（按目录或显式路径，不入库）----
+/work/diag/**/build/
+/work/diag/capmod/capmod.ko
+/work/diag/capmod/capmod.mod.c
+/work/diag/capmod/initbin
+/work/diag/capmod/initramfs.cpio.gz
+/work/diag/capmod/rootfs/
+/work/diag/capmod/.tmp_versions/
+/work/diag/capmod/.*.cmd
+/work/diag/capmod/Module.symvers
+/work/diag/capmod/modules.order
+/work/diag/glcap/scap
+/work/diag/review/_d.bin
+/work/diag/stackcalc/_d.bin
+/work/diag/stackcalc/_q.bin
+/work/bin/ksoracle
+/work/dev/erec_test
+/work/dev/fdleak_test
+/work/dev/ghostlock-cred-8k
+/work/dev/ioctl_probe
+/work/dev/ioctl_probe2
+/work/dev/perf_probe
+/work/dev/perf_probe_arm64
+/work/diag/bpf_dev_probe
+/work/diag/bpfmap_probe
+/work/diag/bpfmap_probe2
+/work/diag/layout_probe
+/work/diag/mcast_dev_probe
+/work/diag/pipe_dev_probe
+/work/diag/piperead_probe
+/work/diag/pipewrite_probe
+/work/diag/slabgeom
+
+# ---- 清理隔离区 / 归档（批次 3；观察期后真删）----
+/work/.quarantine/
+/work/archive/
 
 # ---- 日志：体积大且可重跑；只保留人工提炼的 baseline 结论 ----
 # baseline 里的 System.map/kernel.config 是 6MB+ 的派生物
@@ -38,9 +75,12 @@ __pycache__/
 # 与 refs/ 同类处理：记录出处即可，不入库。
 /LIO-AL00-Proot/
 
-# ---- 本机大件/临时（不入库）----
+# ---- 本机大件/临时（不入库；外置/待重建状态见 REFS.md 与清理记录）----
 /.toolchain/
 /update_full_base.zip
 /work/tmp/
 /work/ota/Image-hma
 /work/ota/Image-hma.kallsyms
+
+# ---- work/diag/shizuku：initramfs/ 为 build-initramfs.sh 的 fakeroot 生成物（含 ELF/设备节点）----
+/work/diag/shizuku/initramfs/
