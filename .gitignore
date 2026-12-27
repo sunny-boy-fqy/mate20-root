@@ -81,3 +81,6 @@ __pycache__/
 /work/tmp/
 /work/ota/Image-hma
 /work/ota/Image-hma.kallsyms
+
+# ---- work/diag/shizuku：initramfs/ 为 build-initramfs.sh 的 fakeroot 生成物（含 ELF/设备节点）----
+/work/diag/shizuku/initramfs/

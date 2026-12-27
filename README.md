@@ -1,9 +1,12 @@
 # HMA-AL00 内存态 root（GhostLock / CVE-2026-43499 移植）
 
 > **最新状态（唯一权威）**：见 [notes/CURRENT-STATE.md](notes/CURRENT-STATE.md)。
-> 截至 2026-12-19：真机 R9 全链成功（证据 `notes/EVIDENCE.md` §九·三十六；历史 R8
-> 成功见 §九·三十五；当前真机手册 `handoff/RUNBOOK-R9.md`）。本 README 只保留路径表、
-> 查证规则与复现入口，不复制状态正文，避免每轮过期。
+> 截至 2026-12-27：真机 R9 全链成功（§九·三十六），Shizuku Route A（uid 0 + shell 域）
+> 真机成功（`handoff/RUNBOOK-SHIZUKU-ROUTE-A.md` §9），其成功后 ~15 分钟 kernel panic 已
+> 定位并修复（suspend freezer 伪信号 + sink-lock，`notes/EVIDENCE.md` §九·三十七、
+> `work/diag/shizuku/REPORT-ROUTE-A.md` §8），修复版待真机复验。当前真机手册：
+> `handoff/RUNBOOK-SHIZUKU-ROUTE-A.md`（Shizuku 路线）/ `handoff/RUNBOOK-R9.md`（uid0 证明链）。
+> 本 README 只保留路径表、查证规则与复现入口，不复制状态正文，避免每轮过期。
 
 一句话：把 CVE-2026-43499（`rt_mutex_start_proxy_lock()` 失败路径清错
 `pi_blocked_on` 的归属）移植到华为 4.14.116 arm64 内核，已在本机 QEMU 上
@@ -21,11 +24,11 @@
 | 内核构建产物 | `build/kout-arm64/`、`build/System.map`、`build/symbols.json`、`build/layouts.json`、`build/stack-geometry.json` | 由上面那份源码编出 |
 | 设备配置（真机 `/proc/config.gz`） | `recon/kernel_config.txt` | 与我们的构建不同（CFI 等），见 `notes/DEVICE.md` |
 | exploit | `exploit/src/`、`exploit/tools/`、`exploit/include/`、`exploit/Makefile` | 构建产物在 `exploit/build/`（不入库，重建见 §三） |
-| 运行日志 | `work/logs/`、`work/diag/` | 大件，不入库；关键证据保留，旧日志归档（见 `work/CLEANUP-2026-12-26.md`） |
+| 运行日志 | `work/logs/`、`work/diag/` | 大件，不入库；关键证据保留（如 `work/diag/shizuku/logs/routeA-qemu-r4.log`），旧日志归档（见 `work/CLEANUP-2026-12-26.md`） |
 | 参考实现 | `refs/` | 上游 clone，不入库；2026-12-26 移出仓库、外置留存；出处/commit 见 `REFS.md` |
 | 交叉工具链 | `toolchain/` | 不入库；路径见 §三 |
 | 文档 | `notes/`（10 主文档 + 2 份附录 + INDEX，见 `notes/INDEX.md`） | |
-| 真机交接 | `handoff/`（当前 `RUNBOOK-R9.md`；逐轮 RUNBOOK、PROGRESS、FILES-AND-REVIEW） | |
+| 真机交接 | `handoff/`（当前 `RUNBOOK-SHIZUKU-ROUTE-A.md`（Shizuku 路线）与 `RUNBOOK-R9.md`；逐轮 RUNBOOK、PROGRESS、FILES-AND-REVIEW） | |
 | 清理记录 | `work/CLEANUP-2026-12-26.md` | 去重/untrack/隔离/外置清单与理由 |
 | 早期探索脚本 | `work/explore/` | 2026-12-26 从 `work/` 根归档；非当前主链，无文档引用 |
 | 外置留存（固件包 / `refs/` / `LIO-AL00-Proot/`） | `/home/fangqiyu/projects/mate20-root-external/` | 仓库外同盘目录（本机无独立外置盘）；清单/sha256 见 `REFS.md` 与清理记录 |
@@ -100,7 +103,8 @@ grep "uid 2000 -> uid 0" work/logs/gl-rN.log
 
 # 需要 GDB 观测时加 QEMU_DEBUG=1（gdbstub 在 tcp::1247）
 
-# 真机：只按 handoff/RUNBOOK-R9.md 执行（预检 -> push -> 塑形 -> capture -> READY -> 启动）；
+# 真机：只按 handoff/RUNBOOK-R9.md（uid0 证明链）或 handoff/RUNBOOK-SHIZUKU-ROUTE-A.md
+# （Shizuku Route A）执行（预检 -> push -> 塑形 -> capture -> READY -> 启动）；
 # 真机写操作须先获用户明确许可。
 ```
 
