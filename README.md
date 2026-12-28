@@ -6,6 +6,9 @@
 > 定位并修复（suspend freezer 伪信号 + sink-lock，`notes/EVIDENCE.md` §九·三十七、
 > `work/diag/shizuku/REPORT-ROUTE-A.md` §8），修复版待真机复验。当前真机手册：
 > `handoff/RUNBOOK-SHIZUKU-ROUTE-A.md`（Shizuku 路线）/ `handoff/RUNBOOK-R9.md`（uid0 证明链）。
+> **2026-12-28 新增**：临时 root 能否等价刷 boot root 的结论与最高可达权限方案见
+> [work/diag/shizuku/REPORT-TEMP-ROOT-EQUIVALENCE.md](work/diag/shizuku/REPORT-TEMP-ROOT-EQUIVALENCE.md)
+> （离线反汇编级；permissive_map 伪造候选未实施、未真机验证）。
 > 本 README 只保留路径表、查证规则与复现入口，不复制状态正文，避免每轮过期。
 
 一句话：把 CVE-2026-43499（`rt_mutex_start_proxy_lock()` 失败路径清错

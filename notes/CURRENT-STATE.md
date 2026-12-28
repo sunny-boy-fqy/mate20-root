@@ -1,5 +1,14 @@
 # 当前状态（唯一权威）
 
+> **★ 2026-12-28 探究结论（临时 root 能否等价刷 boot root）**：不能完全等价（内核模块/内核改写/
+> 持久化不可得），但新发现 **A2 伪装 permissive**：设备 `selinux_enforcing` 是编译期常量 1，SELinux
+> 放行只由 `avd->flags & 1` 决定；`security_compute_av` 从可写 `.bss` 的 `policydb.permissive_map`
+> （偏移 +0x1c8 node / +0x1d0 highbit）读位图 → 用空闲 pair 7/8 两笔 `gl_write` 伪造 `ebitmap_node`
+> 于 S 页即可让 shell type 1162 的 AVC 判定全部放行（`getenforce` 仍 Enforcing）。此为
+> **反汇编/源码级离线论证，未实现、未 QEMU/真机验证**；QEMU 无 policy 只能验写链。另有 A3 fake cred
+> （S 页 168B cred + 2–3 笔写 task->cred/real_cred，需扩 pair 并重排模板）。详见
+> `work/diag/shizuku/REPORT-TEMP-ROOT-EQUIVALENCE.md`、`notes/EVIDENCE.md` §九·三十八。
+>
 > **★ 历史状态（2026-12-26 Shizuku Route A 真机成功；2026-12-27 已定位并修复成功 ~15 分钟后的 kernel panic）**:
 > 2026-12-26 18:47:59 真机 Route A（`gl` uid 2000 → cred 原地清零、pid=0 绕 HKIP、B
 > CLONE_VM 子进程 exec 真实 `libshizuku.so`）全链成功（`handoff/RUNBOOK-SHIZUKU-ROUTE-A.md`

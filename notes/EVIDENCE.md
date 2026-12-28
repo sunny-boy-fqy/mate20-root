@@ -2731,3 +2731,37 @@ stale waiter 被调度/异常覆盖）。真机 HMA-AL00 上首次完整跑通 u
 - 真机状态：`adb devices` 2026-12-27 无设备连接；待设备在线后按
   `handoff/RUNBOOK-SHIZUKU-ROUTE-A.md` §4 重跑并在成功后观察 >20 分钟（跨一次 suspend）。
 - 详见 `work/diag/shizuku/REPORT-ROUTE-A.md` §8。
+
+---
+
+## 九·三十八、临时 root 能否等价刷 boot root：结论与 permissive_map 伪造候选（2026-12-28，离线/反汇编级）
+
+- 问题：在 Route A（uid 0 + `u:r:shell:s0` + CapBnd 0xc0，已真机成功）之上，能否拿到与刷 boot
+  （Magisk 式）同等的临时 root？
+- 结论：**不能完全等价**（内核模块强制签名 `CONFIG_MODULE_SIG_FORCE=y`、`XOM` 文本只读、
+  `kexec/devmem/proc_kcore/kprobes/user_ns` 未开、持久化不可得、策略不可改写）。最高可达用户态：
+  A1（已真机）= uid 0 + shell 域；A2（**新候选，未验证**）= 伪装 permissive；A3（未验证）= fake cred
+  满 caps。
+- **新发现（设备 `Image-hma` 反汇编核实）**：
+  - `avc_denied` 设备 `0xffffff8008809a44`：`selinux_enforcing` 是编译期常量 1（无符号、无变量）；
+    `ldrb w11,[x7,#16]; tbnz w11,#0` → `avd->flags & AVD_FLAGS_PERMISSIVE(1)` 则 `avc_update_node`
+    并返回 0。
+  - `security_compute_av` 设备 `0xffffff8008820c48`（`security_compute_av_user` `0xffffff8008821a00`
+    同）：读 `policydb+0x1d0`（`permissive_map.highbit`）与 `policydb+0x1c8`（`permissive_map.node`），
+    按 `node->startbit + 384` 做位测试，命中则 `avd->flags |= 1`。
+  - `policydb`（设备链接 `0xffffff800b9be4f8`）在可写 `.bss`；`permissive_map` 为空（node=NULL,
+    highbit=0），不在 `selinux_pool` RO 池内。伪造方案：S 页预置 `ebitmap_node`（`next=0`,
+    `startbit=1142`），W1 `gl_write(&permissive_map.node, S+0x800)`（`__rb_change_child` 附带写
+    `S+0x808 = maps[0] = &permissive_map.node`，其 bit20=1（设备 `0xffffff800b9be6c0` low21=0x1be6c0；
+    QEMU `0xffffff800a94d790` low21=0x14d790）→ 命中 `1142+20=1162=shell`），W2
+    `gl_write(&permissive_map.highbit, S+0x400)`（highbit=低32位物理地址 ≥0x80000）。用空闲 pair 7/8，
+    无需扩 GL_PAIR_COUNT。AVC 旧缓存拒绝节点需 `avc_cache_threshold=0`（第 3 笔，需 pair 11→12 并
+    重排 PRV 0x700）或只用未缓存 tclass；policy reload 时 `ebitmap_destroy` 对 S 页 `try_free` 风险
+    （正常不可达）。
+- A3 fake cred：S 页 900.. 预置 168B cred（全 caps、security=S+tsec(sid 1162)、user/root_user、
+  user_ns/init_user_ns、group_info/init_groups 均 link+slide），W3/W4 `gl_write(task+0x7B0/0x7A8,
+  S+0x900)`；附带写会污染 cred+8（gid/suid），需第 5 笔 zero8 清回 → 总 pair 需求 14，模板重排到
+  0xB00/0xC00。未实施。
+- 证据级别：仅反汇编 + 源码 + 设备 sepolicy 解析（CIL 无 permissive、无 load_policy/setenforce
+  allow、shell 无 capability allow、init 无 sys_ptrace 等）；**未改代码、未 QEMU/真机验证**、
+  2026-12-28 adb 无设备。完整报告 `work/diag/shizuku/REPORT-TEMP-ROOT-EQUIVALENCE.md`。
