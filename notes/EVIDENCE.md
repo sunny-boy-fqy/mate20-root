@@ -2730,6 +2730,9 @@ stale waiter 被调度/异常覆盖）。真机 HMA-AL00 上首次完整跑通 u
   二进制：QEMU `da7332ea089774e5…`，设备 `cb503baf947d1114…`（1,353,192 B，未推真机）。
 - 真机状态：`adb devices` 2026-12-27 无设备连接；待设备在线后按
   `handoff/RUNBOOK-SHIZUKU-ROUTE-A.md` §4 重跑并在成功后观察 >20 分钟（跨一次 suspend）。
+- **后续（2026-12-29）**：已与 A2 合并在一次真机运行中复验（见 §九·三十九）；11 次 sink-lock 写全部
+  完成、park 后 >20 分钟无自发 panic，**但该 boot 内核从未发起 suspend ⇒ 12-26 的 freezer 触发路径
+  未在真机重放**，仍待验证。
 - 详见 `work/diag/shizuku/REPORT-ROUTE-A.md` §8。
 
 ---
@@ -2764,4 +2767,90 @@ stale waiter 被调度/异常覆盖）。真机 HMA-AL00 上首次完整跑通 u
   0xB00/0xC00。未实施。
 - 证据级别：仅反汇编 + 源码 + 设备 sepolicy 解析（CIL 无 permissive、无 load_policy/setenforce
   allow、shell 无 capability allow、init 无 sys_ptrace 等）；**未改代码、未 QEMU/真机验证**、
-  2026-12-28 adb 无设备。完整报告 `work/diag/shizuku/REPORT-TEMP-ROOT-EQUIVALENCE.md`。
+2026-12-28 adb 无设备。完整报告 `work/diag/shizuku/REPORT-TEMP-ROOT-EQUIVALENCE.md`。
+
+## 九·三十九、★★★ **A2（伪装 SELinux permissive）真机首次成功** + sink-lock 修复首次真机复验（2026-12-29 20:30–20:34）
+
+- **授权与门**：用户明确授权全部真机写操作；**两名独立审查 ACCEPT**（机制正确性 / 安全与就绪性，
+  各两轮 + 最终确认，结论见 `handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md` §8）；
+  QEMU 门 `work/diag/shizuku/logs/routeA-perm-qemu-r2.log` → `check-routeA-perm-log.py`
+  **RESULT: PASS**（walk/sink-lock/sched_setattr/waiter-armed 各 11、两条 `W1/W2 begin`、
+  `W1=0 W2=0`、`CLEANUP(bootid-restore)`、0 panic/ABORT/PAIR-REUSE）；
+  真机预检 `work/tmp/routea-perm-precheck-final.out` **RESULT: PASS**。
+- **二进制**：`work/diag/shizuku/build/ghostlock-dev-routeA-perm`
+  sha256 `9430baa9021af644da2dbc27ae724f0e033c93709719dbcfc0c447e661002aa2`（1,359,136 B）。
+  **12-27 pin 的 `cb503baf…`/`da7332ea…` 本轮未能逐字节复现**（git HEAD 原始源码在**两个不同构建目录**
+  重编得设备 `8c2edfd5…`/`1895f82f…`、QEMU `dc6486df…`/`4b8fd16b…`——同一源码换目录即换 sha
+  ⇒ `-g` 的 DWARF 嵌入构建目录 `comp_dir` 与行号，跨目录/跨源码不可逐字节比较；
+  工具链 `Buildroot 2020.02-00011-g7ea8a52 gcc 8.4.0`）⇒ 本次 sink-lock
+  复验是**源码同一性**验证；A2 改动对未加宏构建为**语义 no-op**（逐节比对仅 `.debug_*` 不同，
+  `.text/.rodata/.data` 逐字节一致）。
+- **环境**：fresh boot `boot_id a7cf6208-0a54-4259-97af-2382fc95a501`（`reboot,adb` /
+  `normal:COLDBOOT`）；清旧 `.gl-boot-once`；塑形 `memhold 160000`
+  （`MEMHOLD pid=7955 free=159974 target=160000 held=192359 zone=DMA`）；预检关键门
+  DMA free 158609、cma 33、hh 0、F4k 0、mm_struct 360/36/8、affinity 2/5/4 exact、gl sha 一致。
+  本轮**未使用 r6fill**（free_p 307k < 390000）；12-26 的陈旧 `r6fill-r6.log` 已重命名为
+  `r6fill-r6.log.stale-2026-12-26`（预检的 r6fill 检查为可选分支）。
+- **执行**（`2026-12-29T20:30:07+08:00` 启动 `setsid ./gl 0xffffffc000000000 0xffffffc080000000`）：
+  - `+78.1s [ks] MM_LEAKED=0xffffffef8a8fad80`；`+228.9s [probe] … WRITE-LANDED`；
+    `+228.9s SLIDE-CHAIN slide=0x1ad3000000`
+  - `+229.7s HKIP-PID0-VERIFY: pid bytes 00000000 rc=0 -> PASS`
+  - `+230.6s [route-a] oracle task->cred rc=0 … cred=0xfffffff00c0c3780`
+  - `+231.8s [route-a] cred zero8 uid+gid=0 sgid+euid=0 egid+fsuid=0`
+  - `+231.9s B_PROOF_MARKER stage=1 uid=0 euid=0 gate_fd=4 gate_errno=0`；
+    child `Uid: 0 0 2000 0` / `Gid: 0 0 0 2000` / `CapEff=0` / `CapBnd=00000000000000c0`
+  - `+231.8s [shizuku] B: cloned child pid=17952` → `starter reaped status=0 exited=1 code=0 … exec_errno=0`
+  - **A2（新增）**：`+231.9s [route-a-perm] W1 begin target=0xffffff9ade9be6c0 value=0xffffffef8a8f8800`；
+    `+232.3s [route-a-perm] W2 begin target=0xffffff9ade9be6c8 value=0xffffffef8a8f8880`；
+    `+232.7s [route-a-perm] pdb=0xffffff9ade9be4f8 node=0xffffffef8a8f8800 value=0xffffffef8a8f8880 startbit=1098 maps1=0xffffffffffffffff W1=0 W2=0`
+    （`pdb` = 设备链接 `0xffffff800b9be4f8` + slide `0x1ad3000000`；`highbit` = low32(value) = `0x8a8f8880` ≫ 1225，无 `WARN highbit`）
+  - `+233.1s CLEANUP(bootid-restore): boot_id data -> 0xffffffef8a8f8700 rc=0; parking for ever`
+  - 计数：walk completed / sink-lock / waiter-armed / sched_setattr 各 **11**（Route A 9 + A2 2）；
+    禁止项（panic/BUG/ABORT/PAIR-REUSE/CHAIN-FAIL/REFUSE）**0**。
+- **A2 生效证据（决定性）**：
+  - 正证（新鲜三元组）：`ls -ld /data/system/dropbox` → `drwx------ 2 system system 122880 … rc=0`；
+    审计 `avc: denied { getattr } … tcontext=u:object_r:dropbox_data_file:s0 tclass=dir `**`permissive=1`**
+    —— 策略仍判 denied，但因**源 type** 命中伪造 `permissive_map` 而放行。
+  - 缓存对照：`ls -l /data/system/packages.list`（before 探针已打成缓存拒绝）→ **rc=0**，审计同为 `permissive=1`
+    ⇒ 该缓存节点在运行期被 `avc_reclaim_node` 回收后重算（"仍被拒"的预测未成立；此路径**不涉及**
+    policy 读，无越界写风险）。
+  - DAC 阴性对照：`head -c 1 /data/system/users/0/settings_secure.xml` → **rc=1**（0600 system）⇒ A2 不绕过 DAC。
+  - 伪装：`getenforce=Enforcing`；`/proc/self/attr/current=u:r:shell:s0`；`id` 仍 `uid=2000(shell)`。
+  - 时序：A2 落地**前**的 shell 源拒绝全部 `permissive=0`（`gl` 读 proc_misc、`libshizuku.so` 写
+    `cgroup.procs`、`shizuku_server` 读 prop / 写 dalvikcache），**后**全部 `permissive=1`。
+- **Shizuku 侧**：`gl-shizuku.log` → `info: shizuku_server pid is 17953` / `info: shizuku_starter exit with 0`
+  （含非致命 `warn: can't switch cgroup`）；`shizuku_server` pid 17953 属主 **root**、`Uid: 0 0 0 0`、
+  `Gid: 0 0 0 0`、`CapEff=0`、`CapBnd=0xc0`、`ctx=u:r:shell:s0`；logcat
+  `Shizuku: start_server → child → exec app_process`、
+  `Service: send binder to user app moe.shizuku.privileged.api`（×2）；
+  proof `/data/local/tmp/proof-uid0.txt` = `MARK_UID0 uid=0 euid=0 pid=8985`（root:shell，32 B）。
+- **host 证据**：`work/logs/dev-routea-perm-1.{raw,log,capture.out}`（raw 15,554 B / log 21,606 B）。
+- **sink-lock 复验（观察窗口）**：host capture 持续到 `+1935.5s`；最终快照 `2026-12-29T21:03:05+08:00`
+  （uptime 2842.97 s，A2 落地后约 29 分钟，已越过 12-26 panic 的时间窗）：`getenforce=Enforcing`、
+  `boot_id` 仍为 C4 设计的 `00000000-0000-0000-6823-66de9affffff`、boot history 首项仍是本次
+  `reboot,adb,1798546546`（**无新增 `kernel_panic`**）、`resettype=normal:COLDBOOT`、park 进程
+  7955/8063/8985/17953 全部存活、host 禁止项 0；线程 `gl` 1×S / `glown` 11×S / `glwait` 11×R
+  （`glwait` `stime=0`、`minflt` 恒定 ⇒ 纯用户态自旋、零 syscall）；A2 仍生效（`dropbox`/`packages.list`
+  rc=0，审计 `permissive=1`）。主动灭屏/唤醒：`keyevent 224` 无效果，`keyevent 26` 使
+  `mGlobalDisplayState=ON`（`mWakefulness` 仍 `Asleep`）后约 30 s 自动回 `OFF`。
+  **sink-lock 复验是部分的**：`suspend_stats` 全程 `success=0 fail=0`（`failed_freeze`/
+  `last_failed_step` 空），而 `mHalAutoSuspendModeEnabled=true`、两个 suspend blocker 均未持有、
+  灭屏 >30 分钟 ⇒ **本 boot 内核从未发起 suspend**，12-26 的 freezer 触发路径**未在真机重放**
+  （shell 无权写 `/sys/power/state`（`system:system 0660`）、`dumpsys suspend_control` 被厂商拦）。
+- **收尾**：`21:04:55`（uptime 2952.94 s）`adb reboot` → `21:05:40` 回来（uptime 28.73 s），新
+  `boot_id 24c5e1ea-d93f-4afc-a0ed-553d0a9f65ab`。**关机阶段如期 panic**：
+  `sys.boot.reason=kernel_panic,attempted_to_oomd_the_idle_task!`、`resettype=abnormal:AP_S_PANIC`、
+  history 新首项 `kernel_panic,attempted_to_oomd_the_idle_task!,1798549515`。**机制（与 A2 无关）**：
+  pstore `console-ramoops-0`（524,276 B）记录 `[2965.629577s][pid:0,cpu4,<B 的 comm>] PC is at panic+0x70/0x4e4`
+  与 `Kernel panic - not syncing: Attempted to kill the idle task!`，`Kernel Offset: 0x1ad3000000`
+  与本轮 slide 一致；panic 上下文 pid=0 且 comm 与 `/proc/8985/comm` 同一串乱码 ⇒ 被 Route A 清零
+  `task->pid` 的 victim 任务 B 在关机 teardown 被杀 ⇒ `do_exit()` 命中 `kernel/exit.c:784-785`
+  `if (unlikely(!tsk->pid)) panic("Attempted to kill the idle task!")`。重启后 `getenforce=Enforcing`、
+  `dropbox`/`packages.list` 探针 **rc=1**（A2 已失效，审计恢复 `permissive=0`）、exploit 进程全部消失；
+  `/data/local/tmp/.gl-boot-once`（1 B，20:33）仍在 ⇒ 下次运行前必须清 marker。
+- **未验证 / 残余**：shell type 值（1162 为报告反推值，仓库内不可证；实现用宽窗口 1137..1225 覆盖）；
+  `kshield_chk_sel_write_load()` 语义（reload 直通为待证假设）；A2 后 `permissive_map.node` 指向 S 页，
+  **窗口内禁止读 `/sys/fs/selinux/policy`**（`ebitmap_write` 序列化伪造 map 会越界写 36 B、
+  `plm->len` 膨胀导致越界读 36 B，约 0.9% 跨 vmalloc guard page）；天花板：DAC 仍生效、
+  `CAP_*`/mount/ptrace 需 A3、无内核模块/持久化。
+- 手册：`handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md`；实现说明：`work/diag/shizuku/PLAN-A2-PERMISSIVE.md`。

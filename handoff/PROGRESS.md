@@ -153,3 +153,15 @@
 7. 设备稳定性：r1 panic 后由 boot reason 确认；USB adb 之前有掉线史，重连/重枚举要等并记录。
 8. 成功后不 kill B/父、不 reboot、不清 boot-once；失败（clean failure）后可清理残留 gl 进程，
    但不清 marker（除非确认新 boot + 已获批准的下一次运行）。
+
+---
+
+## 2026-12-29：Route A + A2 合并真机运行（成功）
+
+- 门：两名独立审查 ACCEPT（各两轮 + 最终确认）；QEMU `work/diag/shizuku/logs/routeA-perm-qemu-r2.log`
+  → `check-routeA-perm-log.py` PASS；真机 `work/tmp/routea-perm-precheck-final.out` PASS。
+- 结果：Route A 全链成功 + A2 `[route-a-perm] … W1=0 W2=0`；A2 生效证据 `dropbox … permissive=1`；
+  walk/sink-lock 各 11、禁止项 0、设备无 panic。证据 `notes/EVIDENCE.md` §九·三十九、
+  手册 `handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md` §8。
+- 收尾：只读取证 → `adb reboot`（A2 后 `permissive_map.node` 指向 S 页，只能重启复位；
+  不 kill exploit 进程、不 close/recv 喷洒 socket）。

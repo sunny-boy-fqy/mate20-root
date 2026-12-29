@@ -1,12 +1,18 @@
-# Handoff：HMA-AL00 真机 GhostLock（当前状态 2026-12-27）
+# Handoff：HMA-AL00 真机 GhostLock（当前状态 2026-12-29）
 
 > 本文件是给接手者的入口。先读本文件，再按需读 `handoff/PROGRESS.md`（R1 过程记录）、
 > `handoff/FILES-AND-REVIEW.md`（文件与审查状态）、`handoff/RUNBOOK-SHIZUKU-ROUTE-A.md`
 > （当前 Shizuku 路线手册）与 `handoff/RUNBOOK-R9.md`（uid0 证明链手册）。
 > 项目根：`/home/fangqiyu/projects/mate20-root`。
 
-## 0. 一句话现状（2026-12-27）
+## 0. 一句话现状（2026-12-29）
 
+- **A2（伪装 SELinux permissive）真机首次成功 + sink-lock 复验（2026-12-29，一次合并运行）**：
+  Route A 全链 + A2 两笔写（`[route-a-perm] … W1=0 W2=0`）；`ls -ld /data/system/dropbox` 由拒绝变
+  `rc=0`、审计 `permissive=1`；`getenforce` 仍 Enforcing、域仍 `u:r:shell:s0`、DAC 仍生效。
+  **sink-lock 复验是部分的**：11 次写全完成、park 后 >20 分钟无 panic，但该 boot 内核从未发起
+  suspend ⇒ 12-26 的 freezer 触发路径未在真机重放。手册 `handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md`、
+  证据 `notes/EVIDENCE.md` §九·三十九。
 - **Shizuku Route A 真机成功一次（2026-12-26）**：uid 2000 → cred 原地清零（uid/gid/sgid/euid/egid/fsuid=0，
   fsgid=2000）+ `task->pid=0` 绕 HKIP → B `clone(CLONE_VM)` 子进程 exec 真实 `libshizuku.so`；
   `B_PROOF_MARKER`、`shizuku_server` pid 18560（属主 root）、`getenforce=Enforcing`。
@@ -16,8 +22,9 @@
   cleanup `remove_waiter` 沿 W 残留 `pi_blocked_on`（W 栈已被 EL0 异常帧覆盖）走 PI chain walk 而
   panic；修复为 sink-lock（`work/diag/shizuku/src/glstage.c`，`REPORT-ROUTE-A.md` §8）。
   QEMU 预演 `work/diag/shizuku/logs/routeA-qemu-r4.log` **RESULT: PASS**（9×`sink-lock=-1 e=35`）。
-  设备二进制 `cb503baf947d1114…` **尚未推真机**（2026-12-27 adb 无设备），待设备在线 + 授权后按
-  RUNBOOK §4 复验（成功后观察 >20 分钟跨一次 suspend）。
+  **2026-12-29 已真机复验**（与 A2 合并运行）：11 次 sink-lock 写全部完成、park 后 >20 分钟无 panic；
+  但该 boot 内核**从未发起 suspend**（`suspend_stats` 全 0）⇒ 12-26 的 freezer 触发路径**未在真机重放**，
+  仍待验证。手册 `handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md` §8、证据 `notes/EVIDENCE.md` §九·三十九。
 - **R9 / R8 真机 uid0 证明链成功（2026-12-19）**（历史）。
 
 ### 历史现状（2026-12-19，R8/R9 uid0 证明链；已被 Route A 的成功取代，仅作背景）

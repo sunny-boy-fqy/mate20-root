@@ -1,14 +1,17 @@
 # HMA-AL00 内存态 root（GhostLock / CVE-2026-43499 移植）
 
 > **最新状态（唯一权威）**：见 [notes/CURRENT-STATE.md](notes/CURRENT-STATE.md)。
-> 截至 2026-12-27：真机 R9 全链成功（§九·三十六），Shizuku Route A（uid 0 + shell 域）
-> 真机成功（`handoff/RUNBOOK-SHIZUKU-ROUTE-A.md` §9），其成功后 ~15 分钟 kernel panic 已
-> 定位并修复（suspend freezer 伪信号 + sink-lock，`notes/EVIDENCE.md` §九·三十七、
-> `work/diag/shizuku/REPORT-ROUTE-A.md` §8），修复版待真机复验。当前真机手册：
-> `handoff/RUNBOOK-SHIZUKU-ROUTE-A.md`（Shizuku 路线）/ `handoff/RUNBOOK-R9.md`（uid0 证明链）。
-> **2026-12-28 新增**：临时 root 能否等价刷 boot root 的结论与最高可达权限方案见
-> [work/diag/shizuku/REPORT-TEMP-ROOT-EQUIVALENCE.md](work/diag/shizuku/REPORT-TEMP-ROOT-EQUIVALENCE.md)
-> （离线反汇编级；permissive_map 伪造候选未实施、未真机验证）。
+> **2026-12-29（最新）**：**A2（伪装 SELinux permissive）真机首次成功**，并在同一次运行里完成
+> sink-lock 修复的首次真机复验（**部分**：该 boot 内核从未 suspend ⇒ freezer 触发路径未重放）；
+> 收尾重启如期 panic（B 的 `task->pid=0` ⇒ `kernel/exit.c:785`，与 A2 无关，设备自动重启恢复）。
+> 手册 `handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md`、实现说明
+> `work/diag/shizuku/PLAN-A2-PERMISSIVE.md`、证据 `notes/EVIDENCE.md` §九·三十九。
+> 历史：2026-12-26 Shizuku Route A（uid 0 + shell 域）真机成功（`handoff/RUNBOOK-SHIZUKU-ROUTE-A.md` §9）；
+> 其成功后 ~15 分钟 kernel panic 已定位并修复（`notes/EVIDENCE.md` §九·三十七）；
+> 2026-12-28 临时 root 能否等价刷 boot root 的结论见
+> [work/diag/shizuku/REPORT-TEMP-ROOT-EQUIVALENCE.md](work/diag/shizuku/REPORT-TEMP-ROOT-EQUIVALENCE.md)。
+> 当前真机手册：`handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md`（Route A + A2）/
+> `handoff/RUNBOOK-SHIZUKU-ROUTE-A.md`（Route A）/ `handoff/RUNBOOK-R9.md`（uid0 证明链）。
 > 本 README 只保留路径表、查证规则与复现入口，不复制状态正文，避免每轮过期。
 
 一句话：把 CVE-2026-43499（`rt_mutex_start_proxy_lock()` 失败路径清错
@@ -31,7 +34,8 @@
 | 参考实现 | `refs/` | 上游 clone，不入库；2026-12-26 移出仓库、外置留存；出处/commit 见 `REFS.md` |
 | 交叉工具链 | `toolchain/` | 不入库；路径见 §三 |
 | 文档 | `notes/`（10 主文档 + 2 份附录 + INDEX，见 `notes/INDEX.md`） | |
-| 真机交接 | `handoff/`（当前 `RUNBOOK-SHIZUKU-ROUTE-A.md`（Shizuku 路线）与 `RUNBOOK-R9.md`；逐轮 RUNBOOK、PROGRESS、FILES-AND-REVIEW） | |
+| 真机交接 | `handoff/`（当前 `RUNBOOK-SHIZUKU-ROUTE-A-PERM.md`（Route A + A2）、`RUNBOOK-SHIZUKU-ROUTE-A.md`（Route A）与 `RUNBOOK-R9.md`；逐轮 RUNBOOK、PROGRESS、FILES-AND-REVIEW） | |
+| **A2（伪装 permissive）实现与门** | `work/diag/shizuku/`：`src/glstage.c`、`tools/ghostlock.c`、`include/glstage.h` 的 `GL_CHAIN_ROUTE_A_PERMISSIVE` 段；`rebuild-{device,qemu}-perm.sh`、`build-initramfs-perm.sh`、`run-routeA-perm-qemu.sh`、`check-routeA-perm-log.py`；`PLAN-A2-PERMISSIVE.md`；`logs/routeA-perm-qemu-r2.log` | `exploit/` 未改动；`build/`、`initramfs/` 为 gitignore 生成物 |
 | 清理记录 | `work/CLEANUP-2026-12-26.md` | 去重/untrack/隔离/外置清单与理由 |
 | 早期探索脚本 | `work/explore/` | 2026-12-26 从 `work/` 根归档；非当前主链，无文档引用 |
 | 外置留存（固件包 / `refs/` / `LIO-AL00-Proot/`） | `/home/fangqiyu/projects/mate20-root-external/` | 仓库外同盘目录（本机无独立外置盘）；清单/sha256 见 `REFS.md` 与清理记录 |
@@ -126,6 +130,18 @@ make -C exploit build/ghostlock-dev-unix-null build/ghostlock-scap-null
 fakeroot -- bash scripts/mk-initramfs.sh exploit/build/ghostlock-scap-null
 # 设备端 helper（memhold/r6fill/streamtest/waiterprecheck）保留入库（RUNBOOK 固定 sha）；
 # 若需重建：同一交叉编译器 -O2 -static 编译 work/tmp/<name>.c
+```
+
+---
+
+**A2（Route A + `permissive_map` 伪造）QEMU 门**（判据 `check-routeA-perm-log.py`）：
+
+```bash
+bash work/diag/shizuku/rebuild-qemu-perm.sh     # -DGL_CHAIN_ROUTE_A_PERMISSIVE=1 -DGL_LINK_POLICYDB=0xffffff800a94d5c8
+bash work/diag/shizuku/build-initramfs-perm.sh
+bash work/diag/shizuku/run-routeA-perm-qemu.sh routeA-perm-qemu-rN 2400
+python3 work/diag/shizuku/check-routeA-perm-log.py work/diag/shizuku/logs/routeA-perm-qemu-rN.log
+# 真机：只按 handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md（需授权 + 两名独立审查 ACCEPT）
 ```
 
 ---

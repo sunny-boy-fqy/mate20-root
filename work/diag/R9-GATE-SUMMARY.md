@@ -1,6 +1,6 @@
 # R9 门禁与实现汇总（2026-12-19）
 
-## 1. 结果（已实现 + 两轮独立审查 ACCEPT + QEMU 六门 PASS；待真机）
+## 1. 结果（已实现 + 两轮独立审查 ACCEPT + QEMU 六门 PASS；**2026-12-19 已真机成功**，见 `notes/EVIDENCE.md` §九·三十六）
 
 R9 = 同 boot 安全重试（`supervisor + attempt`）：只有 pre-walk 失败以 42 退出并由
 supervisor 自动重启（≤3 次）；进入 glstage/CMP 之后任何失败 fail-closed park、

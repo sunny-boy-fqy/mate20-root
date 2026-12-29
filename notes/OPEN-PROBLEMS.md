@@ -760,7 +760,7 @@ HMA 为 0x1f0）。
 
 ---
 
-## ★ 2026-12-27：Route A 成功后 ~15 分钟 kernel panic（已定位、已修复，待真机复验）
+## ★ 2026-12-27：Route A 成功后 ~15 分钟 kernel panic（已定位、已修复；2026-12-29 真机复验，freezer 触发路径未重放）
 
 - 现象：真机 Route A 成功后约 15 分钟 `kernel_panic,fatal_exception`；栈
   `futex_lock_pi → rt_mutex_cleanup_proxy_lock → remove_waiter → rt_mutex_adjust_prio_chain+0x1e4`
@@ -769,6 +769,37 @@ HMA 为 0x1f0）。
   `FUTEX_LOCK_PI(inner)`（信号屏蔽无效）→ cleanup `remove_waiter(inner)` 沿 owner W 的残留
   `pi_blocked_on`（指向 W 内核栈上已失效/被覆盖的伪造 waiter）chain walk → 访问非法地址 panic。
 - 修复：sink-lock（`work/diag/shizuku/src/glstage.c` `gl_waiter_park()` + `walk_done` 握手）。
-  QEMU `routeA-qemu-r4.log` PASS。**未解**：设备二进制 `cb503baf947d1114…` 尚未上真机复验
-  （需观察 >20 分钟并触发一次 suspend）；另外真机复验前按项目纪律需两独立审查 ACCEPT
-  （用户之前的豁免只覆盖 12-26 那一次 Route A 执行）。
+  QEMU `routeA-qemu-r4.log` PASS。**已于 2026-12-29 真机复验**（与 A2 合并运行；walk/sink-lock 各 11、
+  0 panic；park 后 >20 分钟无自发 panic，**但该 boot 内核从未发起 suspend ⇒ freezer 触发路径未在真机重放**；详见 `notes/EVIDENCE.md` §九·三十九）。注：12-27 pin 的
+  `cb503baf…` 本轮未能逐字节复现（同一源码换构建目录即换 sha：`-g` 的 DWARF 嵌入 `comp_dir` 与行号 ⇒ 跨目录/跨源码天然不可逐字节比较），本次为**源码同一性**复验。
+
+---
+
+## ★ 2026-12-29：A2（伪装 permissive）真机首次成功后的残余
+
+- 已完成：A2 真机成功（`[route-a-perm] … W1=0 W2=0`；`ls -ld /data/system/dropbox` rc=0 且审计
+  `permissive=1`；`getenforce` 仍 Enforcing；DAC 阴性对照仍被拒）。
+- **残余（未解 / 待验）**：
+  1. shell 源 type 的真实值未在仓库内证实（1162 为报告反推值）；实现用宽窗口 1137..1225 覆盖，
+     取错值为良性失败（无效果、不崩）。
+  2. `kshield_chk_sel_write_load()` 的定义不在本树 ⇒ “策略 reload 在 A2 后可达”是**待证假设**
+     （结论方向保守：只多一条禁令）。
+  3. A2 后 `permissive_map.node` 指向 S 页：**窗口内禁止读 `/sys/fs/selinux/policy`**
+     （`ebitmap_write` 多序列化 36 B ⇒ 越界写 36 B + `plm->len` 膨胀越界读，约 0.9% 跨 guard page）；
+     收尾只能重启（kill/close/recv 会让 node 悬垂）。
+  4. 已缓存的 AVC 拒绝不因 A2 失效，且节点会被 `avc_reclaim_node` 回收 ⇒ “缓存对照”不可靠；
+     正证必须用新鲜三元组。可选 flush（`avc_cache_threshold`→0）需额外 pair + 布局迁移，未做。
+  5. 拆弹写（`gl_write_zero8(policydb+0x1d0)` 让 highbit=0 使 node 不可达）需第 3 个 pair
+     ⇒ `GL_PAIR_COUNT 11→13` + 模板扩 `0xC00` + PRV/scrub 迁移（会动 slide 捕获链），未做。
+  6. 天花板不变：DAC 仍生效（uid 0 但 `CapEff=0`）、`CAP_*`/mount/ptrace 需 A3、无内核模块/持久化。
+  7. 设备 `.bss`（`policydb`）首次被本原语写入——本次成功即证明可写（源码层无 `__wr`/prmem 保护）。
+  8. **sink-lock 的 freezer 触发路径未在真机重放**：本 boot 内核从未发起 suspend（`suspend_stats`
+     全 0；`mHalAutoSuspendModeEnabled=true` 且两个 suspend blocker 均未持有、灭屏 >30 分钟），
+     shell 无权写 `/sys/power/state`（`system:system 0660`）、`dumpsys suspend_control` 被厂商拦
+     ⇒ 无法从 shell 侧强制 suspend。真机覆盖的是「11 次写全完成 + park 后 >29 分钟无自发 panic」。
+     直接验证须让设备真正进入 suspend（拔 USB / 灭屏后等待）后再观察。
+  9. **收尾重启必然 panic**（已定位，与 A2 无关）：关机 teardown 杀 B（victim），而 Route A 的
+     HKIP-PID0 把 B 的 `task->pid` 清零 ⇒ `do_exit()` 命中 `kernel/exit.c:784-785`
+     `panic("Attempted to kill the idle task!")`。本轮实测 `sys.boot.reason=kernel_panic,
+     attempted_to_oomd_the_idle_task!`、`resettype=abnormal:AP_S_PANIC`，设备经 RDR 自动重启恢复。
+     推论：任何时候 kill B 都会走同一条 panic 路径（这正是「成功即停、不 kill exploit 进程」的原因）。

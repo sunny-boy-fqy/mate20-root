@@ -5,9 +5,9 @@
 | 文件 | 一句话 | 什么时候读 |
 |---|---|---|
 | [../README.md](../README.md) | 入口：路径总表、查证规则、复现命令 | 第一次进仓库 |
-| [CURRENT-STATE.md](CURRENT-STATE.md) | 唯一权威状态：做到哪（2026-12-26 Route A 真机成功 + 2026-12-27 sink-lock 修复待真机；2026-12-28 临时 root 等价性结论见 `REPORT-TEMP-ROOT-EQUIVALENCE.md`）、卡在哪、下一步 | 每次开工前 |
+| [CURRENT-STATE.md](CURRENT-STATE.md) | 唯一权威状态：做到哪（**2026-12-29 A2 伪装 permissive 真机首次成功 + sink-lock 首次真机复验**；2026-12-26 Route A 真机成功；2026-12-28 临时 root 等价性结论见 `REPORT-TEMP-ROOT-EQUIVALENCE.md`）、卡在哪、下一步 | 每次开工前 |
 | [LESSONS.md](LESSONS.md) | 教训记录（如 fresh boot 前清旧 `.gl-boot-once`、precheck 日志名） | 执行真机前 |
-| [EVIDENCE.md](EVIDENCE.md) | 实测证据 + 日志路径 + 已排除路径（最新：§九·三十八 临时 root 等价性 + permissive_map 伪造候选（离线）；§九·三十七 Route A 成功后 ~15min panic 根因与 sink-lock 修复；§九·三十六 真机 R9；§九·35 真机 R8） | 要引用结论时 |
+| [EVIDENCE.md](EVIDENCE.md) | 实测证据 + 日志路径 + 已排除路径（最新：**§九·三十九 A2 真机首次成功 + sink-lock 复验**；§九·三十八 临时 root 等价性 + permissive_map 候选（离线）；§九·三十七 Route A 成功后 ~15min panic 根因与 sink-lock 修复；§九·三十六 真机 R9；§九·35 真机 R8） | 要引用结论时 |
 | [DELIVERY.md](DELIVERY.md) | 交付说明：已交付什么（QEMU + 真机一次成功）、偏移来源、证据在哪 | 验收/对外交付时 |
 | [REFERENCE-TABLE.md](REFERENCE-TABLE.md) | 结构体偏移（含设备 `Image-hma` 反汇编值 §6.0）、slab 参数、符号、futex 触发参数 | 写代码要常量时 |
 | [END-TO-END.md](END-TO-END.md) | QEMU 端到端旧链（xattr + `shrink` + fops）：三条前提、成功率与失败模式 | 复现旧链/理解历史时 |

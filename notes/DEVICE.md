@@ -678,3 +678,18 @@ adb shell 'cd /data/local/tmp && chmod 755 perf_probe && ./perf_probe'
   `p->sched_class`（由 `prio` 决定），`check_class_changed` 的
   `prev_class->switched_from` 是第二颗雷；fake task 需 9 个字段自洽；
   判据：boot_id 的第二 qword 是附带写值而非 `init_user_ns`。
+
+## 十一、2026-12-29 A2 真机运行（合并 sink-lock 复验；详见 `notes/EVIDENCE.md` §九·三十九）
+
+- fresh boot `a7cf6208-0a54-4259-97af-2382fc95a501`（`reboot,adb` / `normal:COLDBOOT`）；清旧
+  `.gl-boot-once`；本轮 free_p 307k < 390000 ⇒ **未用 r6fill**，`am kill-all` 后 `memhold 160000`
+  （`held=192359`）；12-26 的陈旧 `r6fill-r6.log` 重命名保留（预检 r6fill 检查为可选分支）。
+- 设备二进制 `9430baa9021af644da2dbc27ae724f0e033c93709719dbcfc0c447e661002aa2`（1,359,136 B）。
+- `20:30:07` 启动 → `+231.9s B_PROOF_MARKER stage=1 uid=0 euid=0` →
+  `+232.7s [route-a-perm] … W1=0 W2=0` → `+233.1s CLEANUP(bootid-restore) rc=0`；
+  walk/sink-lock 各 11、禁止项 0。
+- A2 生效：`ls -ld /data/system/dropbox` rc=0 + 审计 `… dropbox_data_file:s0 tclass=dir permissive=1`；
+  `getenforce=Enforcing`、域仍 `u:r:shell:s0`；DAC 阴性对照 `settings_secure.xml` 仍 rc=1。
+- 与 12-26 的差异：多 2 次 walk（pair 7/8）与 A2 两笔写；设备 mcast 载体上 `carrier_rc=-1
+  carrier_errno=99` 属既有现象（walk 仍完成、写落地）。
+- 收尾：只读取证后 `adb reboot`（A2 后 `permissive_map.node` 指向 S 页，只能重启复位）。

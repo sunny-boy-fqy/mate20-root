@@ -112,10 +112,13 @@
     `gl_owner()` 全屏蔽信号（纵深防御，注释已纠正）。
   - 重建脚本（新增）：`work/diag/shizuku/rebuild-qemu.sh`、`rebuild-device.sh`；
     `build-initramfs.sh` 改为从跟踪源码重建全部输入（`dummy.apk` 改为入库的 22 B 占位文件）。
-- 二进制（生成物、不入库，见 `build/`）：QEMU `da7332ea…`，设备 `cb503baf…`（1,353,192 B）。
+- 二进制（生成物、不入库，见 `build/`）：12-27 记录 QEMU `da7332ea…`、设备 `cb503baf…`（1,353,192 B）；2026-12-29 重编后磁盘上为 QEMU `8ed7f4f7…`、设备 `1508b52f…`，A2 变体 `ghostlock-*-routeA-perm`（设备 `9430baa9…`）。
 - QEMU 回归：`work/diag/shizuku/logs/routeA-qemu-r4.log` → `check-routeA-log.py` **RESULT: PASS**
   （9× `[gl] W sink-lock(target)=-1 e=35`，0 panic/0 ABORT/0 PAIR-REUSE）。
-- **审查状态**：sink-lock 是 4 行语义的新修复，本次仅经离线源码追踪 + QEMU 预演；
+- **审查状态（2026-12-27 当时）**：sink-lock 是 4 行语义的新修复，本次仅经离线源码追踪 + QEMU 预演；
   尚未获两名独立审查 ACCEPT，也**尚未推真机**（2026-12-27 adb 无设备）。真机复验前按 §6
   「先审查再执行」与 `handoff/RUNBOOK-SHIZUKU-ROUTE-A.md` §0.2 重新取得授权/审查。
   Route A 12-26 的那次真机执行是在用户明确豁免审查与授权下完成的（RUNBOOK §9）。
+- **2026-12-29 更新**：sink-lock 修复已获**两名独立审查 ACCEPT**（各两轮 + 最终确认），并与 A2 合并在
+  一次真机运行中执行（`handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md` §8、`notes/EVIDENCE.md` §九·三十九）。
+  **注意**：该 boot 内核从未发起 suspend ⇒ 12-26 的 freezer 触发路径**未在真机重放**，仍待验证。

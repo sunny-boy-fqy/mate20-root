@@ -27,8 +27,8 @@
 
 | 级 | 权限 | 状态 / 实现位置 |
 |---|---|---|
-| A1 | `uid=0`、`u:r:shell:s0`、CapBnd 0xc0、exec 后 CapPrm/CapEff=0xc0 | **已真机成功**（`dev-routea-full-1.log`）；sink-lock 修复版 `cb503baf…` 待真机复验 |
-| A2 | A1 + **伪装 permissive SELinux**（shell 域所有 AVC 判定放行，`getenforce` 仍 Enforcing） | **新方案 §3**：2 笔 `gl_write`（pair 7/8 空闲），不需新 pair；需 QEMU/真机验证（QEMU 无 policy，无法验证 SELinux 判定；真机是唯一验证场） |
+| A1 | `uid=0`、`u:r:shell:s0`、CapBnd 0xc0、exec 后 CapPrm/CapEff=0xc0 | **已真机成功**（`dev-routea-full-1.log`）；sink-lock 修复版已于 2026-12-29 真机复验（`notes/EVIDENCE.md` §九·三十九；freezer 触发路径未重放） |
+| A2 | A1 + **伪装 permissive SELinux**（shell 域所有 AVC 判定放行，`getenforce` 仍 Enforcing） | **已于 2026-12-29 真机成功**（`notes/EVIDENCE.md` §九·三十九）：2 笔 `gl_write` 用空闲 pair 7/8，源 type 宽窗口 1137..1225；QEMU 无 policy 无法验证判定，真机是唯一验证场 |
 | A3 | A2 + 满 caps（/proc/status 显示 `0x7fffffffff`）并可行使（permissive 下 `security_capable` 放行 capability 类，commoncap 看 `cap_effective`） | **新方案 §4**：S 页伪造 168B cred（含全 caps、uid/gid 0、security 指伪造 tsec 或原 shell tsec）→ 2 笔 `gl_write` 把 `task->cred`/`real_cred` 指向它；需 2 个额外 pair（GL_PAIR_COUNT 11→13 或复用/去掉非必需写） |
 | A4 | A3 + `setcon` 到 `init`/`kernel` 域（permissive 下 `setprocattr("current")` 的 `dyntransition` allow；单线程进程可过 `security_bounded_transition`） | 推理可行（§3.4），但域权限并不比 permissive shell 更多；**不需要**，除非要骗过按 context 字符串判定的用户态检查 |
 

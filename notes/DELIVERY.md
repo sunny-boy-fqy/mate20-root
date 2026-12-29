@@ -1,9 +1,21 @@
 # 交付说明：已交付什么、缺什么、证据在哪
 
-> **★ 交付状态（2026-12-27）：真机全链成功（R9 uid0 证明链 2026-12-19；Shizuku Route A 2026-12-26）。**
-> Route A 的 uid 0 + shell 域成功约 15 分钟后曾被 suspend freezer 触发 kernel panic，
-> 根因与 sink-lock 修复见 `work/diag/shizuku/REPORT-ROUTE-A.md` §8、`notes/EVIDENCE.md` §九·三十七；
-> 修复版 `cb503baf…` 仅经 QEMU 预演（PASS），尚待真机复验。以下 2026-12-19 段落保留为 R9 交付记录。
+> **★ 交付状态（2026-12-29，最新）：A2（伪装 SELinux permissive）真机首次成功**，并同时完成
+> sink-lock 修复的首次真机复验（**部分**：11 次写全完成、park 后 >29 分钟无自发 panic，但该 boot
+> 内核从未 suspend ⇒ freezer 触发路径未重放；合并运行；设备二进制
+> `work/diag/shizuku/build/ghostlock-dev-routeA-perm`
+> sha `9430baa9021af644da2dbc27ae724f0e033c93709719dbcfc0c447e661002aa2`）。
+> A2 = S 页伪造 `ebitmap_node`（`startbit=1098`、`maps[1]=~0`）+ 2 笔 `gl_write`（pair 7/8）使
+> `policydb.permissive_map` 指向它 ⇒ 源 type 命中窗口（确定性 1162..1225，另加 `maps[0]` 带来的
+> 1137..1161 与随 slide 变化的低位集合）的 AVC 判定放行，`getenforce` 仍 Enforcing、域仍
+> `u:r:shell:s0`。真机证据：`ls -ld /data/system/dropbox` rc=0 且审计 `… permissive=1`。
+> 天花板：DAC 仍生效、`CAP_*`/mount/ptrace 需 A3、无内核模块/持久化；窗口内禁止读
+> `/sys/fs/selinux/policy`；收尾只能重启。手册 `handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md`、
+> 实现说明 `work/diag/shizuku/PLAN-A2-PERMISSIVE.md`、证据 `notes/EVIDENCE.md` §九·三十九。
+> （2026-12-27 状态：Route A 成功后 ~15 分钟 panic 已定位并修复，见 §九·三十七；
+> 该修复已于 2026-12-29 真机复验（部分，见 §九·三十九；freezer 触发路径未重放）。
+> 收尾重启如期 panic（B 的 `task->pid=0` ⇒ `kernel/exit.c:785`，与 A2 无关，设备自动重启恢复）。
+> 以下 2026-12-19 段落保留为 R9 交付记录。）
 >
 > **R9 交付（2026-12-19，真机全链成功一次）。** R8（waiter-stack 覆盖修复 +
 > core_ctl exact-singleton CPU 选择）在 HMA-AL00 真机（USB，fresh boot）上完整跑通

@@ -268,7 +268,7 @@ python3 check-routeA-log.py logs/routeA-qemu-r4.log   # 必须 RESULT: PASS
 - QEMU 实验二进制：`work/diag/shizuku/build/ghostlock-qemu-routeA`（与 `ghostlock-scap-null`
   同设备形态 flags + `GL_CHAIN_ROUTE_A=1 GL_SHIZUKU_STARTER=1 GL_SHIZUKU_DEFAULT_APK="/dummy.apk"
   GL_SHIZUKU_DEFAULT_BIN="/starter"`；2026-12-27 起含 sink-lock 修复，sha256 `da7332ea089774e5…`）。
-- 设备形态二进制（仅本地编译校验，**未推真机**）：`work/diag/shizuku/build/ghostlock-dev-routeA`
+- 设备形态二进制（12-27 时仅本地编译校验、未推真机；**2026-12-29 已推真机复验**）：`work/diag/shizuku/build/ghostlock-dev-routeA`
   （`ghostlock-dev-unix-null` 全部 flags + Route A 两个宏；`strings` 无 `R9-TEST/GL_R9_TEST/GL_TEST_`，
   无独立 `/proc/kallsyms`/`/syms.txt` 字面，含 `pm path moe.shizuku.privileged.api` 与
   `%s/lib/arm64/libshizuku.so`）。
@@ -410,7 +410,7 @@ root 语义不变；代价是 `is_setid=true → AT_SECURE=1` 且 `getegid()=200
 | `work/diag/shizuku/dummy_starter.c` | QEMU 用 starter 替身 |
 | `work/diag/shizuku/dummy.apk` | QEMU 用 `--apk=` 路径占位文件（22 B 文本） |
 | `work/diag/shizuku/build/ghostlock-qemu-routeA` | QEMU 实验二进制（生成物；sha256 `da7332ea089774e5…`，含 sink-lock 修复） |
-| `work/diag/shizuku/build/ghostlock-dev-routeA` | 设备形态二进制（生成物；sha256 `cb503baf947d1114…`，含 sink-lock 修复，待真机） |
+| `work/diag/shizuku/build/ghostlock-dev-routeA` | 设备形态二进制（生成物；12-27 记录 sha256 `cb503baf947d1114…`，含 sink-lock 修复，**2026-12-29 已真机复验**；磁盘上现为重编的 `1508b52f…`，A2 变体见 `handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md` §1） |
 | `work/diag/shizuku/build/dummy-starter` | QEMU dummy starter（`-O2 -static` 可逐字节复现，sha256 `1c64292dce31ba0c…`；生成物不入库） |
 | `work/diag/shizuku/build/initramfs-routeA.cpio.gz` | QEMU initramfs（生成物，不入库；sha256 `52a22c7f0e6b92b7…`） |
 | `work/diag/shizuku/run-routeA-qemu.sh` / `check-routeA-log.py` / `build-initramfs.sh` | QEMU 运行/检查/打包脚本 |

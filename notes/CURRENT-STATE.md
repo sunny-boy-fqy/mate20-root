@@ -1,5 +1,27 @@
 # 当前状态（唯一权威）
 
+> **★ 2026-12-29 A2（伪装 SELinux permissive）真机首次成功 + sink-lock 修复首次真机复验（部分：freezer 触发路径未重放）**：
+> 一次合并运行（fresh boot `a7cf6208-0a54-4259-97af-2382fc95a501`）内，Route A 全链成功
+> （`B_PROOF_MARKER stage=1 uid=0 euid=0`、`shizuku_server` pid 17953 **root** / `u:r:shell:s0`、
+> binder 已交给 Shizuku app），并**首次实施 A2**：S 页伪造 `ebitmap_node`（`startbit=1098`、
+> `maps[1]=~0`）+ 2 笔 `gl_write`（pair 7/8）使 `policydb.permissive_map` 指向它，
+> `[route-a-perm] … W1=0 W2=0`（`pdb=0xffffff9ade9be4f8`）。**A2 生效证据**：`ls -ld /data/system/dropbox`
+> 由拒绝变为 `rc=0`，审计记录 `avc: denied { getattr } … dropbox_data_file:s0 tclass=dir `**`permissive=1`**；
+> `getenforce` 仍 `Enforcing`、域仍 `u:r:shell:s0`、DAC 阴性对照仍被拒（`settings_secure.xml` rc=1）。
+> walk/sink-lock 各 11、禁止项 0。设备二进制
+> `9430baa9021af644da2dbc27ae724f0e033c93709719dbcfc0c447e661002aa2`；
+> 12-27 pin 的 `cb503baf…` 本轮未能逐字节复现（`-g` 的 DWARF 嵌入构建目录与行号，跨目录/跨源码不可比；本次为**源码同一性**复验）。
+> 证据 `notes/EVIDENCE.md` §九·三十九；手册 `handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md`；
+> 实现说明 `work/diag/shizuku/PLAN-A2-PERMISSIVE.md`。
+> **残余**：shell type 值未在仓库内证实（宽窗口 1137..1225 覆盖）；A2 后窗口内**禁止读
+> `/sys/fs/selinux/policy`**（越界写 36 B）；`permissive_map.node` 指向 S 页 ⇒ 收尾只能重启；
+> 天花板不变（DAC 仍生效、`CAP_*` 需 A3、无内核模块/持久化）。
+> **sink-lock 复验边界**：本 boot 内核从未发起 suspend（`suspend_stats` 全 0）⇒ 12-26 的 freezer
+> 触发路径未在真机重放；覆盖的是「11 次写全完成 + park 后 >29 分钟无自发 panic」。
+> **收尾**：`adb reboot` 后关机阶段如期 panic（`kernel_panic,attempted_to_oomd_the_idle_task!`）——
+> 机制是 B 的 `task->pid=0`（Route A HKIP-PID0）⇒ `do_exit()` 命中 `kernel/exit.c:785`，**与 A2 无关**；
+> 设备经 RDR 自动重启恢复（新 `boot_id 24c5e1ea-…`，A2 已失效，探针重新被拒）。
+>
 > **★ 2026-12-28 探究结论（临时 root 能否等价刷 boot root）**：不能完全等价（内核模块/内核改写/
 > 持久化不可得），但新发现 **A2 伪装 permissive**：设备 `selinux_enforcing` 是编译期常量 1，SELinux
 > 放行只由 `avd->flags & 1` 决定；`security_compute_av` 从可写 `.bss` 的 `policydb.permissive_map`
@@ -21,8 +43,9 @@
 > `sched_setattr` walk 完成后，W 调一次 `FUTEX_LOCK_PI(g_target)`（与 O 的死锁环，-EDEADLK）
 > 让内核在 W 自己上下文把 `W->pi_blocked_on` 清 NULL；`gl_owner` 另全屏蔽信号作纵深防御。
 > QEMU 预演 `work/diag/shizuku/logs/routeA-qemu-r4.log` → `RESULT: PASS`（9/9 sink-lock
-> `-1 e=35`，0 panic）。设备二进制已重编 `cb503baf947d1114…`（1,353,192 B），**尚未推真机**
-> （2026-12-27 adb 无设备）；待设备在线后按 RUNBOOK §4 重跑并观察 >20 分钟跨一次 suspend。
+> `-1 e=35`，0 panic）。**2026-12-29 已与 A2 合并真机复验**（walk/sink-lock 各 11、park 后
+> >20 分钟无自发 panic）；但该 boot 内核从未发起 suspend（`suspend_stats` 全 0）⇒
+> **freezer 触发路径未在真机重放**，仍待验证。证据 `notes/EVIDENCE.md` §九·三十九。
 > 证据 `notes/EVIDENCE.md` §九·三十七；报告 `work/diag/shizuku/REPORT-ROUTE-A.md` §8。
 >
 > **★ 最新状态（2026-12-19 20:49 真机 R9 全链成功，同 boot 安全重试 supervisor）**：

@@ -6,6 +6,14 @@
 > 本手册供接手者在获得用户明确授权后，在真机 `HJS5T18A24021273` 上执行 Route A。
 > 完整依据与证据见 `work/diag/shizuku/REPORT-ROUTE-A.md`；本手册只写“真机怎么做/怎么判/怎么停”。
 >
+> **2026-12-29 增补（sha 基线）**：本手册 §1 pin 的 `cb503baf…`（1,353,192 B）**本轮未能逐字节复现**
+> （构建用 `-g`，DWARF 嵌入构建目录 `comp_dir` 与行号 ⇒ 跨目录/跨源码不可逐字节比较；
+> git HEAD 原始源码在两个不同目录重编得 `1895f82f…`/`8c2edfd5…`），且 `build/ghostlock-dev-routeA`
+> 已被 2026-12-29 的重编覆盖为 `1508b52f…`（1,353,200 B；`build/` 为 gitignore 生成物）。
+> 若要按本手册再执行一次，请先 `bash work/diag/shizuku/rebuild-device.sh` 并把预检副本的
+> `EXPECTED_GL_SHA` 换成**实际** sha。sink-lock 修复已在 2026-12-29 的 Route A + A2 合并运行中
+> 完成真机复验（`handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md` §8、`notes/EVIDENCE.md` §九·三十九）。
+>
 > **一句话目标**：用 GhostLock exploit 拿到 uid 0 后，**保留 B 的 `u:r:shell:s0`**，原地清零
 > `uid/gid/sgid/euid/egid/fsuid`（保留 `fsgid=2000`），清 `task->pid+tgid` 绕 HKIP，然后由 B
 > `clone(CLONE_VM)` 派生子进程 `execve` 真实 `libshizuku.so`（`--apk=<base.apk>`）；starter 以
