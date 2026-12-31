@@ -803,3 +803,25 @@ HMA 为 0x1f0）。
      `panic("Attempted to kill the idle task!")`。本轮实测 `sys.boot.reason=kernel_panic,
      attempted_to_oomd_the_idle_task!`、`resettype=abnormal:AP_S_PANIC`，设备经 RDR 自动重启恢复。
      推论：任何时候 kill B 都会走同一条 panic 路径（这正是「成功即停、不 kill exploit 进程」的原因）。
+
+---
+
+## ★ 2026-12-31：A3（部分 capabilities）不再 blocked；剩余是实施门（未执行）
+
+- **blocked 标记已纠正**：`work/diag/shizuku/FIX-DESIGN-A3-BB.md` 的 `A3 状态 = BLOCKED` 只对当时已否决的
+  **D2**（S 页 fake cred：三个绝对指针需 slide，而模板先于 slide 一次成型；且 `gl_write` 附带写毁 `P+8`）与
+  **D4**（`init_cred`：`usage=4`、`prepare_kernel_cred` 固化垃圾、推翻 A1/A2 路线）成立。该文件已加 superseding 注记。
+- **现行方案 S12**（唯一现行计划 `work/diag/shizuku/PLAN-A3-FAKECRED.md`，984 行 / sha256 `b1c38fc2…`）：
+  `gl_write` 的 `value` 取自有页地址 `S+0x9C7` 原地写 B 的真实 cred 的 `cap_effective`（`cred+56`）；
+  附带读写落 `S+0x9CC/S+0x9D4`（自有页空闲区）⇒ 无 slide 依赖、无全局对象写、无伪造对象生命周期；
+  保持 shell 域（`tsec` 不动）；13 对 pair / 13 次 walk（A1/A2 11 笔全保留 + `CRED_EFF` pair 11 + `PERM_W1B` pair 12）；
+  窗口严格 `S..S+63`（36 个 domain，比 A2 的 39 个更小）、`ebitmap_write` 越界 2 组/24 B（A2 为 3 组/36 B）。
+- **计划级独立双审**：两名独立审查员（机制正确性 / 安全与就绪性）三轮，首轮双 REJECT → 逐条返修 →
+  复审、pin 确认、终稿均**双 ACCEPT**（评审 pin `cfc7e49d…`，终稿 pin `b1c38fc2…`）；记录见计划 §13。
+- **未做 / 待验（按计划 §6）**：Phase 0 离线门 G0.1–G0.18（fail-closed，含 `shell→capability` 掩码 = 0 的
+  判别力硬门）→ Phase 1 实现与派生脚本（`GL_CHAIN_ROUTE_A_S12`，非 S12 构建非调试节逐字节一致）→
+  Phase 2 QEMU 门 → **Phase 3 对实际 diff + 4 个产物 sha256 + QEMU `RESULT: PASS` 日志的双人独立审查** →
+  Phase 4 真机单次运行（含 `/sys/fs/selinux/access` 88 唯一 type 读回）。计划级 ACCEPT **不替代** Phase 3。
+- **明确不承诺**：39 位满 caps（`0x7fffffffff`）构造上不可达（`value` 必为内核指针 ⇒ `cap[0]` 只有低 12 位可控）；
+  `cap[0]` bit12..31 / `cap[1]` bit32..37 随线性映射地址随机；子进程 exec 后不保证保留 caps（不写 `cap_bset`）；
+  无内核模块/持久化/改内核文本（硬约束不变）。

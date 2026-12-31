@@ -2854,3 +2854,57 @@ stale waiter 被调度/异常覆盖）。真机 HMA-AL00 上首次完整跑通 u
   `plm->len` 膨胀导致越界读 36 B，约 0.9% 跨 vmalloc guard page）；天花板：DAC 仍生效、
   `CAP_*`/mount/ptrace 需 A3、无内核模块/持久化。
 - 手册：`handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md`；实现说明：`work/diag/shizuku/PLAN-A2-PERMISSIVE.md`。
+
+---
+
+## 九·四十、A3 计划修订（S12）与计划级独立审查（2026-12-30/31，**离线只读**，未实现）
+
+- **结论**：`work/diag/shizuku/FIX-DESIGN-A3-BB.md` 的 `A3 状态 = BLOCKED` **只对该文件当时已否决的
+  D2（S 页 fake cred）与 D4（`init_cred`）成立**，该标记不正确，已于 2026-12-30 加 superseding 注记；
+  现行唯一计划为 `work/diag/shizuku/PLAN-A3-FAKECRED.md`（S12 v4，984 行 / 101204 B /
+  sha256 `b1c38fc2c3e0324ad8604ae8a5fca0a396d9740b4c37b5b36efa3a15868fe2c1`）。**本轮只做只读核查与文档修订：
+  未改任何代码、未构建、未跑 QEMU、未做任何真机操作。**
+- **S12 的核心推导（源码/镜像复核）**：
+  1. `gl_write(l,t,target,value)`（`work/diag/shizuku/src/glstage.c:1225-1230`）→ `__rb_erase_augmented`
+     `(!child)` 分支：主写 `*(target)=value`；**`value` 会被按 `(value&~3)+8` 写、`+16` 读**
+     （`include/linux/rbtree_augmented.h:134-144,189-198`）⇒ 两条硬约束：value 必须内核已映射（`CONFIG_ARM64_PAN=y`）、
+     `(value&~3)+8/+16` 必须安全。D2 的绝对指针 fake cred（需 slide）与 `gl_write` 写指针必毁 `P+8` 由此成立（D2 否决）。
+  2. **S12 取 `value = S + 0x9C7`（自有页地址）**：主写 `*(cred+56) = S+0x9C7`（`cap_effective`，`struct cred` 168 B、
+     `cap_eff@0x38`，`include/linux/cred.h:114-170`）；附带写/读落 `S+0x9CC/S+0x9D4`（自有页空闲尾）⇒ 无 slide、无全局对象写、
+     无伪造对象生命周期，B 的真实 slab cred 且 `tsec` 不动 ⇒ 保持 `u:r:shell:s0`。
+  3. `cap[0]=low32(S)+0x9C7`：`S` 页对齐 ⇒ **低 12 位 = 0x9C7 确定** ⇒ 置位 `{0,1,2,6,7,8,11}` =
+     `CAP_CHOWN/CAP_DAC_OVERRIDE/CAP_DAC_READ_SEARCH/CAP_SETGID/CAP_SETUID/CAP_SETPCAP/CAP_NET_BROADCAST`；
+     `S` 在线性映射（39-bit VA：`PAGE_OFFSET=0xffffffc000000000`，`arch/arm64/include/asm/memory.h:66-70`）⇒
+     `cap[1]=0xffffffXX`（`XX∈0xc0..0xff`）⇒ bit38..63 恒置、bit32..37 随 S；`cap[0]` bit12..31 随 `low32(S)>>12`。
+     **39 位满 caps（`0x7fffffffff`）构造上不可达**（`cap[0]` 只有低 12 位可控）；`cap_valid()` 上限
+     `CAP_LAST_CAP=CAP_PERF_EVENT=38`（`include/uapi/linux/capability.h:367-373`）。
+  4. **写序列 13 对 / 13 walk**：A1/A2 已验证的 11 笔（`PROBE`10 → `WRITE1`0 → `HKIP_ORACLE`6 → `HKIP_PID_ZERO`1 →
+     `CRED_ORACLE`2 → `CRED_UID`3 → `CRED_SGID`4 → `CRED_EGID`5 → `PERM_W1`7 → `PERM_W2`8 → `CLEANUP`9）全部保留，
+     新增 `CRED_EFF`(pair 11) 与 `PERM_W1B`(pair 12，`gl_write_zero8(S+0x808)` 清 `PERM_W1` 附带写对 `nodeB.maps[0]`
+     的污染)；`GL_PAIR_COUNT` 11→13 ⇒ pair 区 `[0x160,0x7E0)`，PRV/bootid scrub 槽 `S+0x700 → S+0x7E0`（6 处引用）；
+     `nodeB@0x800`、value 槽 `0x880`、模板 `0xA00` 与 A2 逐字节同形；`CRED_ORACLE` 保持 `task+0x7B0`（`task->cred`，
+     附带写落 `comm`），**禁止** `task+0x7A8`（附带写会毁 `task->cred`）。所有 S12 布局/代码增量用
+     `#ifdef GL_CHAIN_ROUTE_A_S12` 条件化，保证非 S12 构建非调试节逐字节一致。
+  5. **窗口**：`nodeB` `startbit=1098`、`maps[1]=~0`、`maps[0]` 被 `PERM_W1B` 清 0（A2 实际带污染：`pdb+0x1c8` 位型
+     额外放行 `servicemanager(1157)/sgdisk(1159)/shared_relro(1161)`，共 39 个 domain）⇒ S12 正位严格 `S..S+63`
+     = 36 个 domain（`kernel=786`/`init=773` 不放行）；`ebitmap_write` 由 A2 的 3 组/+36 B 降为 **2 组/+24 B**
+     （`ss/ebitmap.c:484-557`）；`W1→W1B` 中间态 `highbit=0` 不可被读者观察到（`ebitmap_get_bit` 首行早退）。
+  6. **P1 判别力**：`shell→capability` 策略掩码 = `0x0`（四份 CIL 重建 v31 复核）；A3 之前 shell `cap_effective=0`
+     ⇒ `security_capable` 的 `call_int_hook` 被 commoncap `-EPERM` 短路（`security/security.c:210-222,277-281`）、
+     `security_vm_enough_memory_mm` 在 `cap_vm_enough_memory` 返回 0 时 break（`:322-327`）、`has_cap_mac_admin()`
+     先被 `cap_capable()` 拒（`hooks.c:3181-3186`）⇒ 正常路径不建 capability AVC 旧节点；唯一直接调用
+     `selinux_file_ioctl` 的 `KDSKBENT/KDSKSENT`（`hooks.c:3561-3564`）只会致假 FAIL（EACCES），不会假 PASS。
+- **独立审查（计划级）**：两名独立审查员（机制 `ReviewerS12Mech` / 安全与就绪性 `ReviewerS12Safe`）审
+  `PLAN-A3-FAKECRED.md` 三轮：
+  - 第 1 轮 pin `71a2ff32…`（906 行/90808 B）：**双 REJECT** — 阻断：QEMU checker 要求 `ctx=u:r:shell:s0`
+    （`ss_initialized=0` 时 `security_sid_to_context_core` 返回 `initial_sid_to_string[1]="kernel"`，
+    `ss/services.c:1297-1311` ⇒ 假 FAIL）；Phase 1 门 2（非 S12 逐字节一致）与无条件改 header 布局矛盾；
+    `GL_PERM_SHELL_TYPE` 未定义致 PERMISSIVE 构建失败；S12 写块与旧 A2 块共用 pair 7/8 的宏条件歧义。
+  - 第 2 轮 pin `42f6aba3…`（958 行/97707 B）：**双 ACCEPT**（阻断全闭合；列非阻断 nit）。
+  - pin 确认轮 pin `cfc7e49d…`（969 行/98489 B）：**双 ACCEPT**（并指出 `cap[1]` 高 32 位按 39-bit VA 线性映射
+    应为 `XX∈0xc0..0xff ⇒ bit38..63 恒置位、bit32..37 随 S`，已更正）。
+  - 终稿 pin `b1c38fc2…`（984 行/101204 B）：**双 ACCEPT**（仅位域表述更正 + 计划 §13 评审记录，无机制改动）。
+  - 计划级 ACCEPT **只覆盖计划文本**，不替代 Phase 3：实现后须对实际 diff + 4 个产物 sha256 + QEMU `RESULT: PASS`
+    日志重新取得两名独立审查 ACCEPT（计划 §6 Phase 3）。
+- **边界/未执行**：无代码改动、无构建、无 QEMU、无真机；计划的实现与门见 `PLAN-A3-FAKECRED.md` §5/§6/§7；
+  blocked 标记纠正见 `FIX-DESIGN-A3-BB.md` 顶部/底部 superseding 注记。

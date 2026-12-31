@@ -1,5 +1,18 @@
 # 当前状态（唯一权威）
 
+> **★ 2026-12-31 A3 计划（S12）定稿并通过计划级独立双审（ACCEPT）；「A3 = BLOCKED」标记已纠正（2026-12-30）**：
+> `work/diag/shizuku/FIX-DESIGN-A3-BB.md` 的 `A3 状态 = BLOCKED` 只对该文件当时已否决的 **D2**（S 页伪造 cred；
+> 需 slide、且 `gl_write` 附带写毁 `P+8`）与 **D4**（`init_cred`）成立；**S12**（`value = S+0x9C7` 页内指针原地写
+> B 的真实 cred 的 `cap_effective`）同时绕开两者 ⇒ **A3 非阻塞**。现行计划
+> `work/diag/shizuku/PLAN-A3-FAKECRED.md`（984 行 / 101204 B / sha256 `b1c38fc2…`）：13 对 pair / 13 次 walk
+> （A1/A2 的 11 笔全保留 + `CRED_EFF`(pair 11) + `PERM_W1B`(pair 12) 清 `maps[0]` 污染），窗口由 A2 实际 39 个
+> domain 收窄为 **36 个**（严格 `S..S+63`）、`ebitmap_write` 越界 3 组/36 B → **2 组/24 B**；`CapEff` 低 12 位确定
+> 为 `0x9C7`（`CAP_CHOWN`/`CAP_DAC_OVERRIDE`/`CAP_DAC_READ_SEARCH`/`CAP_SETGID`/`CAP_SETUID`/`CAP_SETPCAP`/
+> `CAP_NET_BROADCAST`），保持 shell 域；39 位满 caps 构造上不可达；**计划级**双人（机制/安全就绪）独立审查
+> 三轮（首轮双 REJECT → 返修 → 复审/pin 确认/终稿均双 ACCEPT，见计划 §13）。**状态：计划就绪，未改代码、
+> 未构建、未 QEMU、未真机**；下一步按计划 §6 Phase 0 离线门 → Phase 1 代码 → Phase 2 QEMU → Phase 3 双审
+> 实际 diff/产物/QEMU 日志 → Phase 4 真机单次运行。证据 `notes/EVIDENCE.md` §九·四十。
+>
 > **★ 2026-12-29 A2（伪装 SELinux permissive）真机首次成功 + sink-lock 修复首次真机复验（部分：freezer 触发路径未重放）**：
 > 一次合并运行（fresh boot `a7cf6208-0a54-4259-97af-2382fc95a501`）内，Route A 全链成功
 > （`B_PROOF_MARKER stage=1 uid=0 euid=0`、`shizuku_server` pid 17953 **root** / `u:r:shell:s0`、

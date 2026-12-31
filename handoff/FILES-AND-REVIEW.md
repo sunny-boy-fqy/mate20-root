@@ -122,3 +122,17 @@
 - **2026-12-29 更新**：sink-lock 修复已获**两名独立审查 ACCEPT**（各两轮 + 最终确认），并与 A2 合并在
   一次真机运行中执行（`handoff/RUNBOOK-SHIZUKU-ROUTE-A-PERM.md` §8、`notes/EVIDENCE.md` §九·三十九）。
   **注意**：该 boot 内核从未发起 suspend ⇒ 12-26 的 freezer 触发路径**未在真机重放**，仍待验证。
+
+## 8. 2026-12-30/31：A3 计划（S12）文档与计划级审查状态
+
+- 新增/更新（**仅文档，未改任何代码**）：
+  - `work/diag/shizuku/PLAN-A3-FAKECRED.md`（S12 v4，984 行 / sha256 `b1c38fc2…`）：A3 唯一现行计划
+    （13 对 pair / 13 次 walk、PRV 0x700→0x7E0 条件宏迁移、`PERM_W1B` 清 `maps[0]`、窗口严格 `S..S+63`、
+    `CapEff` 低 12 位 `0x9C7`、Phase 0–4 门与真机手册增量）。
+  - `work/diag/shizuku/FIX-DESIGN-A3-BB.md`：加 superseding 注记（`BLOCKED` 只对 D2/D4 成立，现行 = S12 非阻塞）。
+  - 历史输入一并入库：`FIX-DESIGN-A3-B1.md`、`PLAN-A3-REVIEW.md`、`REVIEW-A3-{PLAN-A,PLAN-B,FINAL-A,FINAL-A2,FINAL-A3,FINAL-B,FINAL-B2,FINAL-B3}.md`。
+- **审查状态**：计划级双人独立审查（机制 `ReviewerS12Mech` / 安全就绪 `ReviewerS12Safe`）三轮：
+  首轮双 REJECT（QEMU `ctx` 假 FAIL、Phase 1 门 2 矛盾、`GL_PERM_SHELL_TYPE` 未定义等）→ 返修 →
+  复审、pin 确认、终稿（`b1c38fc2…`）均**双 ACCEPT**，见计划 §13。
+  **计划级 ACCEPT 不替代 Phase 3**：实现后须对实际 diff + 4 个产物 sha256 + QEMU `RESULT: PASS` 日志重新双审。
+- 二进制/QEMU/真机：**无**（本轮只读核查 + 文档）。证据 `notes/EVIDENCE.md` §九·四十。

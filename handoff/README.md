@@ -5,8 +5,16 @@
 > （当前 Shizuku 路线手册）与 `handoff/RUNBOOK-R9.md`（uid0 证明链手册）。
 > 项目根：`/home/fangqiyu/projects/mate20-root`。
 
-## 0. 一句话现状（2026-12-29）
+## 0. 一句话现状（2026-12-31）
 
+- **A3 计划（S12）定稿 + 计划级双审 ACCEPT（2026-12-30/31，未实现、未 QEMU、未真机）**：
+  原 `FIX-DESIGN-A3-BB.md` 的 `A3 = BLOCKED` 只对已否决的 D2/D4 成立，已加 superseding 注记；
+  现行计划 `work/diag/shizuku/PLAN-A3-FAKECRED.md`（984 行 / sha256 `b1c38fc2…`）：`value=S+0x9C7` 原地写
+  B 真实 cred 的 `cap_effective`，13 对 pair / 13 次 walk（A1/A2 11 笔全留 + `CRED_EFF` + `PERM_W1B`），
+  窗口严格 `S..S+63`（36 个 domain，A2 为 39 个），`CapEff` 低 12 位确定 `0x9C7`、保持 shell 域，
+  39 位满 caps 不可达；两名独立审查员（机制/安全就绪）三轮：首轮双 REJECT → 返修 → 复审/pin/终稿双 ACCEPT。
+  **下一步**：计划 §6 Phase 0 离线门 → Phase 1 实现 → Phase 2 QEMU → Phase 3 对实际 diff/产物/QEMU 日志双审 →
+  Phase 4 真机单次运行。证据 `notes/EVIDENCE.md` §九·四十。
 - **A2（伪装 SELinux permissive）真机首次成功 + sink-lock 复验（2026-12-29，一次合并运行）**：
   Route A 全链 + A2 两笔写（`[route-a-perm] … W1=0 W2=0`）；`ls -ld /data/system/dropbox` 由拒绝变
   `rc=0`、审计 `permissive=1`；`getenforce` 仍 Enforcing、域仍 `u:r:shell:s0`、DAC 仍生效。
